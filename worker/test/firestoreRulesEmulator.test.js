@@ -111,7 +111,7 @@ function dashboardDefaultConfig() {
 }
 
 function authed(email) {
-  return testEnv.authenticatedContext(email.replace(/[^a-z0-9]/gi, '_'), { email }).firestore();
+  return testEnv.authenticatedContext(email.replace(/[^a-z0-9]/gi, '_'), { email, email_verified:true }).firestore();
 }
 
 test('Blog Comments staff collection-group query retrieves existing comments across posts', async () => {
@@ -119,7 +119,7 @@ test('Blog Comments staff collection-group query retrieves existing comments acr
   await testEnv.withSecurityRulesDisabled(async context => {
     for (const path of paths) await setDoc(doc(context.firestore(), path), { comment: path, approved: false });
   });
-  for (const email of ['poorvi.arya23@gmail.com', 'divya.madaan@gmail.com', 'anmadaan@gmail.com']) {
+  for (const email of ['staff@example.test', 'divya.madaan@gmail.com', 'anmadaan@gmail.com']) {
     const snapshot = await assertSucceeds(getDocs(collectionGroup(authed(email), 'submissions')));
     assert.deepEqual(snapshot.docs.map(item => item.ref.path).sort(), paths);
     for (const item of snapshot.docs) assert.deepEqual(item.data(), { comment: item.ref.path, approved: false });
@@ -154,7 +154,7 @@ test('Blog Comments direct reads and moderation reject visitors; staff can edit 
     await assertFails(updateDoc(doc(db, path), { message: 'tampered' }));
     await assertFails(deleteDoc(doc(db, path)));
   }
-  for (const email of ['poorvi.arya23@gmail.com', 'divya.madaan@gmail.com', 'anmadaan@gmail.com']) {
+  for (const email of ['staff@example.test', 'divya.madaan@gmail.com', 'anmadaan@gmail.com']) {
     const db = authed(email);
     await assertSucceeds(updateDoc(doc(db, path), { name: 'Edited', message: email, updatedAt: serverTimestamp() }));
     assert.equal((await assertSucceeds(getDoc(doc(db, path)))).data().message, email);
@@ -257,10 +257,14 @@ before(async () => {
   });
 });
 
-beforeEach(async () => {
+async function resetRegistry() {
   await testEnv.clearFirestore();
+  for (const email of ['staff@example.test','divya.madaan@gmail.com','anmadaan@gmail.com']) {
+    await seed('staff_access/'+email, {name:email,email,status:'active',role:email==='anmadaan@gmail.com'?'admin':'staff'});
+  }
   if (process.env.STORAGE_EMULATOR_HOST) await testEnv.clearStorage();
-});
+}
+beforeEach(resetRegistry);
 
 after(async () => {
   if (testEnv) await testEnv.cleanup();
@@ -279,22 +283,22 @@ test('Canva writes are Admin-only and delete is denied for everyone', async () =
   await assertSucceeds(updateDoc(canvaRef(authed('anmadaan@gmail.com')), {
     'template1.description': 'Updated description',
   }));
-  for (const email of ['poorvi.arya23@gmail.com', 'divya.madaan@gmail.com', 'ordinary@example.com']) {
-    await testEnv.clearFirestore();
+  for (const email of ['staff@example.test', 'divya.madaan@gmail.com', 'ordinary@example.com']) {
+    await resetRegistry();
     await assertFails(setDoc(canvaRef(authed(email)), payload));
     await seed('editorial_config/canva_templates', payload);
     await assertFails(updateDoc(canvaRef(authed(email)), {
       'template1.description': 'Denied update',
     }));
   }
-  await testEnv.clearFirestore();
+  await resetRegistry();
   await assertFails(setDoc(canvaRef(anon()), payload));
   await seed('editorial_config/canva_templates', payload);
   await assertFails(updateDoc(canvaRef(anon()), {
     'template1.description': 'Denied update',
   }));
   await assertFails(deleteDoc(canvaRef(authed('anmadaan@gmail.com'))));
-  await assertFails(deleteDoc(canvaRef(authed('poorvi.arya23@gmail.com'))));
+  await assertFails(deleteDoc(canvaRef(authed('staff@example.test'))));
   await assertFails(deleteDoc(canvaRef(anon())));
 });
 
@@ -393,7 +397,7 @@ test('Canva scalar validation rejects non-boolean enabled and non-string text fi
 
 test('Canva URL validation accepts UI-normalized safe URLs and local preview fallbacks', async () => {
   await assertSucceeds(setDoc(canvaRef(authed('anmadaan@gmail.com')), dashboardDefaultConfig()));
-  await testEnv.clearFirestore();
+  await resetRegistry();
 
   await assertSucceeds(setDoc(canvaRef(authed('anmadaan@gmail.com')), validConfig({
     template1: template({
@@ -414,7 +418,7 @@ test('Canva URL validation accepts UI-normalized safe URLs and local preview fal
     }),
   })));
 
-  await testEnv.clearFirestore();
+  await resetRegistry();
   await assertSucceeds(setDoc(canvaRef(authed('anmadaan@gmail.com')), validConfig({
     template1: template({ previewImageUrl: 'https://cdn.example.com/preview.png' }),
   })));
@@ -432,11 +436,11 @@ test('Canva URL validation rejects unsafe Canva and preview protocols', async ()
   }
 });
 
-test('catch-all compatibility remains public except for the exact Canva document', async () => {
-  await assertSucceeds(setDoc(articleRef(anon()), { title: 'Public compatibility' }));
-  await assertSucceeds(getDoc(articleRef(anon())));
+test('drafts and editorial writes require staff, public brief reads remain', async () => {
+  await assertFails(setDoc(articleRef(anon()), { title: 'Public compatibility' }));
+  await assertFails(getDoc(articleRef(anon())));
 
-  await assertSucceeds(setDoc(otherEditorialRef(anon()), { value: 'Still public compatibility' }));
+  await assertFails(setDoc(otherEditorialRef(anon()), { value: 'Still public compatibility' }));
   await assertSucceeds(getDoc(otherEditorialRef(anon())));
 
   await seed('editorial_config/canva_templates', validConfig());
@@ -448,7 +452,7 @@ test('news_brief_automation and runs keep existing staff restrictions and write 
   await seed('news_brief_automation/candidate-1', { status: 'needs_editorial_check' });
   await seed('news_brief_automation_runs/run-1', { state: 'complete' });
 
-  await assertSucceeds(getDoc(automationRef(authed('poorvi.arya23@gmail.com'))));
+  await assertSucceeds(getDoc(automationRef(authed('staff@example.test'))));
   await assertSucceeds(updateDoc(automationRef(authed('divya.madaan@gmail.com')), { status: 'held' }));
   await assertFails(getDoc(automationRef(authed('ordinary@example.com'))));
   await assertFails(getDoc(automationRef(anon())));
@@ -765,13 +769,13 @@ test('staff same-status metadata edits preserve status date; unrelated articles 
   const staff=authed('anmadaan@gmail.com');
   await assertSucceeds(updateDoc(doc(staff,'articles/guest-status'),{title:'Corrected title'}));
   await assertFails(updateDoc(doc(staff,'articles/guest-status'),{statusChangedAt:serverTimestamp()}));
-  await assertSucceeds(setDoc(doc(anon(),'articles/ordinary'),{sourceType:'news',status:'draft'}));
-  await assertSucceeds(updateDoc(doc(anon(),'articles/ordinary'),{status:'submitted'}));
+  await assertSucceeds(setDoc(doc(staff,'articles/ordinary'),{sourceType:'news',status:'draft'}));
+  await assertSucceeds(updateDoc(doc(staff,'articles/ordinary'),{status:'submitted'}));
   await assertSucceeds(setDoc(doc(authedVerifiedDb('writer@example.test','guest-writer'),'articles/guest-status/idea_messages/note'),{message:'Question'}));
 });
 
 // Idea board V1 permission matrix, including real listeners in two staff contexts.
-const IDEA_A='poorvi.arya23@gmail.com', IDEA_B='divya.madaan@gmail.com', IDEA_ADMIN='anmadaan@gmail.com';
+const IDEA_A='staff@example.test', IDEA_B='divya.madaan@gmail.com', IDEA_ADMIN='anmadaan@gmail.com';
 function ideaIdentity(email){return {createdByUid:email.replace(/[^a-z0-9]/gi,'_'),createdByEmail:email,createdByName:email};}
 function ideaPayload(email=IDEA_A){return {...ideaIdentity(email),title:'An editorial idea',description:'Discuss the evidence.\nThen consider the angle.',priority:'medium',createdAt:serverTimestamp(),updatedAt:serverTimestamp()};}
 function ideaRef(database){return doc(database,'ideas/idea-1');}
@@ -830,7 +834,7 @@ test('two staff contexts receive new ideas and comments through live Firestore l
 });
 
 test('Idea author display names must match authenticated identity, including Admin creation',async()=>{
- const named=testEnv.authenticatedContext('named-staff',{email:IDEA_A,name:'Staff display name'}).firestore();
+ const named=testEnv.authenticatedContext('named-staff',{email_verified:true,email:IDEA_A,name:'Staff display name'}).firestore();
  const payload={...ideaPayload(),createdByUid:'named-staff',createdByName:'Staff display name'};
  await assertSucceeds(setDoc(ideaRef(named),payload));
  await assertFails(setDoc(doc(named,'ideas/spoof-name'),{...payload,createdByName:'Someone else'}));
@@ -840,7 +844,7 @@ test('Idea author display names must match authenticated identity, including Adm
 test('Idea ownership uses UID, required fields are enforced, and colleagues cannot mutate comments',async()=>{
  const a=authed(IDEA_A),b=authed(IDEA_B);
  await assertSucceeds(setDoc(ideaRef(a),ideaPayload()));
- const sameEmailDifferentUid=testEnv.authenticatedContext('different-uid',{email:IDEA_A}).firestore();
+ const sameEmailDifferentUid=testEnv.authenticatedContext('different-uid',{email_verified:true,email:IDEA_A}).firestore();
  await assertSucceeds(getDoc(ideaRef(sameEmailDifferentUid)));
  await assertFails(updateDoc(ideaRef(sameEmailDifferentUid),{title:'Same email is not ownership',updatedAt:serverTimestamp()}));
  for(const key of Object.keys(ideaPayload())){
@@ -859,7 +863,7 @@ test('Idea ownership uses UID, required fields are enforced, and colleagues cann
 });
 
 test('Guest Writer profile approval records exact server time and preserves existing registration/welcome access',async()=>{
- const writer=authed('writer@example.test'),staff=authed('poorvi.arya23@gmail.com');
+ const writer=authedVerifiedDb('writer@example.test','profile-dates'),staff=authed('staff@example.test');
  const path='guest_writers/profile-dates',writerRef=doc(writer,path),staffRef=doc(staff,path);
  await assertSucceeds(setDoc(writerRef,{status:'pending',fullName:'Original profile',createdAt:serverTimestamp(),updatedAt:serverTimestamp()}));
  const created=(await getDoc(writerRef)).data().createdAt;
@@ -878,4 +882,85 @@ test('Guest Writer profile approval records exact server time and preserves exis
  await assertSucceeds(updateDoc(writerRef,{approvalWelcomeSeen:true,approvalWelcomeSeenAt:serverTimestamp(),updatedAt:serverTimestamp()}));
  assert((await getDoc(writerRef)).data().approvedAt.isEqual(first.approvedAt));
  await assertSucceeds(getDocs(collection(staff,'guest_writers')));
+});
+
+import { migration, initialUsers, migrationState } from '../../scripts/staff-access-migration.mjs';
+import { activeRole, changeAccess } from '../src/newsBriefAutomation.js';
+
+test('atomic migration and live registry enforcement including conflicting Admins', async () => {
+  await testEnv.clearFirestore();
+  const origin = 'http://'+process.env.FIRESTORE_EMULATOR_HOST;
+  const env = {FIREBASE_PROJECT_ID:PROJECT_ID,FIREBASE_ACCESS_TOKEN:'owner'};
+  const deps = {fetch:(url,opts)=>fetch(url.replace('https://firestore.googleapis.com',origin),opts)};
+  const commit = () => fetch(origin+'/v1/projects/'+PROJECT_ID+'/databases/(default)/documents:commit',{
+    method:'POST',headers:{Authorization:'Bearer owner','Content-Type':'application/json'},body:JSON.stringify(migration(PROJECT_ID))
+  });
+  const first = await commit();
+  assert.equal(first.ok,true,await first.text());
+  assert.equal((await commit()).ok,false);
+  const snapshot=await Promise.all(['staff_access','staff_access_audit'].map(async col=>{
+    const result=await fetch(origin+'/v1/projects/'+PROJECT_ID+'/databases/(default)/documents/'+col,{headers:{Authorization:'Bearer owner'}});
+    return (await result.json()).documents;
+  }));
+  assert.equal(migrationState(PROJECT_ID,snapshot.flat()),'verified');
+  const [a,b,c] = initialUsers.map(([,email])=>({email,uid:email.split('@')[0],email_verified:true}));
+  const admin=authed(a.email),staff=authed(b.email),revoked=authed(c.email);
+  const registry=collection(admin,'staff_access'), audit=collection(admin,'staff_access_audit');
+  assert.equal((await getDocs(registry)).size,3);
+  assert.equal((await getDocs(audit)).size,3);
+  for (const user of [staff,revoked,anon(),authed('other@example.test')]) {
+    await assertFails(getDocs(collection(user,'staff_access')));
+    await assertFails(getDoc(doc(user,'staff_access',a.email)));
+    await assertFails(getDocs(collection(user,'staff_access_audit')));
+  }
+  for (const db of [staff,admin,revoked,anon()]) {
+    await assertFails(setDoc(doc(db,'staff_access',b.email),{role:'admin'}));
+    await assertFails(setDoc(doc(db,'staff_access_audit','fake'),{actorEmail:a.email}));
+    await assertFails(deleteDoc(doc(db,'staff_access_audit','legacy_'+a.email)));
+  }
+  assert.equal((await getDoc(doc(revoked,'staff_access',c.email))).data().status,'revoked');
+  await assertFails(getDocs(collection(revoked,'ideas')));
+  await assertFails(getDocs(collection(testEnv.authenticatedContext('unverified',{email:a.email,email_verified:false}).firestore(),'ideas')));
+  assert.equal(await activeRole(c,env,deps),null);
+  for (const path of ['editorial_calendar','editorial_memory','unsent_submissions','articles','guest_writers','notifications']) {
+    await assertSucceeds(getDocs(collection(staff,path)));
+    await assertFails(getDocs(collection(revoked,path)));
+  }
+  const storage=authedVerifiedStorage(b.email);
+  const file=storageRef(storage,'editorial_calendar_images/registry/image.png');
+  const image=new Blob(['image'],{type:'image/png'});
+  await assertSucceeds(uploadBytes(file,image));
+  const edit=(actor,email,action,role)=>changeAccess(actor,{email,action,role,name:'New user',actorEmail:'forged'},env,deps);
+  assert.equal(await edit(a,a.email,'revoke'),403);
+  assert.equal(await edit(a,a.email,'role_change','staff'),403);
+  assert.equal(await edit(b,c.email,'restore'),403);
+  assert.equal(await edit(a,' New@Example.Test ','grant','staff'),200);
+  assert.equal(await edit(a,'new@example.test','grant','staff'),409);
+  assert.equal(await edit(a,b.email,'revoke'),200);
+  await assertFails(getDocs(collection(staff,'ideas')));
+  assert.equal(await activeRole(b,env,deps),null);
+  await assertFails(uploadBytes(file,image));
+  assert.equal(await edit(a,b.email,'restore'),200);
+  await assertSucceeds(uploadBytes(file,image));
+  await assertSucceeds(getDocs(collection(staff,'ideas')));
+  assert.equal(await edit(a,b.email,'role_change','admin'),200);
+  assert.equal(await activeRole(b,env,deps),'admin');
+  const changes = await Promise.allSettled([edit(a,b.email,'revoke'),edit(b,a.email,'role_change','staff')]);
+  assert.equal(changes.filter(r=>r.value===200).length,1);
+  const remaining = (await activeRole(a,env,deps))==='admin'?admin:staff;
+  assert.equal((await getDocs(collection(remaining,'staff_access'))).docs.filter(d=>d.data().role==='admin'&&d.data().status==='active').length,1);
+  const events=(await getDocs(collection(remaining,'staff_access_audit'))).docs.map(d=>d.data());
+  assert.equal(events.length,8);
+  assert.ok(events.every(e=>e.createdAt && e.actorEmail!=='forged'));
+});
+
+test('guest interview key permits answers while list and editorial changes require active staff', async()=>{
+  const key='interview_sessions/INT-TEST';
+  const staff=authed('staff@example.test'),guest=anon();
+  await assertSucceeds(setDoc(doc(staff,key),{status:'sent'}));
+  await assertSucceeds(getDoc(doc(guest,key)));
+  await assertSucceeds(updateDoc(doc(guest,key),{status:'final',rawAnswers:['Answer'],finalSubmittedAt:serverTimestamp()}));
+  await assertFails(updateDoc(doc(guest,key),{guestEmail:'other@example.test'}));
+  await assertFails(getDocs(collection(guest,'interview_sessions')));
+  await assertSucceeds(getDocs(collection(staff,'interview_sessions')));
 });

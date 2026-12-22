@@ -12,10 +12,10 @@ test('authenticated application shell exposes persistent navigation, profile and
   assert.match(html, /id="app-nav"[^>]+aria-label="Primary"/);
   assert.match(html, /id="app-profile-email"/);
   assert.match(html, /id="app-avatar"/);
-  assert.match(html, /id="app-version">v15\.35/);
-  assert.match(ui, /APP_VERSION = '15\.35'/);
-  assert.match(html, /app-ui\.css\?v=15\.35/);
-  assert.match(html, /app-ui\.js\?v=15\.35/);
+  assert.match(html, /id="app-version">v15\.36/);
+  assert.match(ui, /APP_VERSION = '15\.36'/);
+  assert.match(html, /app-ui\.css\?v=15\.36/);
+  assert.match(html, /app-ui\.js\?v=15\.36/);
   assert.match(html, /id="app-menu-toggle"[^>]+aria-controls="app-sidebar"[^>]+aria-expanded="false"/);
   assert.match(html, /id="app-theme-toggle"[^>]+aria-label="Switch to dark theme"/);
   assert.match(css, /body\.app-authenticated \.app-sidebar\{display:flex\}/);
@@ -35,7 +35,7 @@ test('role navigation is derived from existing access modes and admin rule remai
   assert.match(ui, /currentAccessMode === 'guest_writer'/);
   assert.match(ui, /currentAccessMode === 'guest'/);
   assert.match(ui, /isAdminUser\(currentUser\)/);
-  assert.match(html, /var ADMIN_EMAIL = ["']anmadaan@gmail\.com["']/);
+  assert.match(html, /var staffAccess = null/);
   assert.match(html, /function guardAdminScreen\(\)/);
 });
 

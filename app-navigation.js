@@ -8,7 +8,7 @@
   function allowed(route) {
     if (!currentUser || !route) return false;
     if (route.role === 'writer') return currentAccessMode === 'guest_writer';
-    return currentAccessMode === 'staff' && isStaffUser(currentUser) && (route.key !== 'admin' && route.key !== 'canva' || isAdminUser(currentUser));
+    return currentAccessMode === 'staff' && isStaffUser(currentUser) && (route.key !== 'admin' && route.key !== 'canva' && route.key !== 'access' || isAdminUser(currentUser));
   }
   function remember(entry) {
     syncScope(); if(restoring || !allowed(entry.route))return;
@@ -34,7 +34,7 @@
     ['automated','showAutomatedNewsBriefs'],['podcast-list','showPodcastPrepDashboard'],['podcast-create','showPodcastPrepCreate'],
     ['profiles','showGuestWriterApplications'],['writer-stories','showStaffGuestWriterStories'],['interview-list','showInterviewSubmissions'],
     ['interview-create','showPrepareInterview'],['tracker','showEditorialTracker'],['calendar','showEditorialCalendar'],
-    ['unsent','showUnsentAdmin'],['comments','showBlogCommentsAdmin'],['canva','showAdminDashboard'],
+    ['unsent','showUnsentAdmin'],['comments','showBlogCommentsAdmin'],['access','showUserAccess'],['canva','showAdminDashboard'],
     ['writer-dashboard','showGuestWriterDashboard','writer'],['writer-story','viewGuestWriterStory','writer'],['writer-idea','showSubmitStoryIdeaScreen','writer']
   ].forEach(function(r){register(r[0],r[1],r[2]);});
   var sectionOriginal=window.showAppSection;

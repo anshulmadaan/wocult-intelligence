@@ -20,7 +20,7 @@ await page.evaluate(()=>{
  window.qaReadDb={collection(){const q={where(){return q},orderBy(){return q},limit(){return q},doc(){return q},collection(){return q},get:async()=>({exists:false,docs:[],empty:true,forEach(){}})};return q}};
  window.qaStory={id:'qa-story',writerName:'Sample writer',writerEmail:'guest@example.test',title:'Learning to lead',workingTitle:'Learning to lead',status:'draft',body:'<p>A story about learning from a team.</p>',ideaSummary:'A personal account of change at work.',preferredSection:'Health',sourceType:'guest_writer'};
  window.qaMount=(id,mode='staff')=>{
-  hideAllAppScreens();hideStaffLandingPanels();db=null;currentUser={uid:'qa-user',email:mode==='staff'?ADMIN_EMAIL:'guest@example.test',emailVerified:true};currentAccessMode=mode;
+  hideAllAppScreens();hideStaffLandingPanels();db=null;currentUser={uid:'qa-user',email:mode==='staff'?'admin@example.test':'guest@example.test',emailVerified:true};currentUser.emailVerified=true;staffAccess=mode==='staff'?{email:currentUser.email,status:'active',role:'admin'}:null;currentAccessMode=mode;
   const el=document.getElementById(id);if(!el)throw Error('Unknown screen '+id);
   if(el.closest('#landing'))document.getElementById('landing').style.display='block';
   el.style.display=id==='workflow'||id==='main'?'block':'flex';
@@ -28,7 +28,7 @@ await page.evaluate(()=>{
  };
 });
 
-async function staff(){await page.evaluate(()=>{currentUser={uid:'staff',email:ADMIN_EMAIL};currentAccessMode='staff';db=null;resetAppBackNavigation();showAppSection('draft');});}
+async function staff(){await page.evaluate(()=>{currentUser={uid:'staff',email:'admin@example.test'};currentUser.emailVerified=true;staffAccess={email:currentUser.email,status:'active',role:'admin'};currentAccessMode='staff';db=null;resetAppBackNavigation();showAppSection('draft');});}
 for(const [name,id] of [['showUrlEntry','landing-url'],['showManualNewsBrief','landing-manual-news-brief'],['showManualLongView','landing-manual-long-view']]){
  await staff();await page.evaluate(name=>window[name](),name);await page.locator('#'+id+' .app-back-link').first().click();assert.equal(await page.locator('#landing-cards h1').textContent(),'Draft new stories');
  await page.evaluate(name=>{resetAppBackNavigation();window[name]()},name);await page.locator('#'+id+' .app-back-link').first().click();assert.equal(await page.locator('#landing-cards h1').textContent(),'Draft new stories');console.log('PASS '+name+' Back and fallback');

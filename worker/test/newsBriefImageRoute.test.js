@@ -169,6 +169,7 @@ test('Podcast Prep transcription validates staff user and records not-configured
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     calls.push({ url: String(url), options });
+    if (String(url).endsWith('/staff_access/anmadaan%40gmail.com')) return adminRecord();
     if (String(url).startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
       return new Response(JSON.stringify({
         users: [{ email: 'anmadaan@gmail.com', emailVerified: true, localId: 'staff-uid' }],
@@ -213,6 +214,7 @@ test('Podcast Prep transcription validates staff user and records not-configured
 
 test('Podcast Prep transcription blocks authenticated guest users', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).endsWith('/staff_access/anmadaan%40gmail.com')) return adminRecord();
     if (String(url).startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
       return new Response(JSON.stringify({
         users: [{ email: 'other@example.com', emailVerified: true, localId: 'other-uid' }],
@@ -242,6 +244,7 @@ test('Podcast Prep transcription downloads trusted storage path and records Open
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     const urlText = String(url);
     calls.push({ url: urlText, options });
+    if (urlText.endsWith('/staff_access/anmadaan%40gmail.com')) return adminRecord();
     if (urlText.startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
       return new Response(JSON.stringify({
         users: [{ email: 'anmadaan@gmail.com', emailVerified: true, localId: 'staff-uid' }],
@@ -308,6 +311,7 @@ test('Podcast Prep transcription keeps retry path when OpenAI rejects the reques
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     const urlText = String(url);
     calls.push({ url: urlText, options });
+    if (urlText.endsWith('/staff_access/anmadaan%40gmail.com')) return adminRecord();
     if (urlText.startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
       return new Response(JSON.stringify({
         users: [{ email: 'anmadaan@gmail.com', emailVerified: true, localId: 'staff-uid' }],
@@ -372,6 +376,7 @@ test('Podcast Prep transcription does not overwrite a completed manual transcrip
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     const urlText = String(url);
     calls.push({ url: urlText, options });
+    if (urlText.endsWith('/staff_access/anmadaan%40gmail.com')) return adminRecord();
     if (urlText.startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
       return new Response(JSON.stringify({
         users: [{ email: 'anmadaan@gmail.com', emailVerified: true, localId: 'staff-uid' }],
@@ -422,6 +427,7 @@ test('Podcast Prep staff audio download returns trusted recording bytes without 
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     const urlText = String(url);
     calls.push({ url: urlText, options });
+    if (urlText.endsWith('/staff_access/anmadaan%40gmail.com')) return adminRecord();
     if (urlText.startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
       return new Response(JSON.stringify({
         users: [{ email: 'anmadaan@gmail.com', emailVerified: true, localId: 'staff-uid' }],
@@ -482,6 +488,7 @@ test('Podcast Prep staff audio download returns trusted recording bytes without 
 test('Podcast Prep audio download distinguishes missing objects and backend storage failures', async (t) => {
   const makeFetch = (storageStatus) => async (url, options = {}) => {
     const urlText = String(url);
+    if (urlText.endsWith('/staff_access/anmadaan%40gmail.com')) return adminRecord();
     if (urlText.startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
       return new Response(JSON.stringify({
         users: [{ email: 'anmadaan@gmail.com', emailVerified: true, localId: 'staff-uid' }],
@@ -539,6 +546,7 @@ test('Podcast Prep audio download distinguishes missing objects and backend stor
 test('Podcast Prep audio download blocks non-staff and wrong guest users', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     const urlText = String(url);
+    if (urlText.endsWith('/staff_access/anmadaan%40gmail.com')) return adminRecord();
     if (urlText.startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
       const token = JSON.parse(options.body).idToken;
       return new Response(JSON.stringify({
@@ -577,6 +585,7 @@ test('Podcast Prep access-check returns wrong-email and unverified states withou
     },
   };
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    if (String(url).endsWith('/staff_access/anmadaan%40gmail.com')) return adminRecord();
     if (String(url).startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
       const token = JSON.parse(options.body).idToken;
       if (token === 'wrong-token') {
@@ -623,6 +632,7 @@ test('admin Canva preview upload rejects authenticated non-admin users', async (
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     calls.push({ url: String(url), options });
+    if (String(url).endsWith('/staff_access/anmadaan%40gmail.com')) return adminRecord();
     if (String(url).startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
       return new Response(JSON.stringify({ users: [{ email: 'staff@example.com', localId: 'staff-1' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
@@ -642,9 +652,10 @@ test('admin Canva preview upload accepts verified admin user and returns permane
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     calls.push({ url: String(url), options });
+    if (String(url).endsWith('/staff_access/anmadaan%40gmail.com')) return adminRecord();
     if (String(url).startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
       assert.equal(JSON.parse(options.body).idToken, 'firebase-id-token');
-      return new Response(JSON.stringify({ users: [{ email: 'anmadaan@gmail.com', localId: 'admin-1' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ users: [{ email: 'anmadaan@gmail.com', emailVerified:true, localId: 'admin-1' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (String(url) === 'https://api.webflow.com/v2/sites/site-1/assets') {
       const body = JSON.parse(options.body);
@@ -677,8 +688,9 @@ test('admin Canva preview upload rejects unknown template IDs, SVG and spoofed i
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     calls.push({ url: String(url), options });
+    if (String(url).endsWith('/staff_access/anmadaan%40gmail.com')) return adminRecord();
     if (String(url).startsWith('https://identitytoolkit.googleapis.com/v1/accounts:lookup')) {
-      return new Response(JSON.stringify({ users: [{ email: 'anmadaan@gmail.com', localId: 'admin-1' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ users: [{ email: 'anmadaan@gmail.com', emailVerified:true, localId: 'admin-1' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     throw new Error('Invalid preview image must not reach Webflow');
   });
@@ -1047,3 +1059,7 @@ test('idempotent retry returns existing asset without new Webflow calls', async 
   assert.equal(calls.length, 1);
 });
 
+
+function adminRecord() {
+  return Response.json({fields:{role:{stringValue:'admin'},status:{stringValue:'active'},email:{stringValue:'anmadaan@gmail.com'}}});
+}

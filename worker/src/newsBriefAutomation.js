@@ -20,12 +20,6 @@ export const AUTOMATION_STATUSES = [
   'webflow_failed',
 ];
 
-const STAFF_EMAILS = new Set([
-  'poorvi.arya23@gmail.com',
-  'divya.madaan@gmail.com',
-  'anmadaan@gmail.com',
-]);
-
 const REQUIRED_QUALIFICATION_FIELDS = {
   qualifies: 'boolean',
   overallScore: 'number',
@@ -527,7 +521,7 @@ export async function requireWorkerAdmin(request, env, deps = {}) {
   if (env.WORKER_ADMIN_TOKEN && bearer && constantTimeEqual(bearer, env.WORKER_ADMIN_TOKEN)) return { ok: true, type: 'admin_token' };
   if (bearer && env.FIREBASE_PROJECT_ID) {
     const claims = await verifyFirebaseIdToken(bearer, env, deps).catch(() => null);
-    if (claims && STAFF_EMAILS.has(String(claims.email || '').toLowerCase())) return { ok: true, type: 'firebase_staff', claims };
+    if (await activeRole(claims, env, deps)) return { ok: true, type: 'firebase_staff', claims };
   }
   return { ok: false };
 }
@@ -550,8 +544,7 @@ export async function requireFirebaseAdminEmailRoute(request, env, deps = {}) {
   if (bearer && env.FIREBASE_PROJECT_ID) {
     claims = await verifyFirebaseIdToken(bearer, env, deps).catch(() => null);
   }
-  const email = String(claims?.email || '').toLowerCase();
-  if (email === 'anmadaan@gmail.com') return { ok: true, claims };
+  if (await activeRole(claims, env, deps) === 'admin') return { ok: true, claims };
   return new Response(JSON.stringify({ ok: false, error: claims ? 'Forbidden' : 'Unauthorized' }), {
     status: claims ? 403 : 401,
     headers: { ...(deps.cors || {}), 'Content-Type': 'application/json' },
@@ -1560,4 +1553,69 @@ async function safeJson(request) {
   } catch (e) {
     return {};
   }
+}
+
+function accessEmail(value) {
+  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return email.length <= 254 && /^[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(email) ? email : '';
+}
+
+async function accessRecord(email, env, deps) {
+  const url = 'https://firestore.googleapis.com/v1/projects/' + env.FIREBASE_PROJECT_ID
+    + '/databases/(default)/documents/staff_access/' + encodeURIComponent(email);
+  const response = await firestoreFetch(url, env, deps.fetch || fetch);
+  return response.ok ? await response.json() : null;
+}
+
+export async function activeRole(claims, env, deps = {}) {
+  const email = accessEmail(claims?.email);
+  if (!email || claims.email_verified !== true) return null;
+  const row = deps.readAccess
+    ? await deps.readAccess(email).catch(() => null)
+    : fromFirestoreDoc(await accessRecord(email, env, deps).catch(() => null));
+  return row?.email === email && row.status === 'active' && ['admin','staff'].includes(row.role) ? row.role : null;
+}
+
+export function accessWrite(name, fields, timestamps, currentDocument) {
+  return { update: { name, fields: toFirestoreFields(fields) }, currentDocument,
+    updateTransforms: timestamps.map(fieldPath => ({ fieldPath, setToServerValue: 'REQUEST_TIME' })) };
+}
+
+export async function changeAccess(claims, input, env, deps = {}) {
+  const actorEmail = accessEmail(claims?.email);
+  const email = accessEmail(input?.email);
+  if (!actorEmail || !claims.uid || claims.email_verified !== true || email === actorEmail) return 403;
+  if (!email) return 400;
+  const actorDoc = await accessRecord(actorEmail, env, deps);
+  const actor = fromFirestoreDoc(actorDoc);
+  if (actor?.email !== actorEmail || actor.role !== 'admin' || actor.status !== 'active') return 403;
+  const target = await accessRecord(email, env, deps);
+  const old = fromFirestoreDoc(target);
+  const { action } = input;
+  const grant = action === 'grant';
+  if (grant === !!old || (old && old.email !== email)) return 409;
+  const name = grant ? (typeof input.name === 'string' ? input.name.trim() : '') : old.name;
+  const role = grant || action === 'role_change' ? input.role : old.role;
+  if (!name || name.length > 120 || !['staff','admin'].includes(role)) return 400;
+  if (!grant && !(action === 'role_change' && role !== old.role ||
+      action === 'revoke' && old.status === 'active' || action === 'restore' && old.status === 'revoked')) return 409;
+  const status = action === 'revoke' ? 'revoked' : action === 'role_change' ? old.status : 'active';
+  const root = 'projects/' + env.FIREBASE_PROJECT_ID + '/databases/(default)/documents';
+  const row = accessWrite(root + '/staff_access/' + email, {
+    name, email, role, status, lastChangedByEmail: actorEmail, lastChangedByName: actor.name,
+    ...(grant ? { migratedAt: null } : {}),
+  }, grant ? ['accessGrantedAt','lastChangedAt'] : ['lastChangedAt'],
+  grant ? { exists: false } : { updateTime: target.updateTime });
+  if (target) row.update.fields = { ...target.fields, ...row.update.fields };
+  // Touch the unchanged actor name under a version precondition. Cross-revocations
+  // conflict on BOTH documents. Every successful change leaves its actor active.
+  const guard = { update: { name: actorDoc.name, fields: { name: actorDoc.fields.name } },
+    updateMask: { fieldPaths: ['name'] }, currentDocument: { updateTime: actorDoc.updateTime } };
+  const audit = accessWrite(root + '/staff_access_audit/' + crypto.randomUUID(), {
+    targetEmail: email, targetName: name, action, previousRole: old?.role ?? null, newRole: role,
+    previousStatus: old?.status ?? null, newStatus: status, actorEmail, actorName: actor.name, actorUid: claims.uid,
+  }, ['createdAt'], { exists: false });
+  const response = await firestoreFetch('https://firestore.googleapis.com/v1/' + root + ':commit', env,
+    deps.fetch || fetch, { method: 'POST', body: JSON.stringify({ writes: [guard,row,audit] }) });
+  return response.ok ? 200 : 409;
 }

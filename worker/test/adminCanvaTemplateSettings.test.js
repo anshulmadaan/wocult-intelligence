@@ -31,7 +31,7 @@ function functionBlock(name) {
 }
 
 function loadHarness(overrides = {}) {
-  const varStart = html.indexOf('var STAFF_EMAILS');
+  const varStart = html.indexOf('var staffAccess');
   const varEnd = html.indexOf('function isStaffUser', varStart);
   const adminStart = html.indexOf('function cloneCanvaTemplate');
   const adminEnd = html.indexOf('function openNewsBriefSocialModal', adminStart);
@@ -94,19 +94,22 @@ function loadHarness(overrides = {}) {
   return { context, elements, writes };
 }
 
-test('Admin tab appears only for the configured Firebase admin email', () => {
+test('Admin tab appears only for the active registered Admin', () => {
   const { context, elements } = loadHarness();
-  context.currentUser = { email: 'anmadaan@gmail.com' };
+  context.currentUser = { emailVerified:true, email: 'anmadaan@gmail.com' };
+  context.staffAccess={email:context.currentUser.email,status:'active',role:'admin'};
   context.updateAdminNavigationVisibility();
   assert.equal(elements.get('admin-nav-card').style.display, 'block');
-  context.currentUser = { email: 'staff@example.com' };
+  context.currentUser = { emailVerified:true, email: 'staff@example.com' };
+  context.staffAccess={email:context.currentUser.email,status:'active',role:'staff'};
   context.updateAdminNavigationVisibility();
   assert.equal(elements.get('admin-nav-card').style.display, 'none');
 });
 
 test('Admin page cannot be opened by manipulating browser state as a non-admin', () => {
   const { context, elements } = loadHarness();
-  context.currentUser = { email: 'poorvi.arya23@gmail.com', uid: 'staff-1' };
+  context.currentUser = { emailVerified:true, email: 'poorvi.arya23@gmail.com', uid: 'staff-1' };
+  context.staffAccess={email:context.currentUser.email,status:'active',role:'staff'};
   context.showAdminDashboard();
   assert.equal(context.hideAllCalled, true);
   assert.equal(context.goToLandingCalled, true);
@@ -159,7 +162,8 @@ test('old three-template Firestore config is merged without writing until explic
       }),
     },
   });
-  context.currentUser = { email: 'anmadaan@gmail.com' };
+  context.currentUser = { emailVerified:true, email: 'anmadaan@gmail.com' };
+  context.staffAccess={email:context.currentUser.email,status:'active',role:'admin'};
   const loaded = await context.loadAdminCanvaTemplates();
   assert.equal(writes.length, 0);
   assert.equal(loaded.length, 4);
@@ -218,7 +222,8 @@ test('field validation enforces headline, subtitle, bullet and unsupported-type 
 
 test('Admin renderer exposes Template 4 editing, enablement, preview upload and Test link controls', () => {
   const { context, elements } = loadHarness();
-  context.currentUser = { email: 'anmadaan@gmail.com' };
+  context.currentUser = { emailVerified:true, email: 'anmadaan@gmail.com' };
+  context.staffAccess={email:context.currentUser.email,status:'active',role:'admin'};
   context.adminCanvaState.templates = context.mergeCanvaTemplateConfig(null);
   context.renderAdminCanvaTemplates();
   const htmlOut = elements.get('admin-canva-template-grid').innerHTML;
@@ -252,7 +257,8 @@ test('save writes all four templates, confirms changed Canva URLs, cancels witho
     window: { confirm: () => { confirmCount += 1; return false; }, open() {} },
     db: { collection: () => ({ doc: () => ({ set: async (payload) => { writes.push(payload); } }) }) },
   });
-  context.currentUser = { email: 'anmadaan@gmail.com' };
+  context.currentUser = { emailVerified:true, email: 'anmadaan@gmail.com' };
+  context.staffAccess={email:context.currentUser.email,status:'active',role:'admin'};
   context.adminCanvaState.templates = context.mergeCanvaTemplateConfig({ template1: { canvaUrl: 'https://canva.link/new-link' } });
   context.adminCanvaState.savedTemplates = context.mergeCanvaTemplateConfig(null);
   assert.equal(await context.saveAdminCanvaTemplates(), false);
@@ -271,7 +277,8 @@ test('failed save retains entered values and safe URL validation rejects tempora
   const { context } = loadHarness({
     db: { collection: () => ({ doc: () => ({ set: async () => { throw new Error('permission-denied'); } }) }) },
   });
-  context.currentUser = { email: 'anmadaan@gmail.com' };
+  context.currentUser = { emailVerified:true, email: 'anmadaan@gmail.com' };
+  context.staffAccess={email:context.currentUser.email,status:'active',role:'admin'};
   context.adminCanvaState.templates = context.mergeCanvaTemplateConfig({ template1: { name: 'Unsaved edit' } });
   context.adminCanvaState.savedTemplates = context.mergeCanvaTemplateConfig(null);
   assert.equal(context.isSafeHttpUrl('https://cdn.example.com/preview.png', false), true);
@@ -285,7 +292,8 @@ test('failed save retains entered values and safe URL validation rejects tempora
 
 test('preview image upload stores only the permanent Worker-returned URL in the form state', async () => {
   const { context } = loadHarness();
-  context.currentUser = { email: 'anmadaan@gmail.com' };
+  context.currentUser = { emailVerified:true, email: 'anmadaan@gmail.com' };
+  context.staffAccess={email:context.currentUser.email,status:'active',role:'admin'};
   context.adminCanvaState.templates = context.mergeCanvaTemplateConfig(null);
   await context.uploadAdminCanvaPreviewImage('template4', new File([new Uint8Array([1, 2, 3])], 'preview.png', { type: 'image/png' }));
   assert.equal(context.adminCanvaState.templates[3].previewImageUrl, 'https://cdn.webflow.com/admin-preview.png');
@@ -299,8 +307,8 @@ test('headline and subtitle exact-fill paths remain separate from AI bullet gene
   assert.match(functionBlock('generateNewsBriefCreativeFields'), /Generate structured JSON only for Wocult Canva Template 3 bullets/);
 });
 
-test('dashboard version badge is 15.33 and static IDs are not duplicated', () => {
-  assert.match(html, /id="app-version">v15\.35<\/small>/);
+test('dashboard version badge is 15.36 and static IDs are not duplicated', () => {
+  assert.match(html, /id="app-version">v15\.36<\/small>/);
   assert.doesNotMatch(html, />15\.20<\/div>/);
   assert.doesNotMatch(html, />15\.16<\/div>/);
   assert.doesNotMatch(html, />15\.15<\/div>/);

@@ -24,7 +24,7 @@ await page.goto('http://shell.test/');
 await page.waitForFunction(()=>typeof showAppSection === 'function');
 assert.equal(await page.getAttribute('html','data-theme'),'light');
 await page.evaluate(()=>{
-  currentUser={email:'anmadaan@gmail.com',uid:'visual-fixture'};
+  currentUser={email:'anmadaan@gmail.com',uid:'visual-fixture'};currentUser.emailVerified=true;staffAccess={email:currentUser.email,status:'active',role:'admin'};
   currentAccessMode='staff';
   document.getElementById('access-screen').style.display='none';
   updateAuthenticatedNavigationForMode();
@@ -219,7 +219,7 @@ assert.equal(await page.getAttribute('html','data-theme'),'dark','theme persists
 await page.locator('#app-theme-toggle').click();
 assert.equal(await page.getAttribute('html','data-theme'),'light');
 await page.evaluate(()=>{
- currentUser={email:STAFF_EMAILS.find(email=>email!==ADMIN_EMAIL)};currentAccessMode='staff';
+ currentUser={email:'staff@example.test'};currentUser.emailVerified=true;staffAccess={email:currentUser.email,status:'active',role:'staff'};currentAccessMode='staff';
  renderAppShell();
 });
 assert.equal(await page.locator('[data-section="admin"]').count(),0,'admin not exposed to unauthorized user');

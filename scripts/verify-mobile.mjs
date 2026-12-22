@@ -5,7 +5,7 @@ import {resolve,extname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium,webkit}=await import(pathToFileURL(resolve(process.argv[2]||'tmp/theme-reference-15.24/tooling/node_modules/playwright/index.mjs')));
-const out=resolve(process.argv[3]||'tmp/mobile-15.35');mkdirSync(out,{recursive:true});
+const out=resolve(process.argv[3]||'tmp/mobile-15.36');mkdirSync(out,{recursive:true});
 const source=resolve(process.argv[4]||'.');
 const browser=await (process.env.MOBILE_ENGINE==='webkit'?webkit.launch({headless:true}):chromium.launch({channel:'chrome',headless:true}));
 const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce',hasTouch:true});
@@ -23,7 +23,7 @@ await page.evaluate(()=>{
  window.qaReadDb={collection(){const q={where(){return q},orderBy(){return q},limit(){return q},doc(){return q},collection(){return q},get:async()=>({exists:false,docs:[],empty:true,forEach(){}})};return q}};
  window.qaStory={id:'qa-story',writerName:'Sample writer',writerEmail:'guest@example.test',title:'Learning to lead',workingTitle:'Learning to lead',status:'draft',body:'<p>A story about learning from a team.</p>',ideaSummary:'A personal account of change at work.',preferredSection:'Health',sourceType:'guest_writer'};
  window.qaMount=(id,mode='staff')=>{
-  hideAllAppScreens();hideStaffLandingPanels();db=null;currentUser={uid:'qa-user',email:mode==='staff'?ADMIN_EMAIL:'guest@example.test',emailVerified:true};currentAccessMode=mode;
+  hideAllAppScreens();hideStaffLandingPanels();db=null;currentUser={uid:'qa-user',email:mode==='staff'?'admin@example.test':'guest@example.test',emailVerified:true};currentUser.emailVerified=true;staffAccess=mode==='staff'?{email:currentUser.email,status:'active',role:'admin'}:null;currentAccessMode=mode;
   const el=document.getElementById(id);if(!el)throw Error('Unknown screen '+id);
   if(el.closest('#landing'))document.getElementById('landing').style.display='block';
   el.style.display=id==='workflow'||id==='main'?'block':'flex';
@@ -53,7 +53,7 @@ const cases=[
  ['calendar',()=>{qaMount('landing-editorial-calendar');editorialCalendarRender();}],
  ['calendar-form',()=>{qaMount('landing-editorial-calendar-editor');}],
  ['webcomm',()=>{qaMount('landing-cards');showAppSection('webcomm');}],['unsent',()=>{qaMount('landing-unsent-admin');window._unsentSubmissions=[{id:'sample',message:'An example reader message',createdAt:new Date().toISOString()}];renderUnsentSubmissions();}],
- ['comments',()=>{qaMount('landing-blog-comments-admin');window._blogComments=Array.from({length:12},(_,i)=>({id:'c'+i,post:'historical-post',name:'Reader '+i,message:'A comment with a long URL https://example.test/'+ 'long'.repeat(30),createdAt:new Date(2025,0,i+1).toISOString()}));renderBlogComments();}],['admin',()=>{qaMount('landing-cards');showAppSection('admin');}],['canva',()=>{qaMount('landing-admin-dashboard');adminCanvaState.templates=mergeCanvaTemplateConfig(null).map(cloneCanvaTemplate);renderAdminCanvaTemplates();}],
+ ['comments',()=>{qaMount('landing-blog-comments-admin');window._blogComments=Array.from({length:12},(_,i)=>({id:'c'+i,post:'historical-post',name:'Reader '+i,message:'A comment with a long URL https://example.test/'+ 'long'.repeat(30),createdAt:new Date(2025,0,i+1).toISOString()}));renderBlogComments();}],['admin',()=>{qaMount('landing-cards');showAppSection('admin');}],['access',()=>{qaMount('landing-cards');db={collection:()=>({get:async()=>({docs:[{data:()=>({name:'Example user',email:'user@example.test',role:'staff',status:'active'})}]})})};showUserAccess();}],['canva',()=>{qaMount('landing-admin-dashboard');adminCanvaState.templates=mergeCanvaTemplateConfig(null).map(cloneCanvaTemplate);renderAdminCanvaTemplates();}],
  ['signin',()=>{currentAccessMode='';currentUser=null;showAccessScreen();updateAuthenticatedNavigationForMode();setAuthenticatedShellVisible(false);}],
  ['signup',()=>{loginMode='signup';updateLoginModeUI();}],
  ['forgot-password',()=>{loginMode='signin';updateLoginModeUI();setLoginError('Enter your email address above to reset your password.');}],

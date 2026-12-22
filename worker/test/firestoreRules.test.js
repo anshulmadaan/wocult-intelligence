@@ -18,10 +18,9 @@ test('firebase.json references Firestore and Storage rules without introducing .
   assert.equal(existsSync(new URL('../../.firebaserc', import.meta.url)), false);
 });
 
-test('existing staff emails and automation collection rules remain unchanged', () => {
-  for (const email of ['poorvi.arya23@gmail.com', 'divya.madaan@gmail.com', 'anmadaan@gmail.com']) {
-    assert.match(rules, new RegExp(`"${email}"`));
-  }
+test('verified registry staff retain automation permissions', () => {
+  assert.doesNotMatch(rules, /@gmail/);
+  assert.match(rules, /isVerifiedAuth\(\) && exists\(staffPath/);
   assert.match(rules, /match \/news_brief_automation\/\{candidateId\} \{/);
   assert.match(rules, /allow read: if isWocultStaff\(\);/);
   assert.match(rules, /allow update: if isWocultStaff\(\);/);
@@ -34,7 +33,7 @@ test('existing staff emails and automation collection rules remain unchanged', (
 
 test('Canva admin identity and authenticated-only read are encoded exactly', () => {
   assert.match(rules, /function isCanvaAdmin\(\) \{/);
-  assert.match(rules, /request\.auth\.token\.email == "anmadaan@gmail\.com"/);
+  assert.ok(rules.includes("get(staffPath()).data.role == 'admin'"));
   assert.match(rules, /match \/editorial_config\/canva_templates \{/);
   assert.match(rules, /allow read: if request\.auth != null;/);
   assert.match(compact(rules), /allow create: if isCanvaAdmin\(\) && validCanvaConfiguration\(\);/);
@@ -54,14 +53,13 @@ test('Canva configuration allows only the exact four template keys and exact tem
 });
 
 test('Canva field validation restricts keys, types and counts', () => {
+  assert.ok(rules.includes('fields[1].type in ["subtitle","bullet"]'));
   assert.match(compact(rules), /field\.keys\(\)\.hasOnly\(\["id", "type", "label"\]\)/);
   assert.match(rules, /field\.id is string/);
   assert.match(rules, /field\.label is string/);
-  assert.match(compact(rules), /field\.type in \["headline", "subtitle", "bullet"\]/);
   assert.match(compact(rules), /size == 1 && isValidCanvaFields1\(fields\)/);
   assert.match(compact(rules), /size == 7 && isValidCanvaFields7\(fields\)/);
   assert.match(compact(rules), /fields\[0\]\.type == "headline"/);
-  assert.match(compact(rules), /fields\[1\]\.type != "headline"/);
   assert.match(compact(rules), /fields\[1\]\.type == "subtitle"/);
   assert.match(compact(rules), /fields\[6\]\.type == "bullet"/);
 });
@@ -78,7 +76,7 @@ test('Canva URL validation supports safe remote URLs and local preview fallbacks
 
 test('catch-all rule excludes editorial_config while preserving non-Canva compatibility access', () => {
   assert.match(rules, /match \/editorial_config\/\{documentId\} \{/);
-  assert.match(rules, /allow read, write: if documentId != "canva_templates";/);
+  assert.match(rules, /allow read: if documentId != "canva_templates";/);
   assert.match(rules, /match \/\{collection\}\/\{document=\*\*\} \{/);
   assert.match(rules, /collection != "news_brief_automation"/);
   assert.match(rules, /collection != "news_brief_automation_runs"/);

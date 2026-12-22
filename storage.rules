@@ -3,12 +3,10 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     function isWocultStaff() {
-      return request.auth != null
-        && request.auth.token.email in [
-          "poorvi.arya23@gmail.com",
-          "divya.madaan@gmail.com",
-          "anmadaan@gmail.com"
-        ];
+      let path = /databases/(default)/documents/staff_access/$(request.auth.token.email.lower());
+      return isVerifiedAuth() && firestore.exists(path)
+        && firestore.get(path).data.status == 'active'
+        && firestore.get(path).data.role in ['admin','staff'];
     }
 
     function isVerifiedAuth() {

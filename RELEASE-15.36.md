@@ -1,0 +1,42 @@
+# Wocult Intelligence v15.36
+
+Upgrades v15.35 from Git baseline 456e54c.
+
+## User access
+
+Admin now opens User access and Canva settings. Admins can grant access to a verified email before first login, change roles, revoke or restore access, and review each person's history. Granting access does not create an Auth account. Revocation does not delete accounts or content. Migrated entries display Existing access because the original grant dates are unknown.
+
+The app waits for a server snapshot before granting staff access. A live role change updates navigation. Revocation stops the calendar, Idea board and access listeners, hides the workspace, signs out and reloads to clear in-memory data. A disconnected or pre-release browser can still show previously downloaded information. Server checks apply to new protected requests independently.
+
+## Contracts and files
+
+- `index.html`, `app-ui.js`, `app-ui.css` and `app-navigation.js` implement the two Admin cards, access screen and dialogs, verified user subscription, role checks, navigation and cache version. The legacy staff key is removed. Idea board uses the shared role helpers.
+- `firestore.rules` permits verified self reads and Admin listing for `staff_access/{lowercaseEmail}`. Only Admins read `staff_access_audit/{eventId}`. No frontend writes are permitted to either collection. Internal drafts, editorial calendar, memory, moderation and interview listing now require staff access. Guest Writers retain their own profiles, stories and discussions. Interview keys retain individual reads and answer updates. Public comments, UNSENT submission, brief reads and unrelated fallback paths remain. Anonymous draft reads, edits and editorial configuration writes previously allowed by permissive rules are denied. Check any external clients relying on those permissions before rollout. Canva field type validation is performed by position to stay within the Firestore expression limit.
+- `storage.rules` checks the registry for staff podcast and calendar operations. Invited podcast access, authenticated interview recordings and public calendar image reads retain existing rules.
+- `worker/src/index.js` and `worker/src/newsBriefAutomation.js` check verified identities and current registry data for staff routes, podcast staff recognition and Admin Canva preview uploads. The existing server token integration remains separate. Article retrieval for the existing protected publishing route uses authenticated Firestore reads. No Webflow configuration or content changes. Public and guest generation endpoints remain public.
+- `POST /admin/staff-access` accepts a Firebase ID token and JSON containing email and action. Grant also needs name and role. Role changes need role. Roles are admin or staff. Status is active or revoked. The Worker derives actor identity, timestamps and previous values. Each Firestore commit requires the acting Admin document's read version, writes its unchanged name, checks the target version or absence, and creates an immutable event with server time. Self changes are rejected. Conflicting changes fail atomically and require reloading. An active Admin always survives a successful commit. Privileged Firebase operators remain outside client rules.
+- `scripts/staff-access-migration.mjs` produces an offline staging ruleset with --stage or a create-only commit payload by default. Legacy events use a migration label with null actor email and UID. No user impersonation or backdated grants.
+- Browser coverage and fixtures in `scripts/` include `theme-screen-inventory.json`, `verify-app-shell.mjs`, `verify-deep-themes.mjs`, `verify-guest-profile-dates.mjs`, `verify-idea-board.mjs`, `verify-mobile.mjs`, `verify-navigation-guest-writer.mjs`, `verify-refine-scroll.mjs` and `verify-staff-access.mjs`.
+- Updated tests in `worker/test/` include `adminCanvaTemplateSettings.test.js`, `appShell.test.js`, `dashboardNewsBriefSubmission.test.js`, `firestoreRules.test.js`, `firestoreRulesEmulator.test.js`, `guestWriterProfileDates.test.js`, `ideaBoard.test.js`, `newsBriefImageRoute.test.js`, `podcastPrepClient.test.js` and `staffAccess.test.js`.
+
+## Validation
+
+321 project tests and 34 Firestore and Storage emulator tests passed. The emulator exercised the six-write migration, duplicate prevention, live authorization, cross-Admin conflict, direct write denial, audit history, guest permissions and Storage revocation. Chrome ran 1,736 layout checks in light and dark themes, 86 deep-screen round trips, 14 Refine cases, shell, navigation, Guest Writer, Idea board and a simulated live access session. These browser tests used local fixtures. Syntax and whitespace checks passed. No separate project lint, format, build or type-check commands are configured.
+
+## Permission audit
+
+The previous rules allowed anyone to read or delete articles, write ordinary drafts, and access nested version and discussion data. The staff tracker, calendar, draft submission and publishing, News Brief image and social tools and Guest Writer review use articles. Writers query their own guest stories and related versions, idea messages and review messages. No repository public reader or anonymous author was found. The legacy protected /webflow-from-firebase route did fetch its selected article anonymously. It now uses the same service-account Firestore transport as /news-briefs/image. The dashboard uses /webflow-news and /webflow-posts with Firebase-authenticated metadata reads and updates. Automation uses its own trusted Firestore client.
+
+The old editorial_config wildcard permitted non-Canva writes. No anonymous configuration writer was found. /generate and /debug-brief read editorial_config/editorial_brief and continue to do so. The dashboard reads and saves editorial_config/canva_templates under its existing authenticated-read and Admin-write policy. The access review covers callers in this repository. External integrations cannot be inferred from absence in source.
+
+## Approved rollout procedure
+
+1. Obtain release approval. Restore Wrangler sign-in and verify the correct Worker account, project, existing Firebase bindings, read/write permissions and current deployed version. Verify the existing Firebase CLI identity, Auth email verification, GitHub Pages target, rules and empty collections again. Capture rollback artifacts before writes. Stop on drift.
+2. Generate staging rules from 456e54c. Review the diff for only two collection exclusions. Deploy only those Firestore rules and confirm the release content and client denials. Recheck both collections using privileged reads. Stop if either contains unexpected data.
+3. Apply the six create-only writes in one Firestore documents commit using the authenticated operator. Verify all three records and matching migration events including timestamps, null original grant dates and Anshul as active Admin. Divya must be active Staff and Poorvi revoked Staff. Stop on mismatch.
+4. Deploy and verify final Firestore and Storage rules and the registry-aware Worker in one coordinated window, then release the frontend via GitHub Pages. Keep the access endpoint unavailable until seeding is verified. Replace staging rules entirely. No migration route or temporary credentials are needed.
+5. Verify live rule content, Worker behavior, v15.36 assets, active Admin and Staff navigation, denied revoked and unregistered requests, self protection, guest paths, Canva and audit readability. Avoid changes to real accounts or content for testing. Old tabs should reopen the app.
+
+## Recovery
+
+The migrationState and nextStep guards allow only baseline with empty collections, staging with empty or exactly verified data, and final rules with verified data. A retry after a lost commit response must read both collections before deciding whether to seed. The six create-only writes share a single commit timestamp. Any mismatch or later administrative edit stops automatic replay. Do not run staging over final rules. Before cutover keep staging rules protecting any seeded data. After cutover retain the registry, audit records and server-side denial for revoked accounts. Roll back presentation changes only with compatible registry checks. If a backend fails, suspend access management, preserve the verified active Admin and repair or roll forward the affected component. Never restore the original unrestricted catch-all or the old hard-coded authorizers over a populated registry. Reverify actual access after recovery.

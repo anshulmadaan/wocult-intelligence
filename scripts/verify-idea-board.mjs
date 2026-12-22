@@ -28,16 +28,16 @@ await page.evaluate(()=>{
  function documentRef(path){return {id:path.split('/').at(-1),collection:n=>query(path+'/'+n),update:async data=>{check();records.set(path,{...records.get(path),...data});emit();},delete:async()=>{check();records.delete(path);emit();}};}
  function query(path,field,direction,limit){return {doc:id=>documentRef(path+'/'+id),orderBy:(f,d)=>query(path,f,d,limit),limit:n=>query(path,field,direction,n),get:async()=>snapshot(path,field,direction,limit),add:async data=>{check();records.set(path+'/'+(++id),data);emit();return {id:String(id)};},onSnapshot:(cb,error)=>{const l={path,field,direction,limit,cb,error};listeners.add(l);if(ideaFixture.readFail)error(Error('Fixture read failure'));else if(!ideaFixture.loading)cb(snapshot(path,field,direction,limit));return ()=>listeners.delete(l);}};}
  db={collection:n=>query(n),batch:()=>{const refs=[];return {delete:r=>refs.push(r),commit:async()=>{if(ideaFixture.cleanupFail)throw Error('Fixture cleanup failure');for(const ref of refs)await ref.delete();}}}};
- window.mountIdeasAs=(uid,email,mode='staff')=>{hideAllAppScreens();currentUser={uid,email,displayName:uid};currentAccessMode=mode;showAppSection('ideas');renderAppShell();};
- mountIdeasAs('Creator','poorvi.arya23@gmail.com');
+ window.mountIdeasAs=(uid,email,mode='staff')=>{hideAllAppScreens();currentUser={uid,email,emailVerified:true,displayName:uid};staffAccess={email,status:'active',role:uid==='Admin'?'admin':'staff'};currentAccessMode=mode;showAppSection('ideas');renderAppShell();};
+ mountIdeasAs('Creator','creator@example.test');
 });
 assert.deepEqual((await page.locator('#app-nav .app-nav-item').allTextContents()).slice(0,3),['Home','Idea board','Draft new stories']);
 assert(await page.getByText('Capture the ideas worth coming back to.').isVisible());
-await page.evaluate(()=>{ideaFixture.loading=true;mountIdeasAs('Creator','poorvi.arya23@gmail.com');});
+await page.evaluate(()=>{ideaFixture.loading=true;mountIdeasAs('Creator','creator@example.test');});
 assert(await page.getByText('Loading ideas…',{exact:true}).isVisible());
-await page.evaluate(()=>{ideaFixture.loading=false;ideaFixture.readFail=true;mountIdeasAs('Creator','poorvi.arya23@gmail.com');});
+await page.evaluate(()=>{ideaFixture.loading=false;ideaFixture.readFail=true;mountIdeasAs('Creator','creator@example.test');});
 assert(await page.getByText('Failed to load ideas. Open Idea board again to retry.').isVisible());
-await page.evaluate(()=>{ideaFixture.readFail=false;mountIdeasAs('Creator','poorvi.arya23@gmail.com');});
+await page.evaluate(()=>{ideaFixture.readFail=false;mountIdeasAs('Creator','creator@example.test');});
 await page.getByRole('button',{name:'+ New idea',exact:true}).click();
 for(const id of ['idea-title','idea-description-input','idea-priority-input'])assert(await page.locator('#'+id).getAttribute('required')!==null);
 assert.equal(await page.locator('#idea-priority-input').inputValue(),'');
@@ -56,7 +56,7 @@ await page.locator('#idea-comment').fill('Useful idea. Let us discuss the eviden
 await page.evaluate(()=>ideaFixture.fail=true);await page.getByRole('button',{name:'Post comment',exact:true}).click();assert(await page.getByText('Failed to post comment. Please try again.').isVisible());assert.equal(await page.locator('#idea-comment').inputValue(),'Useful idea. Let us discuss the evidence.');
 await page.evaluate(()=>ideaFixture.fail=false);await page.getByRole('button',{name:'Post comment',exact:true}).click();await page.waitForSelector('.idea-comment');assert.match(await page.locator('.idea-comment').textContent(),/Colleague/);
 await page.evaluate(()=>{for(const l of ideaFixture.listeners)if(l.path.includes('/comments'))l.error(Error('Fixture read failure'));});assert(await page.getByText('Failed to load comments. Reopen this idea to retry.').isVisible());
-await page.keyboard.press('Escape');await page.evaluate(()=>mountIdeasAs('Creator','poorvi.arya23@gmail.com'));await page.locator('.idea-card').click();assert.match(await page.locator('.idea-comment').textContent(),/Colleague/);await page.keyboard.press('Escape');
+await page.keyboard.press('Escape');await page.evaluate(()=>mountIdeasAs('Creator','creator@example.test'));await page.locator('.idea-card').click();assert.match(await page.locator('.idea-comment').textContent(),/Colleague/);await page.keyboard.press('Escape');
 await page.getByRole('button',{name:'+ New idea',exact:true}).click();await page.locator('#idea-title').fill('Newest idea');await page.locator('#idea-description-input').fill('Keep this for the next editorial discussion.');await page.locator('#idea-priority-input').selectOption('low');await page.getByRole('button',{name:'Save idea',exact:true}).click();await page.waitForSelector('dialog',{state:'detached'});assert.match(await page.locator('.idea-card').first().textContent(),/Newest idea/);
 for(const width of [1920,1366,820,768,430,390,360,320]){
  await page.setViewportSize({width,height:900});

@@ -21,7 +21,7 @@ for(const [width,height] of [[1920,1080],[1920,900],[1440,900],[1366,768],[1100,
  await page.setViewportSize({width,height});
  for(const theme of ['light','dark']){
  await page.evaluate(theme=>{
-  currentUser={uid:'qa',email:ADMIN_EMAIL};currentAccessMode='staff';hideAllAppScreens();
+  currentUser={uid:'qa',email:'admin@example.test'};currentUser.emailVerified=true;staffAccess={email:currentUser.email,status:'active',role:'admin'};currentAccessMode='staff';hideAllAppScreens();
   document.getElementById('workflow').style.display='block';showWorkflowStep('refine');
   if(document.documentElement.getAttribute('data-theme')!==theme)toggleAppTheme();
   document.getElementById('chat-article-preview').innerHTML='<p>Sample story text for independent article scrolling.</p>'.repeat(90);

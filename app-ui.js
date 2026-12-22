@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '15.35';
+  var APP_VERSION = '15.36';
   var THEME_KEY = 'wocult_ui_theme';
   var currentSection = 'home';
   var lastDrawerFocus = null;
@@ -187,7 +187,8 @@
       ['Blog Comments','Review, edit and delete blog comments.','interview',function(){showBlogCommentsAdmin();}]
     ]},
     admin:{title:'Admin',sub:'Manage authorized Wocult Intelligence settings.',cards:[
-      ['Canva Settings','Manage Canva social template settings.','admin',function(){showAdminDashboard();}]
+      ['User access','Manage who can access Wocult Intelligence.','admin',function(){showUserAccess();}],
+      ['Canva settings','Manage social creative templates.','admin',function(){showAdminDashboard();}]
     ]}
   };
 
@@ -270,6 +271,7 @@
     wrapScreenFunction('showEditorialCalendar','editorial','Editorial Calendar','Editorial tracker / Editorial Calendar');
     wrapScreenFunction('showUnsentAdmin','webcomm','UNSENT','Web Comm / UNSENT');
     wrapScreenFunction('showBlogCommentsAdmin','webcomm','Blog Comments','Web Comm / Blog Comments');
+    wrapScreenFunction('showUserAccess','admin','User access','Admin / User access');
     wrapScreenFunction('showAdminDashboard','admin','Canva Settings','Admin / Canva Settings');
     renderAppShell();
   };

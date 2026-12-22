@@ -17,7 +17,7 @@ await page.route('**/*',async route=>{
 try{
  await page.goto('http://profiles.test');await page.waitForFunction(()=>typeof showAppSection==='function');
  await page.evaluate(()=>{
-  hideAllAppScreens();currentUser={uid:'staff',email:ADMIN_EMAIL};currentAccessMode='staff';
+  hideAllAppScreens();currentUser={uid:'staff',email:'admin@example.test'};currentUser.emailVerified=true;staffAccess={email:currentUser.email,status:'active',role:'admin'};currentAccessMode='staff';
   document.getElementById('landing').style.display='block';
   const stamp=iso=>({toDate:()=>new Date(iso)});
   const common={email:'writer@example.test',alias:'A writer',phone:'1234567890',location:'New Delhi',preferredSection:'Work',shortBio:'A thoughtful contributor.',storyPitch:'A story about learning.',experiencePerspective:'Experience working with teams.'};
@@ -51,10 +51,10 @@ try{
   }
  }
  await cards.nth(2).getByRole('button',{name:'Open',exact:true}).click();assert.match(await detail.textContent(),/Approved: Date unavailable/);
- assert.equal(await page.locator('#app-version').textContent(),'v15.35');
+ assert.equal(await page.locator('#app-version').textContent(),'v15.36');
  for(const mode of ['guest_writer','podcast_prep_guest','guest']){
   await page.evaluate(m=>{hideAllAppScreens();currentUser={uid:'guest',email:'guest@example.test'};currentAccessMode=m;renderAppShell();showGuestWriterApplications();},mode);
   assert(!(await page.locator('#landing-guest-writer-applications').isVisible()));
  }
- console.log('PASS: profile date/time, ordering, historical records, approval refresh, staff-only screen, Light/Dark desktop/mobile, v15.35. No production writes.');
+ console.log('PASS: profile date/time, ordering, historical records, approval refresh, staff-only screen, Light/Dark desktop/mobile, v15.36. No production writes.');
 }finally{await browser.close();}

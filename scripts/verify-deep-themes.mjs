@@ -20,7 +20,7 @@ await page.evaluate(()=>{
  window.qaReadDb={collection(){const q={where(){return q},orderBy(){return q},limit(){return q},doc(){return q},collection(){return q},get:async()=>({exists:false,docs:[],empty:true,forEach(){}})};return q}};
  window.qaStory={id:'qa-story',writerName:'Sample writer',writerEmail:'guest@example.test',title:'Learning to lead',workingTitle:'Learning to lead',status:'draft',body:'<p>A story about learning from a team.</p>',ideaSummary:'A personal account of change at work.',preferredSection:'Health',sourceType:'guest_writer'};
  window.qaMount=(id,mode='staff')=>{
-  hideAllAppScreens();hideStaffLandingPanels();db=null;currentUser={uid:'qa-user',email:mode==='staff'?ADMIN_EMAIL:'guest@example.test',emailVerified:true};currentAccessMode=mode;
+  hideAllAppScreens();hideStaffLandingPanels();db=null;currentUser={uid:'qa-user',email:mode==='staff'?'admin@example.test':'guest@example.test',emailVerified:true};currentUser.emailVerified=true;staffAccess=mode==='staff'?{email:currentUser.email,status:'active',role:'admin'}:null;currentAccessMode=mode;
   const el=document.getElementById(id);if(!el)throw Error('Unknown screen '+id);
   if(el.closest('#landing'))document.getElementById('landing').style.display='block';
   el.style.display=id==='workflow'||id==='main'?'block':'flex';
@@ -50,7 +50,7 @@ const cases=[
  ['calendar',()=>{qaMount('landing-editorial-calendar');editorialCalendarRender();}],
  ['calendar-form',()=>{qaMount('landing-editorial-calendar-editor');}],
  ['webcomm',()=>showAppSection('webcomm')],['unsent',()=>{qaMount('landing-unsent-admin');window._unsentSubmissions=[{id:'sample',message:'An example reader message',createdAt:new Date().toISOString()}];renderUnsentSubmissions();}],
- ['comments',()=>{qaMount('landing-blog-comments-admin');renderBlogComments();}],['admin',()=>showAppSection('admin')],['canva',()=>{qaMount('landing-admin-dashboard');adminCanvaState.templates=mergeCanvaTemplateConfig(null).map(cloneCanvaTemplate);renderAdminCanvaTemplates();}],
+ ['comments',()=>{qaMount('landing-blog-comments-admin');renderBlogComments();}],['admin',()=>showAppSection('admin')],['access',()=>{qaMount('landing-cards');db={collection:()=>({get:async()=>({docs:[{data:()=>({name:'Example user',email:'user@example.test',role:'staff',status:'active'})}]})})};showUserAccess();}],['canva',()=>{qaMount('landing-admin-dashboard');adminCanvaState.templates=mergeCanvaTemplateConfig(null).map(cloneCanvaTemplate);renderAdminCanvaTemplates();}],
  ['signin',()=>{currentAccessMode='';currentUser=null;showAccessScreen();updateAuthenticatedNavigationForMode();setAuthenticatedShellVisible(false);}],
  ['signup',()=>{loginMode='signup';updateLoginModeUI();}],
  ['forgot-password',()=>{loginMode='signin';updateLoginModeUI();setLoginError('Enter your email address above to reset your password.');}],

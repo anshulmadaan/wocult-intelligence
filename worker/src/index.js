@@ -3,7 +3,7 @@ import {
   requireFirebaseAdminEmailRoute,
   requireProtectedRoute,
   scheduledNewsBriefAutomation,
-  verifyFirebaseIdToken,
+  verifyFirebaseIdToken, activeRole, changeAccess,
 } from './newsBriefAutomation.js';
 
 export default {
@@ -339,15 +339,9 @@ export default {
       if (!bearer || !env.FIREBASE_PROJECT_ID) return null;
       return verifyFirebaseIdToken(bearer, env).catch(() => null);
     };
-    const workerStaffEmails = new Set(['poorvi.arya23@gmail.com', 'divya.madaan@gmail.com', 'anmadaan@gmail.com']);
-    const canAccessPodcastSession = (claims, session) => {
-      const email = String(claims?.email || '').toLowerCase();
-      if (workerStaffEmails.has(email)) return true;
-      if (!claims?.email_verified) return false;
-      if (!session || String(session.normalizedGuestEmail || '').toLowerCase() !== email) return false;
-      return !session.guestUid || session.guestUid === claims.user_id || session.guestUid === claims.sub;
-    };
-    const isWorkerStaff = (claims) => workerStaffEmails.has(String(claims?.email || '').toLowerCase());
+    const podcastStaffRole = claims => activeRole(claims, env, {
+      readAccess: email => getFirestoreDocLocal('staff_access', email),
+    });
     const downloadStorageObject = async (path) => {
       const bucket = env.FIREBASE_STORAGE_BUCKET || 'wocult-tasks.firebasestorage.app';
       const token = await getGoogleAccessTokenLocal('https://www.googleapis.com/auth/devstorage.read_only', 'Podcast Prep audio download');
@@ -656,6 +650,18 @@ export default {
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { headers: cors });
+    }
+
+    if (url.pathname === '/admin/staff-access') {
+      if (request.method !== 'POST') return jsonResponse({ ok: false }, 405);
+      try {
+        const claims = await requireFirebaseUser(request);
+        if (!claims) return jsonResponse({ ok: false }, 401);
+        const status = await changeAccess(claims, await request.json(), env);
+        return jsonResponse({ ok: status === 200 }, status);
+      } catch {
+        return jsonResponse({ ok: false }, 503);
+      }
     }
 
     if (url.pathname === '/news-briefs/unsplash-search') {
@@ -1727,8 +1733,7 @@ export default {
         if (!sessionId || !questionId || !versionId) return jsonResponse({ ok: false, error: 'Missing sessionId, questionId or versionId' }, 400);
         const session = await getFirestoreDocLocal('podcast_sessions', sessionId);
         if (!session) return jsonResponse({ ok: false, error: 'Session not found' }, 404);
-        if (!isWorkerStaff(claims)) return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
-        if (!canAccessPodcastSession(claims, session)) return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        if (!await podcastStaffRole(claims)) return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
         const result = await transcribePodcastVersion({ sessionId, questionId, versionId });
         return jsonResponse(result);
       } catch (e) {
@@ -1746,7 +1751,7 @@ export default {
       try {
         const claims = await requireFirebaseUser(request);
         if (!claims) return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
-        if (!isWorkerStaff(claims)) return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
+        if (!await podcastStaffRole(claims)) return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
         const body = await request.json().catch(() => ({}));
         const sessionId = String(body.sessionId || '').trim();
         const questionId = String(body.questionId || '').trim();
@@ -1754,7 +1759,6 @@ export default {
         if (!sessionId || !questionId || !versionId) return jsonResponse({ ok: false, error: 'Missing sessionId, questionId or versionId' }, 400);
         const session = await getFirestoreDocLocal('podcast_sessions', sessionId);
         if (!session) return jsonResponse({ ok: false, error: 'Session not found' }, 404);
-        if (!canAccessPodcastSession(claims, session)) return jsonResponse({ ok: false, error: 'Forbidden' }, 403);
         return await downloadPodcastAudioVersion({ session, sessionId, questionId, versionId });
       } catch (e) {
         const status = e.status || 500;
@@ -1775,7 +1779,7 @@ export default {
         if (!session) return jsonResponse({ ok: false, error: 'Session not found' }, 404);
         const invitedEmail = String(session.guestEmail || session.normalizedGuestEmail || '').toLowerCase();
         const actualEmail = String(claims.email || '').toLowerCase();
-        if (workerStaffEmails.has(actualEmail)) return jsonResponse({ ok: true, role: 'staff' });
+        if (await podcastStaffRole(claims)) return jsonResponse({ ok: true, role: 'staff' });
         if (actualEmail !== invitedEmail) {
           return jsonResponse({ ok: false, reason: 'wrong_email', invitedEmail });
         }
@@ -1832,9 +1836,9 @@ export default {
           return jsonResponse({ error: 'Missing docId' }, 400);
         }
 
-        const fbUrl = `https://firestore.googleapis.com/v1/projects/wocult-tasks/databases/(default)/documents/articles/${docId}`;
-
-        const fbRes = await fetch(fbUrl);
+        if (typeof docId !== 'string' || /[/?#%]/.test(docId) || /^\.{1,2}$/.test(docId)) return jsonResponse({ok:false},400);
+        const fbRes = await firestoreFetchLocal(firestoreDocUrl('articles',docId));
+        if (!fbRes.ok) return jsonResponse({ok:false},fbRes.status);
         const fbData = await fbRes.json();
 
         const f = fbData.fields || {};

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<link rel="stylesheet" href="app-ui.css?v=15.35">
+<link rel="stylesheet" href="app-ui.css?v=15.36">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:var(--font-ui);background:var(--app-bg);color:var(--app-text);min-height:100vh}
@@ -274,7 +274,7 @@ We’re looking for honest, experience-led stories — not polished perfection.<
   <div class="app-brand"><span class="app-brand-mark">W</span><span><strong>Wocult</strong><small>Intelligence</small></span></div>
   <nav id="app-nav" class="app-nav" aria-label="Primary"></nav>
   <div class="app-profile">
-    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.35</small></span></div>
+    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.36</small></span></div>
     <button type="button" class="app-logout" onclick="logout()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg><span>Logout</span></button>
   </div>
 </aside>
@@ -621,10 +621,10 @@ We’re looking for honest, experience-led stories — not polished perfection.<
         <div class="lcard-desc">Review, edit, and delete blog comments.</div>
         <div class="lcard-cta">Open comments</div>
       </div>
-      <div class="lcard" id="admin-nav-card" onclick="showAdminDashboard()" style="display:none">
+      <div class="lcard" id="admin-nav-card" onclick="showAppSection('admin')" style="display:none">
         <div class="lcard-icon">AD</div>
         <div class="lcard-title">Admin</div>
-        <div class="lcard-desc">Manage Wocult Intelligence settings for Canva social templates.</div>
+        <div class="lcard-desc">Manage user access and Canva settings.</div>
         <div class="lcard-cta">Open Admin</div>
       </div>
         </div>
@@ -632,6 +632,7 @@ We’re looking for honest, experience-led stories — not polished perfection.<
     </div>
   </div>
 
+  <div id="landing-user-access" class="landing" style="display:none;padding-top:32px"></div>
   <div id="landing-admin-dashboard" class="landing" style="display:none;padding-top:32px">
     <div class="scratch-screen" style="max-width:1120px">
       <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:20px;flex-wrap:wrap">
@@ -1744,12 +1745,10 @@ var workflowReviewPrepared = false;
 var workflowPreviousLandingScreen = '';
 var currentAccessMode = '';
 var currentAccessKey = '';
-var STAFF_EMAILS = [
-  "poorvi.arya23@gmail.com",
-  "divya.madaan@gmail.com",
-  "anmadaan@gmail.com"
-];
-var ADMIN_EMAIL = "anmadaan@gmail.com";
+var staffAccess = null;
+var stopAccess = null;
+var accessEpoch = 0;
+var accessView = 0;
 var currentUser = null;
 var currentGuestWriterProfile = null;
 var currentGuestWriterArticleId = '';
@@ -1863,10 +1862,11 @@ var adminCanvaState = {
 };
 
 function isStaffUser(user) {
-  return !!(user && STAFF_EMAILS.indexOf((user.email || '').toLowerCase()) !== -1);
+  return !!(user && user.emailVerified && staffAccess && staffAccess.email === (user.email || '').toLowerCase()
+    && staffAccess.status === 'active' && ['admin','staff'].includes(staffAccess.role));
 }
 function isAdminUser(user) {
-  return !!(user && String(user.email || '').toLowerCase() === ADMIN_EMAIL);
+  return isStaffUser(user) && staffAccess.role === 'admin';
 }
 function updateAdminNavigationVisibility() {
   var nav = document.getElementById('admin-nav-card');
@@ -2235,6 +2235,7 @@ function signInWithGoogle() {
   });
 }
 function logout() {
+  stopAccessSession();
   clearUnsavedChanges();
   resetNewsBriefSocialState();
   clearAccessSession(false);
@@ -2349,10 +2350,59 @@ function routeSignedInUser(user) {
   currentAccessMode = 'guest_writer';
   return loadGuestWriterProfile(user.uid);
 }
+function stopAccessSession() {
+  accessEpoch++;
+  if (stopAccess) stopAccess();
+  stopAccess = null;
+  staffAccess = null;
+  if (typeof stopIdeaBoard === 'function') stopIdeaBoard();
+  editorialCalendarStopLive();
+  closeAccessView();
+}
 function handleAuthStateChanged(user) {
-  console.info('[PodcastPrep Route] Pending session:', !!sessionStorage.getItem('pendingPodcastPrepSessionId'));
-  if (user) return routeSignedInUser(user);
-  showAccessScreen();
+  var hadStaff = isStaffUser(currentUser);
+  stopAccessSession();
+  if (hadStaff) { document.body.style.visibility = "hidden"; location.reload(); return; }
+  currentUser = user;
+  if (!user) {
+    showAccessScreen();
+    if (document.body.style.visibility === 'hidden') return;
+    var message = sessionStorage.getItem('accessNotice');
+    if (message) { sessionStorage.removeItem('accessNotice'); setLoginError(message); }
+    return;
+  }
+  if (!user.emailVerified || !user.email) return routeSignedInUser(user);
+  var epoch = accessEpoch, first = true;
+  function deny(message) {
+    if (epoch !== accessEpoch) return;
+    stopAccessSession();
+    currentAccessMode = '';
+    currentUser = null;
+    sessionStorage.setItem('accessNotice', message);
+    document.body.style.visibility = "hidden";
+    auth.signOut().finally(function(){ location.reload(); });
+  }
+  stopAccess = db.collection('staff_access').doc(user.email.toLowerCase()).onSnapshot({includeMetadataChanges:true},function(snapshot) {
+    if (epoch !== accessEpoch || snapshot.metadata.hasPendingWrites || snapshot.metadata.fromCache) return;
+    var wasStaff = isStaffUser(user), wasAdmin = isAdminUser(user);
+    staffAccess = snapshot.exists ? snapshot.data() : null;
+    if (!isStaffUser(user) && (wasStaff || (staffAccess && staffAccess.status === 'revoked' && !getPendingPodcastPrepSessionId()))) {
+      return deny('Your Wocult Intelligence access has been revoked. If you believe this is an error, contact a Wocult administrator.');
+    }
+    if (first || (!wasStaff && isStaffUser(user))) { first = false; return routeSignedInUser(user); }
+    if (wasAdmin !== isAdminUser(user)) {
+      var leavingAdmin = wasAdmin && (document.querySelector('#app-nav [data-section="admin"][aria-current="page"]')
+        || document.getElementById('landing-admin-dashboard').style.display === 'flex'
+        || document.getElementById('landing-user-access').style.display === 'flex');
+      updateAuthenticatedNavigationForMode();
+      renderAppShell();
+      if (leavingAdmin) {
+        closeAccessView();
+        resetAppBackNavigation();
+        goToLanding();
+      }
+    }
+  },function(){ deny('Access could not be verified. Please sign in again.'); });
 }
 function navigateHome() {
   if (currentAccessMode === 'podcast_prep_guest') {
@@ -3160,13 +3210,6 @@ function handleAccessKey(key) {
   currentAccessKey = cleaned;
   document.getElementById('access-key-input').value = cleaned;
   document.getElementById('access-error').style.display = 'none';
-  if (cleaned === 'WOCSTAFF26') {
-    currentAccessMode = 'staff';
-    saveAccessSession(currentAccessMode, currentAccessKey);
-    hideAllAppScreens();
-    goToLanding();
-    return true;
-  }
   if (cleaned.indexOf('INT-') === 0) {
     currentAccessMode = 'guest';
     saveAccessSession(currentAccessMode, currentAccessKey);
@@ -7852,6 +7895,7 @@ function showMain() {
   switchTab(activeTab || 'cards');
 }
 function hideStaffLandingPanels() {
+  closeAccessView();
   if (typeof stopIdeaBoard === 'function') stopIdeaBoard();
   updateTopUpdatedVisibility(false);
   [
@@ -12591,6 +12635,118 @@ function currentNewsBriefSocialTemplates() {
   return newsBriefSocialState.templateConfigSnapshot || NEWS_BRIEF_SOCIAL_CANVA_DEFAULTS;
 }
 
+function closeAccessView() {
+  accessView++;
+  var panel = document.getElementById('landing-user-access');
+  if (panel) { panel.style.display = 'none'; panel.replaceChildren(); }
+}
+function accessDate(time) {
+  return time ? time.toDate().toLocaleString() : 'Date unavailable';
+}
+function showUserAccess() {
+  if (!guardAdminScreen()) return;
+  hideStaffLandingPanels();
+  document.getElementById('landing').style.display = 'block';
+  var panel = document.getElementById('landing-user-access'), view = ++accessView;
+  panel.style.display = 'flex';
+  panel.innerHTML = `<div class="scratch-screen" style="max-width:1160px">
+    <button class="app-back-link" onclick="goBackInApp('admin')">&larr; Back</button>
+    <div class="access-head"><h2>User access</h2><button class="btn-lg btn-y" id="access-new">+ Add user</button></div>
+    <p role="status" id="access-feedback"></p><div id="access-list"></div>
+    <dialog aria-label="Add user"><form>
+      <h2>Add user</h2>
+      <label>Name<input name="fullName" maxlength="120" required></label>
+      <label>Email<input name="email" type="email" maxlength="254" required></label>
+      <label>Role<select name="role"><option value="staff">Staff</option><option value="admin">Admin</option></select></label>
+      <p role="alert"></p><button type="button" onclick="this.closest('dialog').close()">Cancel</button>
+      <button class="btn-lg btn-y">Add user</button></form></dialog>
+    <dialog aria-label="Access history"><div class="access-head"><h2>Access history</h2>
+      <button onclick="this.closest('dialog').close()">Close</button></div><div id="access-events"></div></dialog>
+  </div>`;
+  var [add,history] = panel.querySelectorAll('dialog'), form = add.querySelector('form');
+  var list = panel.querySelector('#access-list'), feedback = panel.querySelector('#access-feedback');
+  var error = add.querySelector('p'), busy = false;
+  function valid(){ return view === accessView && isAdminUser(currentUser); }
+  panel.querySelector('#access-new').onclick = function(){ form.reset(); error.textContent=''; add.showModal(); };
+  form.onsubmit = function(event){
+    event.preventDefault();
+    change({action:'grant',name:form.fullName.value.trim(),email:form.email.value.trim().toLowerCase(),role:form.role.value});
+  };
+  async function change(input) {
+    if (!valid() || busy) return;
+    busy = true;
+    var status = add.open ? error : feedback;
+    status.textContent = 'Saving?';
+    try {
+      var res = await workerFetch('/admin/staff-access',{method:'POST',body:JSON.stringify(input)});
+      if (!valid()) return;
+      if (!res.ok) {
+        status.textContent = res.status===409 ? 'User already exists or access changed. Refresh and try again.' :
+          res.status===400 ? 'Check the name, email and role.' : 'Could not save access. Refresh and try again.';
+        return;
+      }
+      add.close();
+      await load();
+    } catch (_) { status.textContent = 'Could not save access. Try again.'; }
+    finally { busy = false; }
+  }
+  async function events(row) {
+    var root = panel.querySelector('#access-events');
+    root.textContent = 'Loading?';
+    history.showModal();
+    try {
+      var snap = await db.collection('staff_access_audit').where('targetEmail','==',row.email).get({source:'server'});
+      if (!valid() || !history.open || history.dataset.email !== row.email) return;
+      root.textContent = row.name+' ? '+row.email;
+      snap.docs.map(d=>d.data()).sort((a,b)=>b.createdAt.toMillis()-a.createdAt.toMillis()).forEach(function(e){
+        var p = document.createElement('p');
+        p.textContent = accessDate(e.createdAt)+' ? '+e.action.replaceAll('_',' ')+' ? '+e.actorName+' ? '+
+          [e.previousRole,e.previousStatus].filter(Boolean).join(' ')+' ? '+e.newRole+' '+e.newStatus;
+        root.append(p);
+      });
+    } catch (_) { root.textContent='Could not load history.'; }
+  }
+  async function load() {
+    feedback.textContent='Loading?';
+    try {
+      var snap = await db.collection('staff_access').get({source:'server'});
+      if (!valid()) return;
+      list.replaceChildren();
+      feedback.textContent='';
+      var labels=['Name','Email','Role','Status','Access granted','Last changed','Actions'];
+      function line(values,header){
+        var line=document.createElement('div');
+        line.className=header?'access-row access-labels':'access-row';
+        values.forEach(function(value,i){
+          var cell=document.createElement('div');
+          cell.dataset.label=labels[i];
+          cell.textContent=value;
+          line.append(cell);
+        });
+        list.append(line);
+        return line.lastChild;
+      }
+      line(labels,true);
+      snap.docs.map(d=>d.data()).sort((a,b)=>a.status.localeCompare(b.status)||a.name.localeCompare(b.name)).forEach(function(row){
+        var admin=row.role==='admin', active=row.status==='active';
+        var actions=line([row.name,row.email,admin?'Admin':'Staff',active?'Active':'Revoked',
+          row.accessGrantedAt?accessDate(row.accessGrantedAt):'Existing access',accessDate(row.lastChangedAt),'']);
+        function button(label,fn){
+          var b=document.createElement('button'); b.textContent=label; b.onclick=fn; actions.append(b);
+        }
+        if (row.email!==staffAccess.email) {
+          button(admin?'Make Staff':'Make Admin',()=>change({email:row.email,action:'role_change',role:admin?'staff':'admin'}));
+          button(active?'Revoke':'Restore',function(){
+            if (active && !confirm('Revoke access for '+row.name+'? They will immediately lose access to Wocult Intelligence. Their existing content will remain unchanged.')) return;
+            change({email:row.email,action:active?'revoke':'restore'});
+          });
+        }
+        button('Access history',function(){ history.dataset.email=row.email; events(row); });
+      });
+    } catch (_) { feedback.textContent='Could not load users. Reopen User access to retry.'; }
+  }
+  load();
+}
 function showAdminDashboard() {
   if (!guardAdminScreen()) return;
   hideStaffLandingPanels();
@@ -15569,8 +15725,8 @@ if (podcastPrepFromUrl) {
   }
 }
 </script>
-<script src="idea-board.js?v=15.35"></script>
-<script src="app-ui.js?v=15.35"></script>
-<script src="app-navigation.js?v=15.35"></script>
+<script src="idea-board.js?v=15.36"></script>
+<script src="app-ui.js?v=15.36"></script>
+<script src="app-navigation.js?v=15.36"></script>
 </body>
 </html>

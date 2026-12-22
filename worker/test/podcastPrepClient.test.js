@@ -498,7 +498,7 @@ test('shared login password visibility is accessible and does not persist the pa
 
 test('staff dashboard rendering requires explicit staff authorization', () => {
   const staff = functionBody('isStaffUser');
-  assert.match(staff, /STAFF_EMAILS\.indexOf\(\(user\.email \|\| ''\)\.toLowerCase\(\)\) !== -1/);
+  assert.match(staff, /user.emailVerified && staffAccess/);
 
   const landing = functionBody('goToLanding');
   assert.match(landing, /currentAccessMode !== 'staff' \|\| !isStaffUser\(currentUser\)/);
@@ -633,8 +633,8 @@ test('Podcast Prep create disables duplicate clicks while creation is in progres
   assert.match(reset, /finishPodcastPrepCreateButton\(false\)/);
 });
 
-test('application version badge is 15.33', () => {
-  assert.match(html, /id="app-version">v15\.35<\/small>/);
+test('application version badge is 15.36', () => {
+  assert.match(html, /id="app-version">v15\.36<\/small>/);
   assert.doesNotMatch(html, />15\.20<\/div>/);
   assert.doesNotMatch(html, />15\.19<\/div>/);
   assert.doesNotMatch(html, />15\.18<\/div>/);
