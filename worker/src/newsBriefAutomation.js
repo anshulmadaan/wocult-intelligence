@@ -1621,6 +1621,21 @@ function clearInvitation(fields) {
   delete fields.invitePurpose;
 }
 
+async function canSendSetup(row, lookup) {
+  if (row?.status !== 'active' || row.activatedAt || row.onboardingCompletedAt || row.migratedAt ||
+      row.activatedByUid || row.onboardingCompletedByUid || !['staff','admin'].includes(row.role)) return false;
+  const account = await lookup(row.email);
+  // An unfinished signup may still need a fresh link after its first link expired.
+  return account === null || (row.invitePurpose === 'setup' && account.emailVerified !== true && !account.disabled);
+}
+
+export async function setupEligibility(email, env, lookup) {
+  const normalized = accessEmail(email);
+  if (!normalized) return false;
+  const row = fromFirestoreDoc(await accessRecord(normalized, env, {}));
+  return row?.email === normalized && canSendSetup(row, lookup);
+}
+
 export async function changeAccess(claims, input, env, deps = {}) {
   const actorEmail = accessEmail(claims?.email);
   const email = accessEmail(input?.email);
@@ -1641,12 +1656,15 @@ export async function changeAccess(claims, input, env, deps = {}) {
   if (!name || name.length > 120 || !['staff','admin'].includes(role) || (send && !validRecipient(email))) return 400;
   if (!create && !(action === 'role_change' && role !== old.role && ['active','revoked'].includes(old.status) ||
       action === 'revoke' && old.status === 'active' ||
+      action === 'revoke_setup_invitation' && old.status === 'active' && old.invitePurpose === 'setup' ||
       action === 'restore' && old.status === 'revoked' && !old.invitationRevoked ||
       action === 'reinvite' && old.status === 'revoked' && old.invitationRevoked === true ||
       action === 'send_setup_invitation' && old.status === 'active' && old.invitePurpose !== 'setup' ||
       action === 'resend_setup_invitation' && old.status === 'active' && old.invitePurpose === 'setup' ||
       ['resend_invitation','revoke_invitation'].includes(action) && old.status === 'invited')) return 409;
-  const status = setupSend ? old.status : send ? 'invited' : action === 'restore' ? 'active' : action === 'role_change' ? old.status : 'revoked';
+  if (setupSend && !await canSendSetup(old, deps.lookupAccount)) return 409;
+  const preserveStatus = setupSend || action === 'revoke_setup_invitation' || action === 'role_change';
+  const status = preserveStatus ? old.status : send ? 'invited' : action === 'restore' ? 'active' : 'revoked';
   const root = accessRoot(env);
   const token = send ? hex(crypto.getRandomValues(new Uint8Array(32))) : null;
   const row = accessWrite(root + '/staff_access/' + email, {

@@ -14,9 +14,14 @@ function fixture(t) {
   const actor = {name:root+admin,updateTime:'2026-01-01T00:00:00Z',fields:{
     email:{stringValue:admin},name:{stringValue:'Owner'},status:{stringValue:'active'},role:{stringValue:'admin'},
   }};
-  const state = {identity,actor,email,commits:[],messages:[],logs:[]};
+  const state = {identity,actor,email,env,commits:[],messages:[],logs:[]};
   for (const method of ['warn','error','log','info']) t.mock.method(console,method,(...args)=>state.logs.push(args));
   t.mock.method(globalThis,'fetch',async(url,init)=>{
+    if (url==='https://oauth2.googleapis.com/token') return Response.json({access_token:crypto.randomUUID()});
+    if (url.endsWith('/projects/demo-access/accounts:lookup')) {
+      assert.deepEqual(JSON.parse(init.body),{email:[email]});
+      return state.lookup();
+    }
     if (url.includes('accounts:lookup')) return Response.json({users:[identity]});
     if (url.endsWith('/staff_access/'+encodeURIComponent(admin))) return Response.json(actor);
     if (url.endsWith('/staff_access/'+encodeURIComponent(email))) {
@@ -62,7 +67,7 @@ for (const role of ['admin','staff']) test('Admin invitation through Graph, vali
   assert.ok(!JSON.stringify(s.commits).includes(token));
   assert.ok(!JSON.stringify(await result.json()).includes(token));
   const view=await s.post('invitations/validate',{token},false);
-  assert.deepEqual(await view.json(),{email:s.email,role});
+  assert.deepEqual(await view.json(),{email:s.email,role,mode:'activation'});
   const activate=(auth=true)=>s.post('invitations/activate',{token,role:'admin',email:s.email},auth);
   assert.equal((await activate(false)).status,401);
   assert.equal((await activate()).status,403);
@@ -93,4 +98,33 @@ test('invitation route rejects unverified, Staff, revoked and legacy direct gran
   assert.equal((await s.post('admin/staff-access',{action:'grant',role:'staff',email:s.email,name:'New'})).status,409);
   assert.equal(s.commits.length,0);
   assert.equal(s.messages.length,0);
+});
+
+test('setup eligibility is Admin-only and the send path independently checks registration',async t=>{
+  const s=fixture(t);
+  const {privateKey}=(await import('node:crypto')).generateKeyPairSync('rsa',{modulusLength:2048});
+  s.env.FIREBASE_PRIVATE_KEY=privateKey.export({format:'pem',type:'pkcs8'});
+  s.env.FIREBASE_CLIENT_EMAIL='service@example.test';
+  s.doc={...s.actor,name:s.actor.name.replace('owner@','new@'),fields:{...s.actor.fields,
+    email:{stringValue:s.email},role:{stringValue:'staff'}}};
+  const check=(auth=true)=>s.post('admin/setup-eligibility',{email:s.email},auth);
+  const send=()=>s.post('admin/staff-access',{email:s.email,action:'send_setup_invitation'});
+  assert.equal((await check(false)).status,401);
+  s.actor.fields.role.stringValue='staff';
+  assert.equal((await check()).status,403);
+  s.actor.fields.role.stringValue='admin';
+  s.lookup=()=>Response.json({users:[{email:s.email,emailVerified:true}]});
+  assert.deepEqual(await (await check()).json(),{eligible:false});
+  assert.equal((await send()).status,409);
+  s.lookup=()=>new Response(null,{status:403});
+  assert.equal((await check()).status,503);
+  assert.equal((await send()).status,503);
+  assert.equal(s.messages.length,0);
+  assert.equal(s.commits.length,0);
+  s.lookup=()=>Response.json({});
+  assert.deepEqual(await (await check()).json(),{eligible:true});
+  assert.equal((await send()).status,200);
+  assert.equal(s.messages.length,1);
+  assert.equal(s.doc.fields.status.stringValue,'active');
+  assert.equal(s.doc.fields.role.stringValue,'staff');
 });

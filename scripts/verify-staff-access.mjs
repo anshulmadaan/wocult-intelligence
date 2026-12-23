@@ -28,7 +28,8 @@ try {
       {email:'z@example.test',name:'Zed',role:'staff',status:'active'},
       {email:'a@example.test',name:'Ada',role:'staff',status:'revoked'},
       {email:'me@example.test',name:'Me',role:'admin',status:'active'},
-      {email:'pending@example.test',name:'Pending',role:'admin',status:'invited'}
+      {email:'pending@example.test',name:'Pending',role:'admin',status:'invited'},
+      {email:'unregistered@example.test',name:'Unregistered',role:'staff',status:'active'}
     ];
     window.stops=[];
     window.writes=[];
@@ -40,7 +41,12 @@ try {
       return q;
     }};
     window.auth={signOut(){sessionStorage.setItem('qaStops',stops.join(','));return Promise.resolve();}};
-    window.workerFetch=async(path,opts)=>{writes.push(JSON.parse(opts.body));return {ok:true};};
+    window.workerFetch=async(path,opts)=>{
+      const input=JSON.parse(opts.body);
+      if(path==='/admin/setup-eligibility') return {ok:true,json:async()=>({eligible:input.email==='unregistered@example.test'})};
+      writes.push(input);
+      return {ok:true};
+    };
     handleAuthStateChanged({email:'Me@example.test',uid:'me',emailVerified:true});
     emit('admin','active',true);
     if(isStaffUser(currentUser))throw Error('Cache authorized');
@@ -51,17 +57,21 @@ try {
   await page.getByText('User access',{exact:true}).first().click();
   const rows=page.locator('.access-row:not(.access-labels)');
   await rows.first().waitFor();
-  assert.deepEqual(await rows.locator('div:first-child').allTextContents(),['Me','Zed','Pending','Ada']);
+  assert.deepEqual(await rows.locator('div:first-child').allTextContents(),['Me','Unregistered','Zed','Pending','Ada']);
   assert.equal(await rows.first().locator('button').count(),1);
-  assert.deepEqual(await rows.nth(2).locator('button').allTextContents(),['Resend invitation','Revoke invitation','Access history']);
+  assert.deepEqual(await rows.nth(3).locator('button').allTextContents(),['Resend invitation','Revoke invitation','Access history']);
+  await rows.nth(1).getByText('Send invitation',{exact:true}).waitFor();
+  assert.equal(await rows.nth(2).getByText('Send invitation',{exact:true}).count(),0);
   await page.getByText('+ Add user',{exact:true}).click();
   await page.locator('#landing-user-access input[name=fullName]').fill('New');
   await page.locator('#landing-user-access input[name=email]').fill('NEW@Example.test');
-  await page.getByRole('button',{name:'Send invitation',exact:true}).click();
+  await page.getByRole('dialog',{name:'Add user'}).getByRole('button',{name:'Send invitation',exact:true}).click();
   assert.deepEqual(await page.evaluate(()=>writes[0]),{action:'invite',role:'staff',email:'new@example.test',name:'New'});
   page.once('dialog',async d=>{assert.match(d.message(),/Revoke access for Zed/);await d.dismiss();});
-  await rows.nth(1).getByText('Revoke',{exact:true}).click();
+  await rows.nth(2).getByText('Revoke',{exact:true}).click();
   assert.equal(await page.evaluate(()=>writes.length),1);
+  await rows.nth(1).getByText('Send invitation',{exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>writes[1]),{email:'unregistered@example.test',action:'send_setup_invitation'});
   await rows.first().getByText('Access history').click();
   await page.evaluate(()=>emit('staff'));
   assert.equal(await page.locator('#app-nav [data-section=admin]').count(),0);

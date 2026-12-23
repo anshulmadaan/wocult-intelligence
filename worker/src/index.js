@@ -3,7 +3,7 @@ import {
   requireFirebaseAdminEmailRoute,
   requireProtectedRoute,
   scheduledNewsBriefAutomation,
-  verifyFirebaseIdToken, activeRole, changeAccess, resolveInvitation, activateInvitation,
+  verifyFirebaseIdToken, activeRole, changeAccess, setupEligibility, resolveInvitation, activateInvitation,
 } from './newsBriefAutomation.js';
 import { sendMicrosoftMail, validRecipient, safeMailDiagnostic, diagnoseMicrosoftToken } from './microsoftMail.js';
 
@@ -706,12 +706,36 @@ export default {
       }
     }
 
+    const lookupAccount = async email => {
+      const token = await getGoogleAccessTokenLocal('https://www.googleapis.com/auth/identitytoolkit', 'Account lookup');
+      const response = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/accounts:lookup`, {
+        method:'POST', redirect:'manual', headers:{ Authorization:'Bearer '+token, 'Content-Type':'application/json' },
+        body:JSON.stringify({email:[email]}),
+      });
+      if (!response.ok) throw Error('Account lookup unavailable');
+      const data = await response.json();
+      if (!data || data.error || (data.users !== undefined && !Array.isArray(data.users))) throw Error('Invalid lookup');
+      return data.users?.[0] ?? null;
+    };
+    if (url.pathname === '/admin/setup-eligibility') {
+      if (request.method !== 'POST') return jsonResponse({ok:false},405);
+      const admin = await requireFirebaseAdminEmailRoute(request, env, {cors});
+      if (admin instanceof Response) return admin;
+      try {
+        const {email} = await request.json();
+        const eligible = await setupEligibility(email,env,lookupAccount);
+        return jsonResponse({eligible});
+      } catch {
+        return jsonResponse({ok:false},503);
+      }
+    }
+
     if (url.pathname === '/admin/staff-access') {
       if (request.method !== 'POST') return jsonResponse({ ok: false }, 405);
       try {
         const claims = await requireFirebaseUser(request);
         if (!claims) return jsonResponse({ ok: false }, 401);
-        const status = await changeAccess(claims, await request.json(), env);
+        const status = await changeAccess(claims, await request.json(), env, {lookupAccount});
         return jsonResponse({ ok: status === 200 || status === 202 }, status);
       } catch {
         return jsonResponse({ ok: false }, 503);

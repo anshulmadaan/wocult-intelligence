@@ -1135,7 +1135,7 @@ test('invitation lifecycle, stale links, races and atomic activation for both ro
     assert.ok(invited.invitationLastSentAt && invited.invitedByUid===a.uid);
     assert.ok(Math.abs(invited.inviteExpiresAt.toMillis()-invited.inviteCreatedAt.toMillis()-604800000)<10000);
     assert.ok(!JSON.stringify(invited).includes(first));
-    assert.deepEqual(await resolveInvitation(first,env,deps),{email,role});
+    assert.deepEqual(await resolveInvitation(first,env,deps),{email,role,mode:'activation'});
     assert.equal(await activeRole(actor,env,deps),null);
     await assertFails(getDocs(collection(authed(email),'ideas')));
     await assertFails(updateDoc(doc(authed(email),'staff_access',email),{status:'active'}));
@@ -1176,4 +1176,65 @@ test('invitation lifecycle, stale links, races and atomic activation for both ro
   assert.equal(await changeAccess(a,input,env,{...deps,sendMail:async()=>{throw Error('offline');}}),502);
   assert.equal((await getDoc(doc(admin,'staff_access',input.email))).data().status,'invited');
   assert.equal(await changeAccess(a,{...input,action:'resend_invitation'},env,deps),200);
+});
+
+test('legacy setup invitation preserves active access, rejects registered accounts and consumes only the latest link', async () => {
+  await testEnv.clearFirestore();
+  const origin='http://'+process.env.FIRESTORE_EMULATOR_HOST;
+  const env={FIREBASE_PROJECT_ID:PROJECT_ID,FIREBASE_ACCESS_TOKEN:'owner'};
+  const owner={email:'owner@example.test',uid:'owner',email_verified:true};
+  const staff={email:'existing@example.test',uid:'existing',email_verified:true};
+  const email=staff.email;
+  const granted=new Date('2026-01-01T00:00:00Z');
+  await testEnv.withSecurityRulesDisabled(async ctx=>{
+    for(const [user,role] of [[owner,'admin'],[staff,'staff']]) await setDoc(doc(ctx.firestore(),'staff_access',user.email),
+      {name:role,role,status:'active',email:user.email,accessGrantedAt:granted});
+  });
+  const read=async()=> (await getDoc(doc(authed(owner.email),'staff_access',email))).data();
+  let account={emailVerified:true}, token, count=0;
+  const deps={fetch:(url,opts)=>fetch(url.replace('https://firestore.googleapis.com',origin),opts),
+    lookupAccount:async()=>account,sendMail:async(_,m)=>{
+      token=m.html.match(/invite=([a-f0-9]{64})/)[1];
+      count++;
+    }};
+  const edit=action=>changeAccess(owner,{email,role:'admin',action},env,deps);
+  const send=()=>edit('send_setup_invitation'), resend=()=>edit('resend_setup_invitation');
+  assert.equal(await send(),409);
+  assert.equal(count,0);
+  account=null;
+  assert.equal(await send(),200);
+  const first=token;
+  assert.deepEqual(await resolveInvitation(first,env,deps),{email,role:'staff',mode:'setup'});
+  assert.equal(await activeRole(staff,env,deps),'staff');
+  assert.equal(await resend(),200);
+  assert.equal(await activateInvitation(staff,first,env,deps),403);
+  await testEnv.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'staff_access',email),{inviteExpiresAt:new Date(0)}));
+  assert.equal(await resolveInvitation(token,env,deps),null);
+  assert.equal(await activateInvitation(staff,token,env,deps),403);
+  assert.equal(await resend(),200);
+  assert.equal(await edit('revoke_setup_invitation'),200);
+  assert.equal(await activateInvitation(staff,token,env,deps),403);
+  assert.equal(await activeRole(staff,env,deps),'staff');
+  assert.equal(await send(),200);
+  assert.equal(await edit('revoke'),200);
+  assert.equal(await activateInvitation(staff,token,env,deps),403);
+  assert.equal(await activeRole(staff,env,deps),null);
+  assert.equal(await edit('restore'),200);
+  assert.equal(await send(),200);
+  account={emailVerified:false};
+  assert.equal(await resend(),200);
+  assert.equal(await activateInvitation({...staff,email_verified:false},token,env,deps),403);
+  account.emailVerified=true;
+  assert.equal(await resend(),409);
+  assert.equal(await activateInvitation(staff,token,env,deps),200);
+  assert.equal(await activateInvitation(staff,token,env,deps),403);
+  account=null;
+  assert.equal(await send(),409);
+  const row=await read();
+  assert.equal(row.role,'staff');
+  assert.equal(row.status,'active');
+  assert.equal(row.accessGrantedAt.toMillis(),granted.getTime());
+  assert.ok(row.onboardingCompletedAt && !row.inviteTokenHash && !row.invitePurpose);
+  const events=(await getDocs(collection(authed(owner.email),'staff_access_audit'))).docs.map(d=>d.data());
+  assert.equal(events.filter(e=>e.action==='complete_setup' && e.previousStatus==='active' && e.newStatus==='active').length,1);
 });

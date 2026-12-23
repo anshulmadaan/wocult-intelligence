@@ -5,7 +5,7 @@ import {resolve,extname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const {chromium,webkit}=await import(pathToFileURL(resolve(process.argv[2]||'tmp/theme-reference-15.24/tooling/node_modules/playwright/index.mjs')));
-const out=resolve(process.argv[3]||'tmp/mobile-15.40');mkdirSync(out,{recursive:true});
+const out=resolve(process.argv[3]||'tmp/mobile-15.42');mkdirSync(out,{recursive:true});
 const source=resolve(process.argv[4]||'.');
 const browser=await (process.env.MOBILE_ENGINE==='webkit'?webkit.launch({headless:true}):chromium.launch({channel:'chrome',headless:true}));
 const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce',hasTouch:true});
