@@ -1,3 +1,4 @@
+import { sendMicrosoftMail, validRecipient } from './microsoftMail.js';
 export const NEWS_TRACKER_API =
   'https://script.google.com/macros/s/AKfycbx0jptMFVvxkqzxzPLjh0buzWyeILTS_D8gcKWciLVmUhd2AdQ9CIWvfyGYbXcZH-Dx/exec?key=wocult-news-tracker-2026';
 
@@ -1581,6 +1582,44 @@ export function accessWrite(name, fields, timestamps, currentDocument) {
     updateTransforms: timestamps.map(fieldPath => ({ fieldPath, setToServerValue: 'REQUEST_TIME' })) };
 }
 
+const invitationLifetime = 7 * 24 * 60 * 60 * 1000;
+const hex = bytes => Array.from(bytes, n => n.toString(16).padStart(2,'0')).join('');
+async function hashInvitation(token) {
+  return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))));
+}
+
+function invitationMessage(to, role, token) {
+  const url = 'https://intelligence.wocult.com/?invite=' + token;
+  return {
+    to, subject: "You're invited to Wocult Intelligence",
+    html: `<div style="background:#f4f3ef;padding:32px 12px;font:16px/1.6 Arial,sans-serif;color:#202120">
+      <div style="max-width:520px;margin:auto;background:white;padding:32px;border-top:5px solid #f6cc31">
+      <strong style="letter-spacing:3px">WOCULT</strong>
+      <h1 style="font-size:25px;line-height:1.25">You're invited to Wocult Intelligence</h1>
+      <p>Join the Wocult team as ${role === 'admin' ? 'an Admin' : 'a Staff member'}. Create your account and verify this email address to get started.</p>
+      <p style="margin:28px 0"><a href="${url}" style="display:inline-block;background:#ffda46;color:#181818;text-decoration:none;font-weight:bold;padding:13px 22px;border-radius:8px">Create your account</a></p>
+      <p>Already have an account? Use the same link and sign in with this email address.</p>
+      <p style="font-size:14px;color:#545454">This personal link expires in 7 days. Please don't forward it. If you weren't expecting this invitation, you can ignore this email.</p>
+      </div></div>`,
+  };
+}
+
+function accessRoot(env) {
+  return 'projects/' + env.FIREBASE_PROJECT_ID + '/databases/(default)/documents';
+}
+
+async function commitAccess(env, deps, writes) {
+  const response = await firestoreFetch('https://firestore.googleapis.com/v1/' + accessRoot(env) + ':commit',
+    env, deps.fetch || fetch, {method:'POST', body:JSON.stringify({writes})});
+  if (!response.ok) throw Error('Access commit failed');
+  return response.json();
+}
+
+function clearInvitation(fields) {
+  delete fields.inviteTokenHash;
+  delete fields.inviteExpiresAt;
+}
+
 export async function changeAccess(claims, input, env, deps = {}) {
   const actorEmail = accessEmail(claims?.email);
   const email = accessEmail(input?.email);
@@ -1592,21 +1631,32 @@ export async function changeAccess(claims, input, env, deps = {}) {
   const target = await accessRecord(email, env, deps);
   const old = fromFirestoreDoc(target);
   const { action } = input;
-  const grant = action === 'grant';
-  if (grant === !!old || (old && old.email !== email)) return 409;
-  const name = grant ? (typeof input.name === 'string' ? input.name.trim() : '') : old.name;
-  const role = grant || action === 'role_change' ? input.role : old.role;
-  if (!name || name.length > 120 || !['staff','admin'].includes(role)) return 400;
-  if (!grant && !(action === 'role_change' && role !== old.role ||
-      action === 'revoke' && old.status === 'active' || action === 'restore' && old.status === 'revoked')) return 409;
-  const status = action === 'revoke' ? 'revoked' : action === 'role_change' ? old.status : 'active';
-  const root = 'projects/' + env.FIREBASE_PROJECT_ID + '/databases/(default)/documents';
+  const create = action === 'invite';
+  const send = create || action === 'resend_invitation' || action === 'reinvite';
+  if (create === !!old || (old && old.email !== email)) return 409;
+  const name = create ? (typeof input.name === 'string' ? input.name.trim() : '') : old.name;
+  const role = create || action === 'role_change' ? input.role : old.role;
+  if (!name || name.length > 120 || !['staff','admin'].includes(role) || (send && !validRecipient(email))) return 400;
+  if (!create && !(action === 'role_change' && role !== old.role && ['active','revoked'].includes(old.status) ||
+      action === 'revoke' && old.status === 'active' ||
+      action === 'restore' && old.status === 'revoked' && !old.invitationRevoked ||
+      action === 'reinvite' && old.status === 'revoked' && old.invitationRevoked === true ||
+      ['resend_invitation','revoke_invitation'].includes(action) && old.status === 'invited')) return 409;
+  const status = send ? 'invited' : action === 'restore' ? 'active' : action === 'role_change' ? old.status : 'revoked';
+  const root = accessRoot(env);
+  const token = send ? hex(crypto.getRandomValues(new Uint8Array(32))) : null;
   const row = accessWrite(root + '/staff_access/' + email, {
     name, email, role, status, lastChangedByEmail: actorEmail, lastChangedByName: actor.name,
-    ...(grant ? { migratedAt: null } : {}),
-  }, grant ? ['accessGrantedAt','lastChangedAt'] : ['lastChangedAt'],
-  grant ? { exists: false } : { updateTime: target.updateTime });
+    ...(send ? {
+      inviteTokenHash:await hashInvitation(token), invitedByUid:claims.uid,
+      invitedByName:actor.name, invitedByEmail:actorEmail, invitationRevoked:false,
+      inviteExpiresAt:new Date(Date.now() + invitationLifetime).toISOString(), invitationLastSentAt:null,
+    } : {}),
+    ...(action === 'revoke_invitation' ? {invitationRevoked:true} : {}),
+  }, send ? ['inviteCreatedAt','lastChangedAt'] : ['lastChangedAt'],
+  create ? { exists: false } : { updateTime: target.updateTime });
   if (target) row.update.fields = { ...target.fields, ...row.update.fields };
+  if (!send) clearInvitation(row.update.fields);
   // Touch the unchanged actor name under a version precondition. Cross-revocations
   // conflict on BOTH documents. Every successful change leaves its actor active.
   const guard = { update: { name: actorDoc.name, fields: { name: actorDoc.fields.name } },
@@ -1615,7 +1665,55 @@ export async function changeAccess(claims, input, env, deps = {}) {
     targetEmail: email, targetName: name, action, previousRole: old?.role ?? null, newRole: role,
     previousStatus: old?.status ?? null, newStatus: status, actorEmail, actorName: actor.name, actorUid: claims.uid,
   }, ['createdAt'], { exists: false });
-  const response = await firestoreFetch('https://firestore.googleapis.com/v1/' + root + ':commit', env,
-    deps.fetch || fetch, { method: 'POST', body: JSON.stringify({ writes: [guard,row,audit] }) });
-  return response.ok ? 200 : 409;
+  // Rotate the hash before sending. A mail failure leaves only a pending, resendable invitation.
+  const committed = await commitAccess(env, deps, [guard,row,audit]);
+  if (!send) return 200;
+  try {
+    await (deps.sendMail || sendMicrosoftMail)(env, invitationMessage(email, role, token));
+  } catch {
+    return 502;
+  }
+  // Only stamp this generation. A concurrent resend, revocation or activation wins.
+  const stamp = {
+    transform:{document:row.update.name,fieldTransforms:[{fieldPath:'invitationLastSentAt',setToServerValue:'REQUEST_TIME'}]},
+    currentDocument:{updateTime:committed.writeResults[1].updateTime},
+  };
+  try { await commitAccess(env, deps, [stamp]); } catch { return 202; }
+  return 200;
+}
+
+export async function resolveInvitation(token, env, deps = {}) {
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return null;
+  const hash = await hashInvitation(token);
+  const response = await firestoreFetch('https://firestore.googleapis.com/v1/' + accessRoot(env) + ':runQuery',
+    env, deps.fetch || fetch, {method:'POST',body:JSON.stringify({structuredQuery:{
+      from:[{collectionId:'staff_access'}],limit:1,
+      where:{fieldFilter:{field:{fieldPath:'inviteTokenHash'},op:'EQUAL',value:{stringValue:hash}}},
+    }})});
+  const doc = (await response.json()).find(result => result.document)?.document;
+  const row = fromFirestoreDoc(doc);
+  if (!row || row.status !== 'invited' || row.inviteTokenHash !== hash || row.email !== row.id ||
+      !['admin','staff'].includes(row.role) || !(Date.parse(row.inviteExpiresAt) > Date.now())) return null;
+  return {email:row.email,role:row.role};
+}
+
+export async function activateInvitation(claims, token, env, deps = {}) {
+  const email = accessEmail(claims?.email);
+  if (!email || !claims.uid || claims.email_verified !== true || typeof token !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(token)) return 403;
+  const doc = await accessRecord(email, env, deps);
+  const old = fromFirestoreDoc(doc);
+  if (!old || old.email !== email || old.status !== 'invited' || !['staff','admin'].includes(old.role) ||
+      old.inviteTokenHash !== await hashInvitation(token) || !(Date.parse(old.inviteExpiresAt) > Date.now())) return 403;
+  const row = accessWrite(doc.name, {
+    status:'active', activatedByUid:claims.uid, lastChangedByEmail:email, lastChangedByName:old.name,
+  }, ['accessGrantedAt','activatedAt','lastChangedAt'], {updateTime:doc.updateTime});
+  row.update.fields = {...doc.fields,...row.update.fields};
+  clearInvitation(row.update.fields);
+  const audit = accessWrite(accessRoot(env) + '/staff_access_audit/' + crypto.randomUUID(), {
+    targetEmail:email,targetName:old.name,action:'activate',previousRole:old.role,newRole:old.role,
+    previousStatus:'invited',newStatus:'active',actorEmail:email,actorName:old.name,actorUid:claims.uid,
+  }, ['createdAt'], {exists:false});
+  await commitAccess(env, deps, [row,audit]);
+  return 200;
 }

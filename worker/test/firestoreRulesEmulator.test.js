@@ -887,7 +887,7 @@ test('Guest Writer profile approval records exact server time and preserves exis
 });
 
 import { migration, initialUsers, migrationState } from '../../scripts/staff-access-migration.mjs';
-import { activeRole, changeAccess } from '../src/newsBriefAutomation.js';
+import { activeRole, changeAccess, resolveInvitation, activateInvitation } from '../src/newsBriefAutomation.js';
 
 test('atomic migration and live registry enforcement including conflicting Admins', async () => {
   await testEnv.clearFirestore();
@@ -936,8 +936,9 @@ test('atomic migration and live registry enforcement including conflicting Admin
   assert.equal(await edit(a,a.email,'revoke'),403);
   assert.equal(await edit(a,a.email,'role_change','staff'),403);
   assert.equal(await edit(b,c.email,'restore'),403);
-  assert.equal(await edit(a,' New@Example.Test ','grant','staff'),200);
-  assert.equal(await edit(a,'new@example.test','grant','staff'),409);
+  deps.sendMail = async () => {};
+  assert.equal(await edit(a,' New@Example.Test ','invite','staff'),200);
+  assert.equal(await edit(a,'new@example.test','invite','staff'),409);
   assert.equal(await edit(a,b.email,'revoke'),200);
   await assertFails(getDocs(collection(staff,'ideas')));
   assert.equal(await activeRole(b,env,deps),null);
@@ -1100,4 +1101,79 @@ test('To-do ownership, assignment, status and comments are independent and live'
   await assertFails(deleteDoc(task(a)));await assertFails(deleteDoc(task(b)));
   await assertSucceeds(deleteDoc(task(admin)));await assertSucceeds(deleteDoc(comment(admin)));
   await assertFails(setDoc(comment(b),data));
+});
+
+test('invitation lifecycle, stale links, races and atomic activation for both roles', async () => {
+  await testEnv.clearFirestore();
+  const origin = 'http://'+process.env.FIRESTORE_EMULATOR_HOST;
+  const env = {FIREBASE_PROJECT_ID:PROJECT_ID,FIREBASE_ACCESS_TOKEN:'owner'};
+  const [a,b] = initialUsers.map(([,email])=>({email,uid:email.split('@')[0],email_verified:true}));
+  const admin=authed(a.email);
+  await testEnv.withSecurityRulesDisabled(async c=>{
+    for(const [user,role] of [[a,'admin'],[b,'staff']]) await setDoc(doc(c.firestore(),'staff_access',user.email),
+      {name:role,email:user.email,role,status:'active'});
+  });
+  let token, mailCount=0;
+  const deps = {fetch:(url,opts)=>fetch(url.replace('https://firestore.googleapis.com',origin),opts),
+    sendMail: async (_,m)=>{
+      mailCount++;
+      assert.equal(m.subject,"You're invited to Wocult Intelligence");
+      assert.ok(m.html.includes('Create your account') && m.html.includes('7 days'));
+      token=m.html.match(/https:\/\/intelligence\.wocult\.com\/\?invite=([a-f0-9]{64})"/)?.[1];
+      assert.ok(token);
+    }};
+  for (const role of ['admin','staff']) {
+    const email=role+'-invited@example.test';
+    const actor={email,uid:'new-'+role,email_verified:true};
+    const edit=(action,as=a)=>changeAccess(as,{action,email,role,name:'New user'},env,deps);
+    const read=async()=> (await getDoc(doc(admin,'staff_access',email))).data();
+    assert.equal(await edit('invite',b),403);
+    assert.equal(await edit('grant'),409);
+    assert.equal(await edit('invite'),200);
+    const first=token, invited=await read();
+    assert.equal(invited.status,'invited');
+    assert.ok(invited.invitationLastSentAt && invited.invitedByUid===a.uid);
+    assert.ok(Math.abs(invited.inviteExpiresAt.toMillis()-invited.inviteCreatedAt.toMillis()-604800000)<10000);
+    assert.ok(!JSON.stringify(invited).includes(first));
+    assert.deepEqual(await resolveInvitation(first,env,deps),{email,role});
+    assert.equal(await activeRole(actor,env,deps),null);
+    await assertFails(getDocs(collection(authed(email),'ideas')));
+    await assertFails(updateDoc(doc(authed(email),'staff_access',email),{status:'active'}));
+    assert.equal(await edit('restore'),409);
+    assert.equal(await edit('resend_invitation'),200);
+    assert.ok(first!==token);
+    assert.equal(await resolveInvitation(first,env,deps),null);
+    assert.equal(await activateInvitation(actor,first,env,deps),403);
+    await testEnv.withSecurityRulesDisabled(c=>updateDoc(doc(c.firestore(),'staff_access',email),{inviteExpiresAt:new Date(0)}));
+    assert.equal(await resolveInvitation(token,env,deps),null);
+    assert.equal(await activateInvitation(actor,token,env,deps),403);
+    assert.equal(await edit('revoke_invitation'),200);
+    assert.equal((await read()).inviteTokenHash,undefined);
+    assert.equal(await edit('restore'),409);
+    assert.equal(await edit('reinvite'),200);
+    const revoked=token;
+    assert.equal(await edit('revoke_invitation'),200);
+    assert.equal(await activateInvitation(actor,revoked,env,deps),403);
+    assert.equal(await resolveInvitation(revoked,env,deps),null);
+    assert.equal(await edit('reinvite'),200);
+    assert.equal(await activateInvitation({...actor,email_verified:false},token,env,deps),403);
+    assert.equal(await activateInvitation(b,token,env,deps),403);
+    const both=await Promise.allSettled([1,2].map(()=>activateInvitation(actor,token,env,deps)));
+    assert.equal(both.filter(r=>r.value===200).length,1);
+    assert.equal(await activeRole(actor,env,deps),role);
+    const active=await read();
+    assert.ok(active.activatedAt && active.accessGrantedAt && active.activatedByUid===actor.uid && !active.inviteTokenHash);
+    assert.equal(await resolveInvitation(token,env,deps),null);
+    assert.equal(await edit('resend_invitation'),409);
+    assert.equal(await edit('revoke'),200);
+    assert.equal(await edit('restore'),200);
+    const events=(await getDocs(query(collection(admin,'staff_access_audit'),where('targetEmail','==',email)))).docs.map(d=>d.data());
+    assert.equal(events.filter(e=>e.action==='activate' && e.actorUid===actor.uid).length,1);
+    assert.ok(!JSON.stringify(events).includes(token));
+  }
+  assert.equal(mailCount,8);
+  const input={name:'Retry',email:'retry@example.test',role:'staff',action:'invite'};
+  assert.equal(await changeAccess(a,input,env,{...deps,sendMail:async()=>{throw Error('offline');}}),502);
+  assert.equal((await getDoc(doc(admin,'staff_access',input.email))).data().status,'invited');
+  assert.equal(await changeAccess(a,{...input,action:'resend_invitation'},env,deps),200);
 });

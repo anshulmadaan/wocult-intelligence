@@ -423,3 +423,12 @@ body.app-authenticated :is(.app-icon-button,.notification-bell):hover{background
 #verify-panel button{display:block;min-height:44px;margin-top:10px}
 #verify-panel button:disabled{opacity:.6;cursor:wait}
 #verify-panel .login-secondary-link{margin-inline:auto;border-bottom:0;text-decoration:underline;text-underline-offset:4px}
+
+.invitation-opening #login-fields,#invitation-panel [hidden],#invitation-panel[hidden]{display:none!important}
+#invitation-panel{overflow-wrap:anywhere;color:var(--app-text)}
+#invitation-panel label{display:block;font-weight:600;margin:14px 0 0}
+#invitation-panel .wf-input{display:block;width:100%;min-height:44px;margin:6px 0;font-size:16px}
+#invitation-panel .login-secondary-link{display:block;margin:4px auto;min-height:44px}
+#invitation-panel .login-primary-btn{margin:16px 0 6px;min-height:44px}
+#invitation-panel .login-subtitle{margin-bottom:12px}
+#invitation-role{font-size:var(--text-small)}

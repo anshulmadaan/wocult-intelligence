@@ -3,8 +3,9 @@ import {
   requireFirebaseAdminEmailRoute,
   requireProtectedRoute,
   scheduledNewsBriefAutomation,
-  verifyFirebaseIdToken, activeRole, changeAccess,
+  verifyFirebaseIdToken, activeRole, changeAccess, resolveInvitation, activateInvitation,
 } from './newsBriefAutomation.js';
+import { sendMicrosoftMail, validRecipient, safeMailDiagnostic, diagnoseMicrosoftToken } from './microsoftMail.js';
 
 export default {
   async scheduled(event, env, ctx) {
@@ -652,13 +653,66 @@ export default {
       return new Response(null, { headers: cors });
     }
 
+    // Temporary, token-only diagnostic. Ignore all client-supplied request data.
+    if (url.pathname === '/admin/test-microsoft-token') {
+      if (request.method !== 'POST') return jsonResponse({ ok: false }, 405);
+      const adminAuth = await requireFirebaseAdminEmailRoute(request, env, { cors });
+      if (adminAuth instanceof Response) return adminAuth;
+      const diagnostic = await diagnoseMicrosoftToken(env, request.headers.get('Authorization') || '');
+      const response = jsonResponse(diagnostic.body, diagnostic.success ? 200 : 502);
+      response.headers.set('Cache-Control', 'no-store');
+      return response;
+    }
+
+    // Temporary transport check. Only a verified Firebase Admin can send the fixed message.
+    if (url.pathname === '/admin/test-microsoft-mail') {
+      if (request.method !== 'POST') return jsonResponse({ ok: false }, 405);
+      const adminAuth = await requireFirebaseAdminEmailRoute(request, env, { cors });
+      if (adminAuth instanceof Response) return adminAuth;
+      const input = await request.json().catch(() => null);
+      if (!validRecipient(input?.to) || Object.keys(input).length !== 1) {
+        return jsonResponse({ ok: false, error: 'Provide one recipient email address.' }, 400);
+      }
+      try {
+        await sendMicrosoftMail(env, {
+          to: input.to,
+          subject: 'Wocult Intelligence email test',
+          html: 'Microsoft 365 email delivery for Wocult Intelligence is working.',
+        });
+      } catch (error) {
+        const diagnostic = safeMailDiagnostic(error);
+        console.warn('Microsoft mail failed', diagnostic);
+        return jsonResponse({ ok: false, ...diagnostic }, 502);
+      }
+      return jsonResponse({ ok: true, status: 'accepted_for_delivery' }, 202);
+    }
+
+    if (url.pathname === '/invitations/validate' || url.pathname === '/invitations/activate') {
+      if (request.method !== 'POST') return jsonResponse({ok:false},405);
+      const input = await request.json().catch(() => null);
+      try {
+        if (url.pathname === '/invitations/activate') {
+          const claims = await requireFirebaseUser(request);
+          if (!claims) return jsonResponse({ok:false},401);
+          const status = await activateInvitation(claims, input?.token, env);
+          return jsonResponse({ok:status===200},status);
+        }
+        const invitation = await resolveInvitation(input?.token, env);
+        return Response.json(invitation || {ok:false}, {
+          status:invitation ? 200 : 403, headers:{...cors,'Cache-Control':'no-store'},
+        });
+      } catch {
+        return jsonResponse({ok:false},503);
+      }
+    }
+
     if (url.pathname === '/admin/staff-access') {
       if (request.method !== 'POST') return jsonResponse({ ok: false }, 405);
       try {
         const claims = await requireFirebaseUser(request);
         if (!claims) return jsonResponse({ ok: false }, 401);
         const status = await changeAccess(claims, await request.json(), env);
-        return jsonResponse({ ok: status === 200 }, status);
+        return jsonResponse({ ok: status === 200 || status === 202 }, status);
       } catch {
         return jsonResponse({ ok: false }, 503);
       }

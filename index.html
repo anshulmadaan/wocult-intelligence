@@ -3,7 +3,18 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<link rel="stylesheet" href="app-ui.css?v=15.39">
+<script>
+// Consume the link before subresources, browser history guards or app routing run.
+var staffInvitation = (function() {
+  var url = new URL(location.href);
+  if (!url.searchParams.has('invite')) return null;
+  var token = url.searchParams.get('invite');
+  history.replaceState(null, '', url.pathname);
+  document.documentElement.classList.add('invitation-opening');
+  return {token:token};
+})();
+</script>
+<link rel="stylesheet" href="app-ui.css?v=15.40">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:var(--font-ui);background:var(--app-bg);color:var(--app-text);min-height:100vh}
@@ -274,7 +285,7 @@ We’re looking for honest, experience-led stories — not polished perfection.<
   <div class="app-brand"><span class="app-brand-mark">W</span><span><strong>Wocult</strong><small>Intelligence</small></span></div>
   <nav id="app-nav" class="app-nav" aria-label="Primary"></nav>
   <div class="app-profile">
-    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.39</small></span></div>
+    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.40</small></span></div>
     <button type="button" class="app-logout" onclick="logout()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg><span>Logout</span></button>
   </div>
 </aside>
@@ -331,11 +342,27 @@ We’re looking for honest, experience-led stories — not polished perfection.<
           <div class="login-brand-icon"><span>W</span></div>
           <div class="login-brand-name">WOCULT</div>
         </div>
+        <section id="invitation-panel" aria-labelledby="invitation-title" hidden>
+          <h2 class="login-title" id="invitation-title">Join Wocult Intelligence</h2>
+          <p class="login-subtitle" role="status" id="invitation-message"></p>
+          <form id="invitation-form" hidden>
+            <label>Email<input class="wf-input" type="email" id="invitation-email" autocomplete="username" readonly></label>
+            <p id="invitation-role"></p>
+            <label>Password<input class="wf-input" type="password" autocomplete="new-password" required minlength="6" id="invitation-password"></label>
+            <label id="invitation-confirm-label">Confirm password<input class="wf-input" type="password" autocomplete="new-password" required id="invitation-confirm"></label>
+            <button class="login-primary-btn" id="invitation-submit">Create account</button>
+            <button class="login-secondary-link" type="button" id="invitation-existing">Already have an account? Sign in</button>
+            <button class="login-secondary-link" type="button" id="invitation-google">Continue with Google</button>
+          </form>
+          <button class="login-primary-btn" id="invitation-accept" hidden>Accept invitation</button>
+          <button class="login-secondary-link" id="invitation-switch" hidden>Sign out / Use another account</button>
+          <button class="login-secondary-link" id="invitation-exit">Return to sign in</button>
+        </section>
         <section id="verify-panel" aria-labelledby="verify-heading" hidden>
           <h2 class="login-title" id="verify-heading" tabindex="-1">Verify your email</h2>
           <p class="login-subtitle" id="verify-intro">Check your inbox for a verification link at</p>
           <strong id="verify-address"></strong>
-          <p class="login-subtitle">Open the email and click the verification link. Then return here and continue.</p>
+          <p class="login-subtitle" id="verification-instructions">Open the email and click the verification link. Then return here and continue.</p>
           <p id="verify-message" role="status" aria-live="polite"></p>
           <button class="login-primary-btn" id="verify-check" onclick="confirmEmailVerification()">I've verified my email</button>
           <button class="login-secondary-link" id="verify-resend" onclick="sendAccountVerification(auth.currentUser, true)">Resend verification email</button>
@@ -2116,6 +2143,7 @@ function hideAllAppScreens() {
   updateTopUpdatedVisibility(false);
 }
 function showAccessScreen() {
+  document.getElementById('invitation-panel').hidden = true;
   document.getElementById('verify-panel').hidden = true;
   document.getElementById('login-fields').hidden = false;
   hideAllAppScreens();
@@ -2202,6 +2230,124 @@ function toggleLoginMode() {
   loginMode = loginMode === 'signin' ? 'create' : 'signin';
   updateLoginModeUI();
 }
+async function invitationRequest(path, invite, user) {
+  var headers = {'Content-Type':'application/json'};
+  if (user) headers.Authorization = 'Bearer ' + await user.getIdToken(true);
+  if (invite !== staffInvitation || (user && auth.currentUser?.uid !== user.uid)) throw Error('Session changed');
+  return fetch(WORKER + '/invitations/' + path, {
+    method:'POST', headers:headers, body:JSON.stringify({token:invite.token}),
+    referrerPolicy:'no-referrer', redirect:'error', cache:'no-store'
+  });
+}
+
+async function acceptStaffInvitation(user, message) {
+  var invite = staffInvitation;
+  if (!invite || invite.activating || !user.emailVerified || user.email.toLowerCase() !== invite.email) return;
+  invite.activating = true;
+  try {
+    var res = await invitationRequest('activate', invite, user);
+    if (invite !== staffInvitation || user.uid !== auth.currentUser?.uid) return;
+    if (!res.ok) {
+      message.textContent = res.status === 403 ? 'This invitation is no longer valid. Ask an administrator for a new invitation.' :
+        'Could not activate access. Please try again.';
+      return;
+    }
+    staffInvitation = null;
+    verificationSession = null;
+    clearAccessSession(false);
+    handleAuthStateChanged(auth.currentUser);
+  } catch (_) {
+    message.textContent = 'Could not confirm activation. Try signing in again or reopen your invitation.';
+  } finally { invite.activating = false; }
+}
+
+async function invitationLanding(user) {
+  var invite = staffInvitation;
+  var el = id => document.getElementById('invitation-'+id);
+  if (invite.email && user && user.email?.toLowerCase() === invite.email && !user.emailVerified) {
+    return requireEmailVerification(user);
+  }
+  verificationSession = null;
+  showAccessScreen();
+  document.documentElement.classList.remove('invitation-opening');
+  document.getElementById('login-fields').hidden = true;
+  el('panel').hidden = false;
+  el('form').hidden = el('switch').hidden = el('accept').hidden = true;
+  el('exit').onclick = function(){ staffInvitation = null; location.replace(location.pathname); };
+  el('exit').textContent = user ? 'Continue without invitation' : 'Return to sign in';
+  var message = el('message');
+  message.textContent = 'Checking invitation...';
+  if (!invite.email) {
+    try {
+      var res = await invitationRequest('validate', invite);
+      if (!res.ok) {
+        message.textContent = res.status === 403 ? 'This invitation has expired or is no longer valid. Ask an administrator for a new invitation.' :
+          'Could not check the invitation. Reopen the link to try again.';
+        return;
+      }
+      var data = await res.json();
+      if (invite !== staffInvitation || (user?.uid !== auth.currentUser?.uid)) return;
+      invite.email = data.email;
+      invite.role = data.role;
+    } catch (_) {
+      message.textContent = 'Could not check the invitation. Reopen the link to try again.';
+      return;
+    }
+  }
+  var role = invite.role === 'admin' ? 'Admin' : 'Staff';
+  if (user) {
+    el('switch').hidden = false;
+    el('switch').onclick = () => auth.signOut();
+    if (user.email?.toLowerCase() !== invite.email) {
+      message.textContent = 'Use the invited account, ' + invite.email + ', to continue.';
+      return;
+    }
+    if (!user.emailVerified) return requireEmailVerification(user);
+    message.textContent = 'Accept ' + role + ' access as ' + invite.email + '?';
+    el('accept').hidden = false;
+    el('accept').onclick = () => acceptStaffInvitation(user, message);
+    return;
+  }
+  var form = el('form'), password = el('password'), confirmField = el('confirm'), existing = false;
+  function mode() {
+    form.reset();
+    el('email').value = invite.email;
+    el('role').textContent = 'Invited role: ' + role;
+    el('confirm-label').hidden = confirmField.disabled = existing;
+    password.autocomplete = existing ? 'current-password' : 'new-password';
+    el('submit').textContent = existing ? 'Sign in' : 'Create account';
+    el('existing').textContent = existing ? 'Create a new account' : 'Already have an account? Sign in';
+    message.textContent = existing ? 'Sign in with your invited email address.' : 'Create your account, then verify your email.';
+  }
+  form.hidden = false;
+  mode();
+  el('existing').onclick = function(){ existing = !existing; mode(); };
+  async function authenticate(google) {
+    if (el('submit').disabled) return;
+    if (!google && !existing && password.value !== confirmField.value) {
+      message.textContent = 'Passwords do not match.';
+      return;
+    }
+    el('submit').disabled = el('google').disabled = el('existing').disabled = true;
+    try {
+      if (google) await auth.signInWithPopup(new firebase.auth.GoogleAuthProvider());
+      else if (existing) await auth.signInWithEmailAndPassword(invite.email, password.value);
+      else {
+        var credential = await auth.createUserWithEmailAndPassword(invite.email, password.value);
+        await sendAccountVerification(credential.user, false);
+      }
+    } catch (err) {
+      if (err.code === 'auth/email-already-in-use') { existing = true; mode(); }
+      message.textContent = loginAuthMessage(err);
+    } finally {
+      password.value = confirmField.value = '';
+      el('submit').disabled = el('google').disabled = el('existing').disabled = false;
+    }
+  }
+  el('google').onclick = () => authenticate(true);
+  form.onsubmit = function(event){ event.preventDefault(); authenticate(false); };
+}
+
 var verificationSession = null;
 function needsPasswordVerification(user) {
   return !!(user && user.email && !user.emailVerified && user.providerData &&
@@ -2214,6 +2360,10 @@ function requireEmailVerification(user) {
   document.getElementById('login-fields').hidden = true;
   document.getElementById('login-password').value = '';
   document.getElementById('verify-address').textContent = user.email;
+  var instructions = document.getElementById('verification-instructions');
+  if (instructions) instructions.textContent = typeof staffInvitation !== 'undefined' && staffInvitation ?
+    'Open the verification link, then return to this tab to finish joining. If you close this tab, reopen your invitation.' :
+    'Open the email and click the verification link. Then return here and continue.';
   document.getElementById('verify-intro').textContent = 'Check your inbox for a verification link at';
   document.getElementById('verify-message').textContent = '';
   document.getElementById('verify-panel').hidden = false;
@@ -2271,6 +2421,10 @@ async function confirmEmailVerification() {
     if (!verificationCurrent(session)) return;
     if (!auth.currentUser.emailVerified) {
       message.textContent = "We haven't detected verification yet. Open the link in your email, then try again.";
+      return;
+    }
+    if (typeof staffInvitation !== 'undefined' && staffInvitation) {
+      await acceptStaffInvitation(auth.currentUser, message);
       return;
     }
     await auth.currentUser.getIdToken(true);
@@ -2331,6 +2485,7 @@ function signInWithGoogle() {
   });
 }
 function logout() {
+  if (staffInvitation && auth) return auth.signOut();
   stopAccessSession();
   clearUnsavedChanges();
   resetNewsBriefSocialState();
@@ -2461,6 +2616,7 @@ function handleAuthStateChanged(user) {
   stopAccessSession();
   if (hadStaff) { document.body.style.visibility = "hidden"; location.reload(); return; }
   currentUser = user;
+  if (typeof staffInvitation !== 'undefined' && staffInvitation) return invitationLanding(user);
   if (!user) {
     verificationSession = null;
     showAccessScreen();
@@ -12760,7 +12916,7 @@ function showUserAccess() {
       <label>Email<input name="email" type="email" maxlength="254" required></label>
       <label>Role<select name="role"><option value="staff">Staff</option><option value="admin">Admin</option></select></label>
       <p role="alert"></p><button type="button" onclick="this.closest('dialog').close()">Cancel</button>
-      <button class="btn-lg btn-y">Add user</button></form></dialog>
+      <button class="btn-lg btn-y">Send invitation</button></form></dialog>
     <dialog aria-label="Access history"><div class="access-head"><h2>Access history</h2>
       <button onclick="this.closest('dialog').close()">Close</button></div><div id="access-events"></div></dialog>
   </div>`;
@@ -12771,16 +12927,24 @@ function showUserAccess() {
   panel.querySelector('#access-new').onclick = function(){ form.reset(); error.textContent=''; add.showModal(); };
   form.onsubmit = function(event){
     event.preventDefault();
-    change({action:'grant',name:form.fullName.value.trim(),email:form.email.value.trim().toLowerCase(),role:form.role.value});
+    change({action:'invite',name:form.fullName.value.trim(),email:form.email.value.trim().toLowerCase(),role:form.role.value});
   };
   async function change(input) {
     if (!valid() || busy) return;
     busy = true;
     var status = add.open ? error : feedback;
-    status.textContent = 'Saving?';
+    var sending = ['invite','resend_invitation','reinvite'].includes(input.action);
+    form.querySelector('.btn-y').disabled = true;
+    status.textContent = sending ? 'Sending invitation...' : 'Saving...';
     try {
       var res = await workerFetch('/admin/staff-access',{method:'POST',body:JSON.stringify(input)});
       if (!valid()) return;
+      if (res.status === 502 && sending) {
+        add.close();
+        await load();
+        feedback.textContent = 'Invitation saved, but email delivery could not be confirmed. Check the address before resending.';
+        return;
+      }
       if (!res.ok) {
         status.textContent = res.status===409 ? 'User already exists or access changed. Refresh and try again.' :
           res.status===400 ? 'Check the name, email and role.' : 'Could not save access. Refresh and try again.';
@@ -12788,27 +12952,28 @@ function showUserAccess() {
       }
       add.close();
       await load();
-    } catch (_) { status.textContent = 'Could not save access. Try again.'; }
-    finally { busy = false; }
+      if (sending) feedback.textContent = 'Invitation accepted for delivery to ' + input.email + '.';
+    } catch (_) { status.textContent = 'Could not confirm the change. Refresh before trying again.'; }
+    finally { busy = false; form.querySelector('.btn-y').disabled = false; }
   }
   async function events(row) {
     var root = panel.querySelector('#access-events');
-    root.textContent = 'Loading?';
+    root.textContent = 'Loading...';
     history.showModal();
     try {
       var snap = await db.collection('staff_access_audit').where('targetEmail','==',row.email).get({source:'server'});
       if (!valid() || !history.open || history.dataset.email !== row.email) return;
-      root.textContent = row.name+' ? '+row.email;
+      root.textContent = row.name+' \u00b7 '+row.email;
       snap.docs.map(d=>d.data()).sort((a,b)=>b.createdAt.toMillis()-a.createdAt.toMillis()).forEach(function(e){
         var p = document.createElement('p');
-        p.textContent = accessDate(e.createdAt)+' ? '+e.action.replaceAll('_',' ')+' ? '+e.actorName+' ? '+
-          [e.previousRole,e.previousStatus].filter(Boolean).join(' ')+' ? '+e.newRole+' '+e.newStatus;
+        p.textContent = accessDate(e.createdAt)+' \u00b7 '+e.action.replaceAll('_',' ')+' \u00b7 '+e.actorName+' \u00b7 '+
+          [e.previousRole,e.previousStatus].filter(Boolean).join(' ')+' \u00b7 '+e.newRole+' '+e.newStatus;
         root.append(p);
       });
     } catch (_) { root.textContent='Could not load history.'; }
   }
   async function load() {
-    feedback.textContent='Loading?';
+    feedback.textContent='Loading...';
     try {
       var snap = await db.collection('staff_access').get({source:'server'});
       if (!valid()) return;
@@ -12829,13 +12994,23 @@ function showUserAccess() {
       }
       line(labels,true);
       snap.docs.map(d=>d.data()).sort((a,b)=>a.status.localeCompare(b.status)||a.name.localeCompare(b.name)).forEach(function(row){
-        var admin=row.role==='admin', active=row.status==='active';
-        var actions=line([row.name,row.email,admin?'Admin':'Staff',active?'Active':'Revoked',
-          row.accessGrantedAt?accessDate(row.accessGrantedAt):'Existing access',accessDate(row.lastChangedAt),'']);
+        var admin=row.role==='admin', active=row.status==='active', invited=row.status==='invited';
+        var actions=line([row.name,row.email,admin?'Admin':'Staff',active?'Active':invited?'Invited':'Revoked',
+          invited||row.invitationRevoked?'Not granted':row.accessGrantedAt?accessDate(row.accessGrantedAt):'Existing access',
+          accessDate(row.lastChangedAt),'']);
         function button(label,fn){
           var b=document.createElement('button'); b.textContent=label; b.onclick=fn; actions.append(b);
         }
-        if (row.email!==staffAccess.email) {
+        if (invited) {
+          button('Resend invitation',()=>change({email:row.email,action:'resend_invitation'}));
+          button('Revoke invitation',function(){
+            if (confirm('Revoke the invitation for '+row.name+'? Their invitation link will stop working.')) {
+              change({email:row.email,action:'revoke_invitation'});
+            }
+          });
+        } else if (row.invitationRevoked) {
+          button('Send invitation',()=>change({email:row.email,action:'reinvite'}));
+        } else if (row.email!==staffAccess.email) {
           button(admin?'Make Staff':'Make Admin',()=>change({email:row.email,action:'role_change',role:admin?'staff':'admin'}));
           button(active?'Revoke':'Restore',function(){
             if (active && !confirm('Revoke access for '+row.name+'? They will immediately lose access to Wocult Intelligence. Their existing content will remain unchanged.')) return;
@@ -15809,7 +15984,14 @@ loadAll();
 var accessKeyFromUrl = new URLSearchParams(window.location.search).get('key');
 var podcastPrepFromUrl = initialPodcastPrepSessionId || getPodcastPrepIdFromUrl();
 var staffViewFromUrl = getStaffViewParams();
-if (podcastPrepFromUrl) {
+if (staffInvitation) {
+  if (auth) auth.onAuthStateChanged(handleAuthStateChanged);
+  else {
+    document.documentElement.classList.remove('invitation-opening');
+    showAccessScreen();
+    setLoginError('Sign-in is unavailable. Reopen the invitation to try again.');
+  }
+} else if (podcastPrepFromUrl) {
   rememberPodcastPrepRoute(podcastPrepFromUrl);
   if (auth) {
     auth.onAuthStateChanged(handleAuthStateChanged);
@@ -15826,9 +16008,9 @@ if (podcastPrepFromUrl) {
   }
 }
 </script>
-<script src="todo.js?v=15.39"></script>
-<script src="idea-board.js?v=15.39"></script>
-<script src="app-ui.js?v=15.39"></script>
-<script src="app-navigation.js?v=15.39"></script>
+<script src="todo.js?v=15.40"></script>
+<script src="idea-board.js?v=15.40"></script>
+<script src="app-ui.js?v=15.40"></script>
+<script src="app-navigation.js?v=15.40"></script>
 </body>
 </html>

@@ -27,7 +27,8 @@ try {
     window.users=[
       {email:'z@example.test',name:'Zed',role:'staff',status:'active'},
       {email:'a@example.test',name:'Ada',role:'staff',status:'revoked'},
-      {email:'me@example.test',name:'Me',role:'admin',status:'active'}
+      {email:'me@example.test',name:'Me',role:'admin',status:'active'},
+      {email:'pending@example.test',name:'Pending',role:'admin',status:'invited'}
     ];
     window.stops=[];
     window.writes=[];
@@ -50,13 +51,14 @@ try {
   await page.getByText('User access',{exact:true}).first().click();
   const rows=page.locator('.access-row:not(.access-labels)');
   await rows.first().waitFor();
-  assert.deepEqual(await rows.locator('div:first-child').allTextContents(),['Me','Zed','Ada']);
+  assert.deepEqual(await rows.locator('div:first-child').allTextContents(),['Me','Zed','Pending','Ada']);
   assert.equal(await rows.first().locator('button').count(),1);
+  assert.deepEqual(await rows.nth(2).locator('button').allTextContents(),['Resend invitation','Revoke invitation','Access history']);
   await page.getByText('+ Add user',{exact:true}).click();
   await page.locator('#landing-user-access input[name=fullName]').fill('New');
   await page.locator('#landing-user-access input[name=email]').fill('NEW@Example.test');
-  await page.locator('#landing-user-access dialog button.btn-y').click();
-  assert.deepEqual(await page.evaluate(()=>writes[0]),{action:'grant',role:'staff',email:'new@example.test',name:'New'});
+  await page.getByRole('button',{name:'Send invitation',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>writes[0]),{action:'invite',role:'staff',email:'new@example.test',name:'New'});
   page.once('dialog',async d=>{assert.match(d.message(),/Revoke access for Zed/);await d.dismiss();});
   await rows.nth(1).getByText('Revoke',{exact:true}).click();
   assert.equal(await page.evaluate(()=>writes.length),1);

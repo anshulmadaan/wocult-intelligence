@@ -37,8 +37,22 @@ const browser = await chromium.launch({channel:'chrome',headless:true});
 try {
   const context = await browser.newContext({viewport:{width:360,height:760},serviceWorkers:'block'});
   const requests = [];
+  let invitedEmail, inviteToken, activations = 0;
   await context.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
+    if (url.pathname.startsWith('/invitations/')) {
+      const headers = {'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type,Authorization'};
+      if (req.method()==='OPTIONS') return route.fulfill({headers,status:204});
+      const data = req.postDataJSON();
+      assert.deepEqual(Object.keys(data),['token']);
+      assert(!url.search);
+      if (data.token!==inviteToken) return route.fulfill({headers,status:403,json:{ok:false}});
+      if (url.pathname==='/invitations/validate') return route.fulfill({headers,json:{email:invitedEmail,role:'admin'}});
+      assert.equal(url.pathname,'/invitations/activate');
+      assert.ok(req.headers().authorization?.startsWith('Bearer '));
+      activations++;
+      return route.fulfill({headers,json:{ok:true}});
+    }
     if (url.origin === emulator) {
       if (req.method() === 'POST' && url.pathname.endsWith(':sendOobCode')) {
         const {requestType,continueUrl} = req.postDataJSON();
@@ -113,6 +127,52 @@ try {
   }
   await page.goto('http://127.0.0.1:4173/');
   await wait('#login-fields');
+  invitedEmail = 'admin-'+randomUUID()+'@example.test';
+  inviteToken = randomUUID().replaceAll('-','').repeat(2);
+  const inviteUrl = 'http://127.0.0.1:4173/?invite=';
+  await page.goto(inviteUrl+'invalid');
+  await page.getByText('This invitation has expired',{exact:false}).waitFor();
+  assert(!await page.isVisible('#invitation-form'));
+  assert(!await page.isVisible('#login-fields'));
+  await page.goto(inviteUrl+inviteToken);
+  await wait('#invitation-form');
+  assert(!page.url().includes('invite='));
+  assert.equal(await page.inputValue('#invitation-email'),invitedEmail);
+  assert(await page.locator('#invitation-email').evaluate(el=>el.readOnly));
+  assert.match(await page.textContent('#invitation-role'),/Admin/);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  const invitePassword=randomUUID();
+  await page.fill('#invitation-password',invitePassword);
+  await page.fill('#invitation-confirm','mismatch');
+  await page.click('#invitation-submit');
+  await page.getByText('Passwords do not match.').waitFor();
+  await page.fill('#invitation-confirm',invitePassword);
+  await page.click('#invitation-submit');
+  await held();
+  await page.click('#verify-check');
+  await page.getByText("We haven't detected verification yet.",{exact:false}).waitFor();
+  assert.equal(activations,0);
+  const verification = (await codes(invitedEmail)).at(-1);
+  assert.equal(verification.requestType,'VERIFY_EMAIL');
+  await page.evaluate(value=>auth.applyActionCode(value),verification.oobCode);
+  await page.click('#verify-check');
+  await page.waitForFunction(()=>destination==='admin');
+  assert.equal(activations,1);
+  assert(await page.evaluate(async()=> (await auth.currentUser.getIdTokenResult()).claims.email_verified));
+  await page.evaluate(()=>logout());
+  await page.waitForFunction(()=>!auth.currentUser);
+  await page.goto(inviteUrl+inviteToken);
+  await wait('#invitation-form');
+  await page.click('#invitation-existing');
+  await page.fill('#invitation-password',invitePassword);
+  await page.click('#invitation-submit');
+  await wait('#invitation-accept');
+  assert.equal(activations,1);
+  await page.click('#invitation-switch');
+  await wait('#invitation-form');
+  await page.goto('http://127.0.0.1:4173/');
+  await wait('#login-fields');
+  console.log('PASS invitation validation, registration, verification gate, activation and existing account sign-in');
   const count = requests.length;
   await page.evaluate(()=>{
     // Substitute only the external provider interaction with a synthetic Google credential.

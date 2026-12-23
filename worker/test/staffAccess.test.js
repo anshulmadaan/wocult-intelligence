@@ -11,12 +11,12 @@ test('access management rejects missing credentials, unverified accounts, invali
   assert.equal((await worker.fetch(request.clone(), {})).status,401);
   assert.equal(await changeAccess({...identity,email_verified:false},{email:'staff@example.test'},env),403);
   for (const email of ['bad','stuff/other@example.test','a..b@example.test','a@invalid','a@.example.test']) {
-    assert.equal(await changeAccess(identity,{email,action:'grant',role:'admin'},env),400);
+    assert.equal(await changeAccess(identity,{email,action:'invite',role:'admin'},env),400);
   }
   const deps={fetch:async url=>url.includes('new.admin%40') ?
     Response.json({fields:{email:{stringValue:identity.email.toLowerCase()},role:{stringValue:'admin'},status:{stringValue:'active'}}}) :
     new Response(null,{status:404})};
-  assert.equal(await changeAccess(identity,{email:'staff@example.test',name:' ',role:'admin',action:'grant'},env,deps),400);
+  assert.equal(await changeAccess(identity,{email:'staff@example.test',name:' ',role:'admin',action:'invite'},env,deps),400);
 });
 
 test('protected Worker routes recheck registry on every call and fail closed on outages', async () => {
