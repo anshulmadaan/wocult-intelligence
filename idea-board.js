@@ -3,6 +3,15 @@
   'use strict';
   var root, stopIdeas, stopComments, dialog, focusReturn, selected, busy = false, generation = 0;
   var ideas = [], userScope = '';
+  var labels = {open:'Open',working:'Working on it',closed:'Closed'};
+  var filter = 'all';
+  function statusOf(idea) { return Object.hasOwn(labels,idea.status) ? idea.status : 'open'; }
+  function filters() {
+    return '<div class="idea-filters" role="group" aria-label="Filter ideas by status">'+
+      ['all','open','working','closed'].map(function(key) {
+        return '<button type="button" data-idea-filter="'+key+'" aria-pressed="'+(key === filter)+'">'+(labels[key] || 'All')+'</button>';
+      }).join('')+'</div>';
+  }
   function allowed() { return currentAccessMode === 'staff' && isStaffUser(currentUser) && currentUser.uid === userScope; }
   function admin() { return allowed() && isAdminUser(currentUser); }
   function editable(idea) { return allowed() && (admin() || idea.createdByUid === currentUser.uid); }
@@ -36,7 +45,7 @@
     document.body.appendChild(dialog); dialog.showModal(); return dialog.querySelector('#idea-dialog-body');
   }
   function error(message) { var el = dialog && dialog.querySelector('#idea-dialog-error'); if (el) el.textContent = message; }
-  function setBusy(value) { busy = value; if(dialog) dialog.querySelectorAll('button').forEach(function(b){ b.disabled = value; }); }
+  function setBusy(value) { busy = value; if(dialog) dialog.querySelectorAll('button,select').forEach(function(b){ b.disabled = value; }); }
   function identity() { return {createdByUid:currentUser.uid,createdByEmail:currentUser.email,createdByName:currentUser.displayName || currentUser.email}; }
   function stamp() { return firebase.firestore.FieldValue.serverTimestamp(); }
   function drawBoard() {
@@ -47,18 +56,35 @@
       list.innerHTML = '<h2>Capture the ideas worth coming back to.</h2><p>Use Idea board to save ideas before they get lost. Add what the idea is about, set its priority, and use comments to discuss it with the team.</p>'+button('+ Add your first idea','new');
       return;
     }
+    var visible = ideas.filter(function(idea){ return filter === 'all' || filter === statusOf(idea); });
+    if (!visible.length) {
+      list.className = 'app-dashboard-panel idea-empty';
+      list.textContent = 'No ideas with this status.';
+      return;
+    }
     list.className = 'idea-grid';
-    list.innerHTML = ideas.map(function(idea) {
-      return '<button type="button" class="idea-card" data-idea-id="'+esc(idea.id)+'">'+badge(idea)+'<h2>'+esc(idea.title)+'</h2><p class="idea-preview">'+esc(idea.description)+'</p><span class="idea-meta">Added by '+esc(name(idea))+' · '+esc(date(idea.createdAt))+'</span><span class="idea-open">Open discussion <span aria-hidden="true">→</span></span></button>';
+    list.innerHTML = visible.map(function(idea) {
+      var status = statusOf(idea);
+      var badges = '<span class="idea-badges">'+badge(idea)+'<span class="idea-status">'+labels[status]+'</span></span>';
+      var working = status === 'working' ? '<span class="idea-working">Working on it &middot; '+esc(idea.workingByName)+'</span>' : '';
+      return '<button type="button" class="idea-card" data-status="'+status+'" data-idea-id="'+esc(idea.id)+'">'+badges+'<h2>'+esc(idea.title)+'</h2><p class="idea-preview">'+esc(idea.description)+'</p>'+working+'<span class="idea-meta">Added by '+esc(name(idea))+' · '+esc(date(idea.createdAt))+'</span><span class="idea-open">Open discussion <span aria-hidden="true">→</span></span></button>';
     }).join('');
   }
   window.mountIdeaBoard = function (container) {
     window.stopIdeaBoard();
     if (currentAccessMode !== 'staff' || !isStaffUser(currentUser)) return;
+    filter = 'all';
     userScope = currentUser.uid; root = container; var epoch = generation;
-    root.innerHTML = '<div class="app-overview idea-board"><header class="app-page-header"><div><h1>Idea board</h1><p>Capture ideas, discuss them with the team, and keep them visible.</p></div>'+button('+ New idea','new','idea-new')+'</header><p id="idea-feedback" role="status" aria-live="polite"></p><div id="idea-list" aria-live="polite">Loading ideas…</div></div>';
+    root.innerHTML = '<div class="app-overview idea-board"><header class="app-page-header"><div><h1>Idea board</h1><p>Capture ideas, discuss them with the team, and keep them visible.</p></div>'+button('+ New idea','new','idea-new')+'</header>'+filters()+'<p id="idea-feedback" role="status" aria-live="polite"></p><div id="idea-list" aria-live="polite">Loading ideas…</div></div>';
     root.onclick = function(event) {
       if (!allowed()) return;
+      var chip = event.target.closest('[data-idea-filter]');
+      if (chip) {
+        filter = chip.dataset.ideaFilter;
+        root.querySelectorAll('[data-idea-filter]').forEach(function(el){ el.setAttribute('aria-pressed',String(el === chip)); });
+        if (ideas.length) drawBoard();
+        return;
+      }
       var action = event.target.closest('[data-idea-action]'), card = event.target.closest('[data-idea-id]');
       if (action && action.dataset.ideaAction === 'new') editIdea(null);
       else if (card) { var idea = ideas.find(function(i){return i.id === card.dataset.ideaId;}); if (idea) detail(idea); }
@@ -91,11 +117,31 @@
       try {
         var data = {title:title,description:description,priority:priority,updatedAt:stamp()};
         if (idea) await db.collection('ideas').doc(idea.id).update(data);
-        else await db.collection('ideas').add(Object.assign(data,identity(),{createdAt:stamp()}));
+        else await db.collection('ideas').add(Object.assign(data,identity(),{status:'open',createdAt:stamp()}));
         if (epoch !== generation) return;
         setBusy(false);closeDialog();feedback(idea ? 'Idea updated.' : 'Idea saved.');
       } catch (_) { if(epoch === generation){setBusy(false);error(idea ? 'Failed to update idea. Please try again.' : 'Failed to save idea. Please try again.');} }
     };
+  }
+  async function changeStatus(status) {
+    if (!allowed() || !selected || busy || !Object.hasOwn(labels,status)) return;
+    var epoch = generation, actor = identity(), working = status === 'working';
+    var remove = firebase.firestore.FieldValue.delete();
+    setBusy(true); error('');
+    try {
+      await db.collection('ideas').doc(selected.id).update({
+        status:status, statusChangedAt:stamp(), updatedAt:stamp(),
+        statusChangedByUid:actor.createdByUid, statusChangedByEmail:actor.createdByEmail,
+        statusChangedByName:actor.createdByName,
+        workingByUid:working ? actor.createdByUid : remove,
+        workingByEmail:working ? actor.createdByEmail : remove,
+        workingByName:working ? actor.createdByName : remove
+      });
+    } catch (_) {
+      if (epoch === generation) { updateDetail(); error('Failed to change status. Please try again.'); }
+    } finally {
+      if (epoch === generation) setBusy(false);
+    }
   }
   function updateDetail() {
     if (!selected || !dialog) return;
@@ -103,12 +149,26 @@
     dialog.querySelector('#idea-description').textContent = selected.description;
     dialog.querySelector('#idea-detail-meta').textContent = 'Added by '+name(selected)+' · '+date(selected.createdAt,true);
     dialog.querySelector('#idea-detail-priority').innerHTML = badge(selected);
+    var status = statusOf(selected), working = status === 'working';
+    dialog.querySelector('#idea-status').value = status;
+    dialog.querySelector('[data-idea-action="take"]').hidden = !working || selected.workingByUid === currentUser.uid;
+    var note = working ? 'Working on it \u00b7 '+selected.workingByName :
+      status === 'closed' ? 'Closed by '+selected.statusChangedByName : '';
+    dialog.querySelector('#idea-status-note').textContent = note ? note+' \u00b7 '+date(selected.statusChangedAt,true) : '';
+
   }
   function detail(idea) {
     if(!allowed() || busy)return;
     var body = openDialog(idea.title), epoch = generation; selected = idea;
-    body.innerHTML = '<div id="idea-detail-priority"></div><p id="idea-description" class="idea-description"></p><p id="idea-detail-meta" class="idea-meta"></p><div class="idea-actions">'+(editable(idea) ? button('Edit idea','edit') : '')+(admin() ? button('Delete idea','delete','idea-danger') : '')+'</div><section class="idea-discussion"><h3>Comments</h3><div id="idea-comments" aria-live="polite">Loading comments…</div><form id="idea-comment-form"><label class="wf-label" for="idea-comment">Add a comment</label><textarea id="idea-comment" class="wf-textarea" required maxlength="4000" rows="3" placeholder="Add a comment..."></textarea><button class="btn" type="submit">Post comment</button><p id="idea-comment-feedback" role="status"></p></form></section>';
+    body.innerHTML = '<div id="idea-detail-priority"></div>'+
+      '<div class="idea-status-row"><label class="wf-label" for="idea-status">Status</label>'+
+      '<select class="wf-input" id="idea-status" aria-describedby="idea-status-note">'+
+      Object.keys(labels).map(function(key){return '<option value="'+key+'">'+labels[key]+'</option>';}).join('')+
+      '</select>'+button('I&rsquo;m working on it','take')+'</div><p class="idea-meta" id="idea-status-note" role="status"></p>'+
+      '<p id="idea-description" class="idea-description"></p><p id="idea-detail-meta" class="idea-meta"></p><div class="idea-actions">'+(editable(idea) ? button('Edit idea','edit') : '')+(admin() ? button('Delete idea','delete','idea-danger') : '')+'</div><section class="idea-discussion"><h3>Comments</h3><div id="idea-comments" aria-live="polite">Loading comments…</div><form id="idea-comment-form"><label class="wf-label" for="idea-comment">Add a comment</label><textarea id="idea-comment" class="wf-textarea" required maxlength="4000" rows="3" placeholder="Add a comment..."></textarea><button class="btn" type="submit">Post comment</button><p id="idea-comment-feedback" role="status"></p></form></section>';
     updateDetail();
+    body.querySelector('#idea-status').onchange = function(){ changeStatus(this.value); };
+    body.querySelector('[data-idea-action="take"]').onclick = function(){ changeStatus('working'); };
     body.onclick = function(event){ var el = event.target.closest('[data-idea-action]'); if (!el || busy)return; if(el.dataset.ideaAction==='edit')editIdea(selected);if(el.dataset.ideaAction==='delete')confirmDelete(selected); };
     var comments = body.querySelector('#idea-comments'), ref = db.collection('ideas').doc(idea.id);
     stopComments = ref.collection('comments').orderBy('createdAt','asc').onSnapshot(function(snapshot){

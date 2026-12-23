@@ -11,7 +11,7 @@ test('Idea board uses existing staff-only navigation and contextual route regist
  assert.deepEqual(labels.slice(0,3),['Home','Idea board','Draft new stories']);
  const nav=readFileSync(new URL('../../app-navigation.js',import.meta.url),'utf8');
  assert.match(nav,/\['home','ideas','draft'/);
- assert.match(html,/idea-board\.js\?v=15\.36/);
+ assert.match(html,/idea-board\.js\?v=15\.37/);
  assert.match(ui,/isStaffUser\(currentUser\)/);assert.match(source,/isAdminUser\(currentUser\)/);
 });
 test('guest and anonymous mounts cannot read Firestore or render staff content',()=>{
@@ -29,7 +29,8 @@ test('forms, cards and comments expose accessible V1 fields with shared semantic
  assert.match(source,/orderBy\('createdAt','desc'\)\.onSnapshot/);assert.match(source,/orderBy\('createdAt','asc'\)\.onSnapshot/);
  assert.match(source,/if \(stopIdeas\) stopIdeas\(\)/);assert.match(source,/if \(stopComments\) stopComments\(\)/);
  assert.match(source,/createdByUid:currentUser\.uid/);assert.match(source,/serverTimestamp\(\)/);
- assert.doesNotMatch(source,/alert\(|window\.location|status:|assignee|dueDate|owner:/);
+ assert.ok(source.includes("identity(),{status:'open',createdAt:stamp()}"));
+ assert.doesNotMatch(source,/alert\(|window\.location|assignee|dueDate|owner:/);
 });
 test('creator editing is UID-based, admin editing preserves metadata and only admin sees deletion',()=>{
  assert.match(source,/admin\(\) \|\| idea\.createdByUid === currentUser\.uid/);

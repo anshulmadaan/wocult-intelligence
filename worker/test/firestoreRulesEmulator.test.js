@@ -13,6 +13,7 @@ import {
   onSnapshot,
   runTransaction,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -777,7 +778,7 @@ test('staff same-status metadata edits preserve status date; unrelated articles 
 // Idea board V1 permission matrix, including real listeners in two staff contexts.
 const IDEA_A='staff@example.test', IDEA_B='divya.madaan@gmail.com', IDEA_ADMIN='anmadaan@gmail.com';
 function ideaIdentity(email){return {createdByUid:email.replace(/[^a-z0-9]/gi,'_'),createdByEmail:email,createdByName:email};}
-function ideaPayload(email=IDEA_A){return {...ideaIdentity(email),title:'An editorial idea',description:'Discuss the evidence.\nThen consider the angle.',priority:'medium',createdAt:serverTimestamp(),updatedAt:serverTimestamp()};}
+function ideaPayload(email=IDEA_A){return {...ideaIdentity(email),status:'open',title:'An editorial idea',description:'Discuss the evidence.\nThen consider the angle.',priority:'medium',createdAt:serverTimestamp(),updatedAt:serverTimestamp()};}
 function ideaRef(database){return doc(database,'ideas/idea-1');}
 test('Idea board allows staff creation/read; creator edits but only existing Admin deletes',async()=>{
  const a=authed(IDEA_A),b=authed(IDEA_B),admin=authed(IDEA_ADMIN);
@@ -963,4 +964,54 @@ test('guest interview key permits answers while list and editorial changes requi
   await assertFails(updateDoc(doc(guest,key),{guestEmail:'other@example.test'}));
   await assertFails(getDocs(collection(guest,'interview_sessions')));
   await assertSucceeds(getDocs(collection(staff,'interview_sessions')));
+});
+
+test('Idea status is independent of content, preserves authorship and propagates live',async()=>{
+  const creator=ideaRef(authed(IDEA_A)), admin=ideaRef(authed(IDEA_ADMIN));
+  const colleague=ideaRef(testEnv.authenticatedContext('colleague',{email:IDEA_B,email_verified:true,name:'Divya'}).firestore());
+  function patch(status,email=IDEA_B,uid='colleague',name='Divya'){
+    const working=status==='working';
+    return {status,statusChangedAt:serverTimestamp(),updatedAt:serverTimestamp(),
+      statusChangedByUid:uid,statusChangedByEmail:email,statusChangedByName:name,
+      workingByUid:working?uid:deleteField(),workingByEmail:working?email:deleteField(),workingByName:working?name:deleteField()};
+  }
+  for(const extra of [{status:'closed'},{status:'working'},{workingByName:'fake'},{statusChangedAt:serverTimestamp()}]){
+    await assertFails(setDoc(creator,{...ideaPayload(),...extra}));
+  }
+  await setDoc(creator,ideaPayload());
+  assert.equal((await getDoc(creator)).data().status,'open');
+  const old=ideaPayload();delete old.status;
+  await seed('ideas/idea-1',old);
+  await assertSucceeds(updateDoc(creator,{priority:'low',updatedAt:serverTimestamp()}));
+  const before=(await getDoc(creator)).data();
+  assert.equal(before.status,undefined);
+  for(const extra of [{title:'Changed'},{description:'Changed'},{priority:'high'},{createdByUid:'colleague'},
+    {createdByEmail:IDEA_B},{createdByName:'Divya'},{createdAt:serverTimestamp()},{other:true},
+    {status:'unknown'},{statusChangedAt:new Date(0)},{updatedAt:new Date(0)},
+    ...['statusChangedByUid','statusChangedByEmail','statusChangedByName','workingByUid','workingByEmail','workingByName'].map(k=>({[k]:'fake'}))]){
+    await assertFails(updateDoc(colleague,{...patch('working'),...extra}));
+  }
+  const observed=waitForIdeaSnapshot(creator,s=>s.data()?.workingByUid==='colleague');
+  await assertSucceeds(updateDoc(colleague,patch('working')));
+  const live=(await observed).data();
+  assert.equal(live.workingByName,'Divya');assert.equal(live.workingByEmail,IDEA_B);
+  assert(live.statusChangedAt.isEqual(live.updatedAt));
+  await assertFails(updateDoc(colleague,{...patch('closed'),workingByEmail:IDEA_B}));
+  const own=status=>patch(status,IDEA_A,before.createdByUid,IDEA_A);
+  await assertSucceeds(updateDoc(creator,own('working')));
+  assert.equal((await getDoc(colleague)).data().workingByUid,before.createdByUid);
+  await assertSucceeds(updateDoc(creator,{title:'Edited',updatedAt:serverTimestamp()}));
+  for(const status of ['open','working','closed','open']){
+    await assertSucceeds(updateDoc(colleague,patch(status)));
+    const row=(await getDoc(creator)).data();
+    assert.equal(row.status,status);
+    for(const key of ['workingByUid','workingByName','workingByEmail'])assert.equal(key in row,status==='working');
+    for(const key of ['createdByUid','createdByEmail','createdByName'])assert.equal(row[key],before[key]);
+    assert(row.createdAt.isEqual(before.createdAt));assert.equal(row.title,'Edited');
+  }
+  await assertSucceeds(updateDoc(admin,patch('closed',IDEA_ADMIN,ideaIdentity(IDEA_ADMIN).createdByUid,IDEA_ADMIN)));
+  await seed('staff_access/'+IDEA_B,{email:IDEA_B,status:'revoked',role:'staff'});
+  await assertFails(getDoc(colleague));await assertFails(updateDoc(colleague,patch('open')));
+  const outsider=ideaRef(authed('other@example.test'));
+  await assertFails(updateDoc(outsider,patch('open','other@example.test','other_example_test','other@example.test')));
 });

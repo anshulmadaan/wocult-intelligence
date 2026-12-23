@@ -414,17 +414,38 @@ service cloud.firestore {
     }
     function validIdea(data) {
       return data.keys().hasAll(['title','description','priority','createdByUid','createdByEmail','createdByName','createdAt','updatedAt'])
-        && data.keys().hasOnly(['title','description','priority','createdByUid','createdByEmail','createdByName','createdAt','updatedAt'])
         && data.title is string && data.title.size() <= 200 && data.title.matches('.*[^\\s].*')
         && data.description is string && data.description.size() <= 10000 && data.description.matches('[\\s\\S]*[^\\s][\\s\\S]*')
         && data.priority in ['high','medium','low'];
     }
+    function ideaStatusUpdate(data) {
+      let actorName = request.auth.token.get('name', '') != ''
+        ? request.auth.token.name : request.auth.token.email;
+      return data.diff(resource.data).affectedKeys().hasOnly([
+          'status','statusChangedAt','statusChangedByUid','statusChangedByEmail','statusChangedByName',
+          'workingByUid','workingByEmail','workingByName','updatedAt'
+        ])
+        && data.status in ['open','working','closed']
+        && (data.status != resource.data.get('status','open') || data.status == 'working')
+        && data.statusChangedAt == request.time && data.updatedAt == request.time
+        && data.statusChangedByUid == request.auth.uid
+        && data.statusChangedByEmail == request.auth.token.email
+        && data.statusChangedByName == actorName
+        && (data.status == 'working'
+          ? (data.workingByUid == request.auth.uid && data.workingByEmail == request.auth.token.email
+            && data.workingByName == actorName)
+          : !data.keys().hasAny(['workingByUid','workingByEmail','workingByName']));
+    }
     match /ideas/{ideaId} {
       allow read: if isWocultStaff();
       allow create: if isWocultStaff() && validIdea(request.resource.data)
+        && request.resource.data.keys().hasOnly(['title','description','priority','createdByUid',
+          'createdByEmail','createdByName','createdAt','updatedAt','status'])
+        && request.resource.data.status == 'open'
         && ideaAuthorIsCurrent(request.resource.data)
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
+      allow update: if isWocultStaff() && ideaStatusUpdate(request.resource.data);
       allow update: if isWocultStaff() && (isCanvaAdmin() || resource.data.createdByUid == request.auth.uid)
         && validIdea(request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','description','priority','updatedAt'])
