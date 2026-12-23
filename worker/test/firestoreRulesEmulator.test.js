@@ -10,6 +10,7 @@ import {
 import {
   collection,
   collectionGroup,
+  query, where,
   onSnapshot,
   runTransaction,
   deleteDoc,
@@ -1014,4 +1015,89 @@ test('Idea status is independent of content, preserves authorship and propagates
   await assertFails(getDoc(colleague));await assertFails(updateDoc(colleague,patch('open')));
   const outsider=ideaRef(authed('other@example.test'));
   await assertFails(updateDoc(outsider,patch('open','other@example.test','other_example_test','other@example.test')));
+});
+
+function todoAssignment(email) {
+  return {assignedToEmail:email,assignedToName:email};
+}
+function newTodo(email=IDEA_A) {
+  return {title:'Review copy',description:'',priority:'medium',dueDate:null,status:'open',
+    ...todoAssignment(IDEA_B),...ideaIdentity(email),createdAt:serverTimestamp(),updatedAt:serverTimestamp()};
+}
+function moveTodo(status,email=IDEA_B) {
+  const done=status==='done',uid=ideaIdentity(email).createdByUid;
+  return {status,statusChangedAt:serverTimestamp(),updatedAt:serverTimestamp(),statusChangedByUid:uid,
+    statusChangedByName:email,statusChangedByEmail:email,completedByUid:done?uid:deleteField(),
+    completedByName:done?email:deleteField(),completedByEmail:done?email:deleteField(),completedAt:done?serverTimestamp():deleteField()};
+}
+test('To-do picker only lists active users and assignments are verified, including after revocation',async()=>{
+  const a=authed(IDEA_A),b=authed(IDEA_B),admin=authed(IDEA_ADMIN);
+  const ref=doc(a,'todos/task');
+  const roster=db=>getDocs(query(collection(db,'staff_access'),where('status','==','active')));
+  await assertFails(getDocs(collection(a,'staff_access')));
+  assert.equal((await roster(a)).size,3);
+  await assertSucceeds(setDoc(ref,newTodo()));
+  await assertSucceeds(setDoc(doc(admin,'todos/other'),newTodo(IDEA_ADMIN)));
+  assert.equal((await getDoc(ref)).data().status,'open');
+  await seed('staff_access/'+IDEA_B,{email:IDEA_B,name:IDEA_B,role:'staff',status:'revoked'});
+  assert.equal((await roster(a)).size,2);
+  assert.equal((await getDoc(ref)).data().assignedToEmail,IDEA_B);
+  for(const patch of [{},todoAssignment('unknown@example.test'),{assignedToEmail:[IDEA_A,IDEA_ADMIN]},
+    {...todoAssignment(IDEA_A),assignedToName:'Fake'},{...todoAssignment(IDEA_A),secondAssignee:IDEA_ADMIN}]){
+    await assertFails(setDoc(doc(a,'todos/bad'),{...newTodo(),...patch}));
+  }
+  await assertSucceeds(updateDoc(ref,moveTodo('working',IDEA_A)));
+  await assertSucceeds(updateDoc(ref,{...todoAssignment(IDEA_ADMIN),updatedAt:serverTimestamp()}));
+  await assertFails(updateDoc(ref,{...todoAssignment(IDEA_B),updatedAt:serverTimestamp()}));
+  for(const db of [b,anon(),authed('other@example.test'),testEnv.authenticatedContext('unverified',{email:IDEA_A,email_verified:false}).firestore()]){
+    await assertFails(roster(db));
+    await assertFails(getDoc(doc(db,'todos/task')));
+    await assertFails(getDocs(collection(db,'todos')));
+    await assertFails(updateDoc(doc(db,'todos/task'),moveTodo('done')));
+    await assertFails(getDocs(collection(db,'todos/task/comments')));
+    await assertFails(setDoc(doc(db,'todos/task/comments/c'),{...ideaIdentity(IDEA_B),body:'No',createdAt:serverTimestamp()}));
+  }
+  await assertFails(setDoc(doc(anon(),'todos/other/private/test'),{x:true}));
+});
+test('To-do ownership, assignment, status and comments are independent and live',async()=>{
+  const a=authed(IDEA_A),b=authed(IDEA_B),admin=authed(IDEA_ADMIN);
+  const task=db=>doc(db,'todos/task');
+  for(const bad of [{title:'  '},{status:'done'},{assignedToEmail:null},{createdByEmail:IDEA_B},{createdAt:new Date(0)},
+    {priority:'urgent'},{dueDate:'2026-04-31'},{completedAt:serverTimestamp()},{assignedToUid:'fake'}]){
+    await assertFails(setDoc(task(a),{...newTodo(),...bad}));
+  }
+  const created=waitForIdeaSnapshot(task(b),s=>s.exists());
+  await setDoc(task(a),newTodo());await created;
+  const content={title:'New title',description:'Details',priority:'high',dueDate:'2026-12-29'};
+  await assertSucceeds(updateDoc(task(a),{...content,updatedAt:serverTimestamp()}));
+  for(const [key,value] of Object.entries({...newTodo(),createdByUid:'fake'})){
+    if(!['title','description','priority','dueDate','createdByUid'].includes(key))continue;
+    await assertFails(updateDoc(task(b),{[key]:value,updatedAt:serverTimestamp()}));
+    await assertFails(updateDoc(task(b),{...moveTodo('working'),[key]:value}));
+  }
+  await assertSucceeds(updateDoc(task(admin),{title:'Admin revision',updatedAt:serverTimestamp()}));
+  await assertFails(updateDoc(task(admin),{createdByEmail:IDEA_ADMIN,updatedAt:serverTimestamp()}));
+  const reassigned=waitForIdeaSnapshot(task(a),s=>s.data()?.assignedToEmail===IDEA_A);
+  await assertSucceeds(updateDoc(task(b),{...todoAssignment(IDEA_A),updatedAt:serverTimestamp()}));await reassigned;
+  for(const bad of [{statusChangedByName:'Fake'},{statusChangedAt:new Date(0)},{completedByUid:'fake'},
+    {completedAt:deleteField()},{status:'closed'},{updatedAt:new Date(0)}]){
+    await assertFails(updateDoc(task(b),{...moveTodo('done'),...bad}));
+  }
+  for(const status of ['working','done','working','done','open']){
+    const seen=waitForIdeaSnapshot(task(a),s=>s.data()?.status===status);
+    await assertSucceeds(updateDoc(task(b),moveTodo(status)));
+    const row=(await seen).data();
+    assert.equal(row.statusChangedByEmail,IDEA_B);assert(row.statusChangedAt.isEqual(row.updatedAt));
+    if(status==='done'){assert.equal(row.completedByEmail,IDEA_B);assert(row.completedAt.isEqual(row.updatedAt));}
+    else assert.equal(Object.keys(row).filter(k=>k.startsWith('completed')).length,0);
+  }
+  const comment=db=>doc(db,'todos/task/comments/c');
+  const seen=waitForIdeaSnapshot(comment(a),s=>s.exists());
+  const data={...ideaIdentity(IDEA_B),body:'Reviewed',createdAt:serverTimestamp()};
+  await assertFails(setDoc(comment(b),{...data,createdByName:'Fake'}));
+  await assertSucceeds(setDoc(comment(b),data));await seen;
+  await assertFails(updateDoc(comment(a),{body:'Edited'}));await assertFails(deleteDoc(comment(a)));
+  await assertFails(deleteDoc(task(a)));await assertFails(deleteDoc(task(b)));
+  await assertSucceeds(deleteDoc(task(admin)));await assertSucceeds(deleteDoc(comment(admin)));
+  await assertFails(setDoc(comment(b),data));
 });

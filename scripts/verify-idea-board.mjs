@@ -11,7 +11,7 @@ await page.route('**/*',async route=>{
  const url=new URL(route.request().url());
  if(url.hostname!=='theme.test')return route.fulfill({status:503,body:'{"error":"Read-only fixture"}',contentType:'application/json'});
  const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
- if(!['index.html','idea-board.js','app-navigation.js','app-ui.css','app-ui.js'].includes(name)&&!name.startsWith('assets/fonts/'))return route.fulfill({status:404,body:''});
+ if(!['index.html','todo.js','idea-board.js','app-navigation.js','app-ui.css','app-ui.js'].includes(name)&&!name.startsWith('assets/fonts/'))return route.fulfill({status:404,body:''});
  return route.fulfill({body:readFileSync(resolve(source,name)),contentType:{'.html':'text/html','.js':'text/javascript','.css':'text/css','.ttf':'font/ttf'}[extname(name)]});
 });
 await page.goto('http://theme.test');await page.waitForFunction(()=>typeof showAppSection==='function');
@@ -31,7 +31,7 @@ await page.evaluate(()=>{
  window.mountIdeasAs=(uid,email,mode='staff')=>{hideAllAppScreens();currentUser={uid,email,emailVerified:true,displayName:uid};staffAccess={email,status:'active',role:uid==='Admin'?'admin':'staff'};currentAccessMode=mode;showAppSection('ideas');renderAppShell();};
  mountIdeasAs('Creator','creator@example.test');
 });
-assert.deepEqual((await page.locator('#app-nav .app-nav-item').allTextContents()).slice(0,3),['Home','Idea board','Draft new stories']);
+assert.deepEqual((await page.locator('#app-nav .app-nav-item').allTextContents()).slice(0,4),['Home','Idea board','To-do','Draft new stories']);
 assert(await page.getByText('Capture the ideas worth coming back to.').isVisible());
 await page.evaluate(()=>{ideaFixture.loading=true;mountIdeasAs('Creator','creator@example.test');});
 assert(await page.getByText('Loading ideas…',{exact:true}).isVisible());

@@ -301,9 +301,9 @@ body.app-authenticated :is(.app-icon-button,.notification-bell):hover{background
 .idea-card{display:flex;flex-direction:column;align-items:flex-start;gap:12px;text-align:left;min-width:0;padding:var(--app-card-padding);border:1px solid var(--app-border);border-radius:var(--app-radius-lg);background:var(--app-surface);color:var(--app-text);box-shadow:var(--app-shadow);font:inherit;cursor:pointer;overflow-wrap:anywhere}
 .idea-card:hover{background:var(--app-surface-hover);border-color:var(--app-border-strong)}
 .idea-card[data-status="working"]{background:#fff4cc}
-.idea-card[data-status="closed"]{background:#eceae6}
+.idea-card[data-status="closed"],.todo-card[data-status="done"]{background:#eceae6}
 [data-theme="dark"] .idea-card[data-status="working"]{background:#393421}
-[data-theme="dark"] .idea-card[data-status="closed"]{background:#323130}
+[data-theme="dark"] .idea-card[data-status="closed"],[data-theme="dark"] .todo-card[data-status="done"]{background:#323130}
 .idea-card[data-status]:hover{border-color:var(--app-muted)}
 [data-theme="light"] .idea-card .idea-preview{color:var(--app-muted)}
 [data-theme="dark"] .idea-card :is(.idea-preview,.idea-meta),[data-theme="dark"] #idea-status-note{color:#c7c5bf}
@@ -394,4 +394,22 @@ body.app-authenticated :is(.app-icon-button,.notification-bell):hover{background
  .access-row>div:before{content:attr(data-label);display:block;color:var(--app-muted);font-size:12px;margin-bottom:5px}
  .access-row>div:last-child{grid-column:1/-1}
  #landing-user-access button{min-height:44px}
+}
+
+/* To-do uses the Idea Board grid, dialog, badges and filter controls. */
+.todo-assigned,.todo-due{font-size:var(--text-small);line-height:var(--line-height-body);font-weight:500}
+.todo-late{color:var(--app-error);background:var(--app-error-bg);padding:4px 9px;border-radius:999px;font-weight:600}
+.todo-dialog{--app-control-height:44px;overflow-wrap:anywhere}
+.todo-dialog .todo-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+:root .todo-dialog :is(input,select,textarea){box-sizing:border-box;min-width:0;max-width:100%;min-height:44px}
+.todo-dialog .wf-label{display:block}
+.todo-dialog #todo-summary{margin-bottom:18px}
+.todo-dialog #todo-summary .idea-meta{margin-top:12px}
+.todo-dialog #todo-error:not(:empty){color:var(--app-error);margin-bottom:12px}
+.todo-board :is(#todo-feedback,#todo-roster):not(:empty){margin-bottom:16px;color:var(--app-muted)}
+[data-theme="dark"] .todo-dialog .idea-meta{color:#c7c5bf}
+@media(max-width:600px){
+ .todo-dialog .todo-fields{grid-template-columns:1fr;gap:0}
+ .todo-dialog button,.todo-board button{min-height:44px}
+ .todo-dialog :is(input,select,textarea){font-size:16px}
 }
