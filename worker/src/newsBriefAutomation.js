@@ -1618,6 +1618,7 @@ async function commitAccess(env, deps, writes) {
 function clearInvitation(fields) {
   delete fields.inviteTokenHash;
   delete fields.inviteExpiresAt;
+  delete fields.invitePurpose;
 }
 
 export async function changeAccess(claims, input, env, deps = {}) {
@@ -1632,7 +1633,8 @@ export async function changeAccess(claims, input, env, deps = {}) {
   const old = fromFirestoreDoc(target);
   const { action } = input;
   const create = action === 'invite';
-  const send = create || action === 'resend_invitation' || action === 'reinvite';
+  const setupSend = action === 'send_setup_invitation' || action === 'resend_setup_invitation';
+  const send = create || action === 'resend_invitation' || action === 'reinvite' || setupSend;
   if (create === !!old || (old && old.email !== email)) return 409;
   const name = create ? (typeof input.name === 'string' ? input.name.trim() : '') : old.name;
   const role = create || action === 'role_change' ? input.role : old.role;
@@ -1641,8 +1643,10 @@ export async function changeAccess(claims, input, env, deps = {}) {
       action === 'revoke' && old.status === 'active' ||
       action === 'restore' && old.status === 'revoked' && !old.invitationRevoked ||
       action === 'reinvite' && old.status === 'revoked' && old.invitationRevoked === true ||
+      action === 'send_setup_invitation' && old.status === 'active' && old.invitePurpose !== 'setup' ||
+      action === 'resend_setup_invitation' && old.status === 'active' && old.invitePurpose === 'setup' ||
       ['resend_invitation','revoke_invitation'].includes(action) && old.status === 'invited')) return 409;
-  const status = send ? 'invited' : action === 'restore' ? 'active' : action === 'role_change' ? old.status : 'revoked';
+  const status = setupSend ? old.status : send ? 'invited' : action === 'restore' ? 'active' : action === 'role_change' ? old.status : 'revoked';
   const root = accessRoot(env);
   const token = send ? hex(crypto.getRandomValues(new Uint8Array(32))) : null;
   const row = accessWrite(root + '/staff_access/' + email, {
@@ -1650,6 +1654,7 @@ export async function changeAccess(claims, input, env, deps = {}) {
     ...(send ? {
       inviteTokenHash:await hashInvitation(token), invitedByUid:claims.uid,
       invitedByName:actor.name, invitedByEmail:actorEmail, invitationRevoked:false,
+      invitePurpose:setupSend ? 'setup' : 'activation',
       inviteExpiresAt:new Date(Date.now() + invitationLifetime).toISOString(), invitationLastSentAt:null,
     } : {}),
     ...(action === 'revoke_invitation' ? {invitationRevoked:true} : {}),
@@ -1692,9 +1697,13 @@ export async function resolveInvitation(token, env, deps = {}) {
     }})});
   const doc = (await response.json()).find(result => result.document)?.document;
   const row = fromFirestoreDoc(doc);
-  if (!row || row.status !== 'invited' || row.inviteTokenHash !== hash || row.email !== row.id ||
+  const invitationAllowed = row && (
+    (row.status === 'invited' && (!row.invitePurpose || row.invitePurpose === 'activation')) ||
+    (row.status === 'active' && row.invitePurpose === 'setup')
+  );
+  if (!invitationAllowed || row.inviteTokenHash !== hash || row.email !== row.id ||
       !['admin','staff'].includes(row.role) || !(Date.parse(row.inviteExpiresAt) > Date.now())) return null;
-  return {email:row.email,role:row.role};
+  return {email:row.email,role:row.role,mode:row.invitePurpose === 'setup' ? 'setup' : 'activation'};
 }
 
 export async function activateInvitation(claims, token, env, deps = {}) {
@@ -1703,16 +1712,20 @@ export async function activateInvitation(claims, token, env, deps = {}) {
       !/^[a-f0-9]{64}$/.test(token)) return 403;
   const doc = await accessRecord(email, env, deps);
   const old = fromFirestoreDoc(doc);
-  if (!old || old.email !== email || old.status !== 'invited' || !['staff','admin'].includes(old.role) ||
+  const setup = old?.status === 'active' && old?.invitePurpose === 'setup';
+  const activation = old?.status === 'invited' && (!old?.invitePurpose || old?.invitePurpose === 'activation');
+  if (!old || old.email !== email || (!setup && !activation) || !['staff','admin'].includes(old.role) ||
       old.inviteTokenHash !== await hashInvitation(token) || !(Date.parse(old.inviteExpiresAt) > Date.now())) return 403;
-  const row = accessWrite(doc.name, {
+  const row = accessWrite(doc.name, setup ? {
+    status:'active', onboardingCompletedByUid:claims.uid, lastChangedByEmail:email, lastChangedByName:old.name,
+  } : {
     status:'active', activatedByUid:claims.uid, lastChangedByEmail:email, lastChangedByName:old.name,
-  }, ['accessGrantedAt','activatedAt','lastChangedAt'], {updateTime:doc.updateTime});
+  }, setup ? ['onboardingCompletedAt','lastChangedAt'] : ['accessGrantedAt','activatedAt','lastChangedAt'], {updateTime:doc.updateTime});
   row.update.fields = {...doc.fields,...row.update.fields};
   clearInvitation(row.update.fields);
   const audit = accessWrite(accessRoot(env) + '/staff_access_audit/' + crypto.randomUUID(), {
-    targetEmail:email,targetName:old.name,action:'activate',previousRole:old.role,newRole:old.role,
-    previousStatus:'invited',newStatus:'active',actorEmail:email,actorName:old.name,actorUid:claims.uid,
+    targetEmail:email,targetName:old.name,action:setup?'complete_setup':'activate',previousRole:old.role,newRole:old.role,
+    previousStatus:old.status,newStatus:'active',actorEmail:email,actorName:old.name,actorUid:claims.uid,
   }, ['createdAt'], {exists:false});
   await commitAccess(env, deps, [row,audit]);
   return 200;
