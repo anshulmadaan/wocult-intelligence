@@ -413,3 +413,13 @@ body.app-authenticated :is(.app-icon-button,.notification-bell):hover{background
  .todo-dialog button,.todo-board button{min-height:44px}
  .todo-dialog :is(input,select,textarea){font-size:16px}
 }
+
+/* Password account verification shares the existing login panel. */
+#verify-panel[hidden],#login-fields[hidden]{display:none}
+#verify-panel #verify-address{display:block;margin:6px 0 16px;color:var(--app-text);overflow-wrap:anywhere}
+#verify-panel .login-subtitle{margin:12px 0 0;line-height:1.55}
+#verify-message{margin:16px 0;font-size:var(--text-small);line-height:1.5;color:var(--app-text)}
+#verify-message:empty{margin:0}
+#verify-panel button{display:block;min-height:44px;margin-top:10px}
+#verify-panel button:disabled{opacity:.6;cursor:wait}
+#verify-panel .login-secondary-link{margin-inline:auto;border-bottom:0;text-decoration:underline;text-underline-offset:4px}

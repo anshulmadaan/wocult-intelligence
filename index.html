@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<link rel="stylesheet" href="app-ui.css?v=15.38">
+<link rel="stylesheet" href="app-ui.css?v=15.39">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:var(--font-ui);background:var(--app-bg);color:var(--app-text);min-height:100vh}
@@ -274,7 +274,7 @@ We’re looking for honest, experience-led stories — not polished perfection.<
   <div class="app-brand"><span class="app-brand-mark">W</span><span><strong>Wocult</strong><small>Intelligence</small></span></div>
   <nav id="app-nav" class="app-nav" aria-label="Primary"></nav>
   <div class="app-profile">
-    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.38</small></span></div>
+    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.39</small></span></div>
     <button type="button" class="app-logout" onclick="logout()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg><span>Logout</span></button>
   </div>
 </aside>
@@ -331,6 +331,17 @@ We’re looking for honest, experience-led stories — not polished perfection.<
           <div class="login-brand-icon"><span>W</span></div>
           <div class="login-brand-name">WOCULT</div>
         </div>
+        <section id="verify-panel" aria-labelledby="verify-heading" hidden>
+          <h2 class="login-title" id="verify-heading" tabindex="-1">Verify your email</h2>
+          <p class="login-subtitle" id="verify-intro">Check your inbox for a verification link at</p>
+          <strong id="verify-address"></strong>
+          <p class="login-subtitle">Open the email and click the verification link. Then return here and continue.</p>
+          <p id="verify-message" role="status" aria-live="polite"></p>
+          <button class="login-primary-btn" id="verify-check" onclick="confirmEmailVerification()">I've verified my email</button>
+          <button class="login-secondary-link" id="verify-resend" onclick="sendAccountVerification(auth.currentUser, true)">Resend verification email</button>
+          <button class="login-secondary-link" id="verify-signout" onclick="logout()">Sign out / Use another account</button>
+        </section>
+        <div id="login-fields">
         <h2 class="login-title">Sign in to Wocult Studio</h2>
         <p class="login-subtitle">Interview guests can join from their invitation link.</p>
         <input class="wf-input" id="access-key-input" placeholder="Interview access key" style="display:none;font-size:var(--text-body);text-transform:uppercase" onkeydown="if(event.key==='Enter')submitAccessKey()" />
@@ -354,6 +365,7 @@ We’re looking for honest, experience-led stories — not polished perfection.<
           <span id="login-switch-copy">New here?</span>
           <button class="login-secondary-link" id="login-mode-toggle" onclick="toggleLoginMode()">Create an account</button>
           <span id="login-forgot-wrap"> · <button class="login-forgot-link" onclick="sendLoginPasswordReset()">Forgot password?</button></span>
+        </div>
         </div>
       </div>
     </div>
@@ -2104,6 +2116,8 @@ function hideAllAppScreens() {
   updateTopUpdatedVisibility(false);
 }
 function showAccessScreen() {
+  document.getElementById('verify-panel').hidden = true;
+  document.getElementById('login-fields').hidden = false;
   hideAllAppScreens();
   if (typeof setAuthenticatedShellVisible === 'function') setAuthenticatedShellVisible(false);
   document.getElementById('access-screen').style.display = 'flex';
@@ -2188,8 +2202,88 @@ function toggleLoginMode() {
   loginMode = loginMode === 'signin' ? 'create' : 'signin';
   updateLoginModeUI();
 }
+var verificationSession = null;
+function needsPasswordVerification(user) {
+  return !!(user && user.email && !user.emailVerified && user.providerData &&
+    user.providerData.some(function(provider){ return provider.providerId === 'password'; }));
+}
+function requireEmailVerification(user) {
+  if (verificationSession && verificationSession.uid === user.uid) return verificationSession;
+  currentAccessMode = '';
+  showAccessScreen();
+  document.getElementById('login-fields').hidden = true;
+  document.getElementById('login-password').value = '';
+  document.getElementById('verify-address').textContent = user.email;
+  document.getElementById('verify-intro').textContent = 'Check your inbox for a verification link at';
+  document.getElementById('verify-message').textContent = '';
+  document.getElementById('verify-panel').hidden = false;
+  verificationSession = {uid:user.uid, busy:false};
+  setVerificationBusy(false);
+  document.getElementById('verify-heading').focus();
+  return verificationSession;
+}
+function setVerificationBusy(value) {
+  verificationSession.busy = value;
+  document.getElementById('verify-check').disabled = value;
+  document.getElementById('verify-resend').disabled = value;
+}
+function verificationCurrent(session) {
+  return session && session === verificationSession && auth.currentUser && auth.currentUser.uid === session.uid;
+}
+function verificationFailure(err, fallback) {
+  if (err.code === 'auth/too-many-requests' || err.code === 'auth/quota-exceeded') {
+    return 'Too many requests. Please wait a while before trying again.';
+  }
+  if (err.code === 'auth/network-request-failed') return 'Check your internet connection and try again.';
+  if (err.code === 'auth/user-token-expired' || err.code === 'auth/invalid-user-token') {
+    return 'Your session has expired. Sign out and sign in again.';
+  }
+  return fallback;
+}
+async function sendAccountVerification(user, resend) {
+  if (!user || !auth.currentUser || auth.currentUser.uid !== user.uid || user.emailVerified) return;
+  var session = resend ? verificationSession : requireEmailVerification(user);
+  if (!verificationCurrent(session) || session.busy) return;
+  var message = document.getElementById('verify-message');
+  setVerificationBusy(true);
+  message.textContent = 'Sending verification email...';
+  try {
+    await user.sendEmailVerification({url:'https://intelligence.wocult.com'});
+    if (!verificationCurrent(session)) return;
+    document.getElementById('verify-intro').textContent = "We've sent a verification link to";
+    message.textContent = resend ? 'Verification email sent again.' : 'If you cannot find it, check your spam or junk folder.';
+  } catch (err) {
+    if (!verificationCurrent(session)) return;
+    document.getElementById('verify-intro').textContent = 'Verify the email address for your account';
+    message.textContent = verificationFailure(err, 'We could not send the email. Choose Resend verification email to try again.');
+  } finally {
+    if (verificationCurrent(session)) setVerificationBusy(false);
+  }
+}
+async function confirmEmailVerification() {
+  var session = verificationSession, user = auth.currentUser;
+  if (!verificationCurrent(session) || session.busy) return;
+  var message = document.getElementById('verify-message');
+  setVerificationBusy(true);
+  message.textContent = 'Checking your email verification...';
+  try {
+    await user.reload();
+    if (!verificationCurrent(session)) return;
+    if (!auth.currentUser.emailVerified) {
+      message.textContent = "We haven't detected verification yet. Open the link in your email, then try again.";
+      return;
+    }
+    await auth.currentUser.getIdToken(true);
+    if (verificationCurrent(session)) handleAuthStateChanged(auth.currentUser);
+  } catch (err) {
+    if (verificationCurrent(session)) message.textContent = verificationFailure(err, 'We could not check your email. Please try again.');
+  } finally {
+    if (verificationCurrent(session)) setVerificationBusy(false);
+  }
+}
 function submitEmailAuth() {
   if (!auth) { setLoginError('Email login is not available right now.'); return; }
+  if (document.getElementById('login-email-submit').disabled) return;
   var email = document.getElementById('login-email').value.trim();
   var password = document.getElementById('login-password').value;
   if (!email) { setLoginError('Please enter your email address.'); return; }
@@ -2199,7 +2293,9 @@ function submitEmailAuth() {
   showPendingPodcastPrepOpeningState();
   var action = loginMode === 'signin'
     ? auth.signInWithEmailAndPassword(email, password)
-    : auth.createUserWithEmailAndPassword(email, password);
+    : auth.createUserWithEmailAndPassword(email, password).then(function(credential) {
+        return sendAccountVerification(credential.user, false);
+      });
   action.catch(function(err) {
     if (getPendingPodcastPrepSessionId()) showAccessScreen();
     setLoginError(loginAuthMessage(err));
@@ -2366,12 +2462,15 @@ function handleAuthStateChanged(user) {
   if (hadStaff) { document.body.style.visibility = "hidden"; location.reload(); return; }
   currentUser = user;
   if (!user) {
+    verificationSession = null;
     showAccessScreen();
     if (document.body.style.visibility === 'hidden') return;
     var message = sessionStorage.getItem('accessNotice');
     if (message) { sessionStorage.removeItem('accessNotice'); setLoginError(message); }
     return;
   }
+  if (needsPasswordVerification(user)) return requireEmailVerification(user);
+  verificationSession = null;
   if (!user.emailVerified || !user.email) return routeSignedInUser(user);
   var epoch = accessEpoch, first = true;
   function deny(message) {
@@ -15727,9 +15826,9 @@ if (podcastPrepFromUrl) {
   }
 }
 </script>
-<script src="todo.js?v=15.38"></script>
-<script src="idea-board.js?v=15.38"></script>
-<script src="app-ui.js?v=15.38"></script>
-<script src="app-navigation.js?v=15.38"></script>
+<script src="todo.js?v=15.39"></script>
+<script src="idea-board.js?v=15.39"></script>
+<script src="app-ui.js?v=15.39"></script>
+<script src="app-navigation.js?v=15.39"></script>
 </body>
 </html>
