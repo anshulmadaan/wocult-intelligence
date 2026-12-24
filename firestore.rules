@@ -568,13 +568,7 @@ service cloud.firestore {
     match /{internal}/{id=**} {
       allow read, write: if internal in ['editorial_calendar','editorial_memory'] && isWocultStaff();
     }
-    // The task board at tasks.wocult.com.
-    match /tasks/{id} {
-      allow read, write: if isWocultStaff();
-    }
-    match /members/{id} {
-      allow read, write: if isWocultStaff();
-    }
     // There is no rule for other collections, so they are closed to every client.
+    // This includes tasks and members from the retired board at tasks.wocult.com.
   }
 }
