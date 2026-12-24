@@ -1585,6 +1585,7 @@ function invitationMessage(to, role, token) {
       <h1 style="font-size:25px;line-height:1.25">You're invited to Wocult Intelligence</h1>
       <p>Join the Wocult team as ${role === 'admin' ? 'an Admin' : 'a Staff member'}. Create your account and verify this email address to get started.</p>
       <p style="margin:28px 0"><a href="${url}" style="display:inline-block;background:#ffda46;color:#181818;text-decoration:none;font-weight:bold;padding:13px 22px;border-radius:8px">Create your account</a></p>
+      <p><strong>After you create your account, we'll send you a separate verification email.</strong> If you don't see it within a few minutes, please check your spam or junk folder.</p>
       <p>Already have an account? Use the same link and sign in with this email address.</p>
       <p style="font-size:14px;color:#545454">This personal link expires in 7 days. Please don't forward it. If you weren't expecting this invitation, you can ignore this email.</p>
       </div></div>`,
