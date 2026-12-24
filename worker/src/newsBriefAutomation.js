@@ -1,4 +1,5 @@
 import { sendMicrosoftMail, validRecipient } from './microsoftMail.js';
+import { tidyHeadline } from './headline.js';
 export const NEWS_TRACKER_API =
   'https://script.google.com/macros/s/AKfycbx0jptMFVvxkqzxzPLjh0buzWyeILTS_D8gcKWciLVmUhd2AdQ9CIWvfyGYbXcZH-Dx/exec?key=wocult-news-tracker-2026';
 
@@ -926,7 +927,7 @@ export function automationCandidateToArticle(candidate) {
 }
 
 export function buildAutomationNewsFieldData(draft = {}) {
-  const title = toSentenceCaseHeadline(draft.title || draft.name || '');
+  const title = tidyHeadline(draft.title || draft.name || '');
   const sourcePublishedDate = draft.publishedDate || draft.publishDate;
   if (!sourcePublishedDate) {
     throw new Error('Publication date and time are missing.');
@@ -1329,20 +1330,6 @@ function csv(value) {
 
 function clean(value) {
   return String(value || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-function escapeRegExp(value) {
-  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-function toSentenceCaseHeadline(text) {
-  let s = String(text || '').trim().replace(/\s+/g, ' ');
-  if (!s) return '';
-  s = s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
-  ['AI', 'HR', 'CEO', 'CFO', 'CHRO', 'CTO', 'COO', 'CIO', 'IT', 'PF', 'EPF', 'EPFO', 'ESIC', 'POSH', 'TCS', 'HUL', 'RBI', 'SEBI', 'IPO', 'MSME', 'U.S.', 'US', 'UK', 'H-1B'].forEach((term) => {
-    s = s.replace(new RegExp(`\\b${escapeRegExp(term)}\\b`, 'gi'), term);
-  });
-  return s;
 }
 
 function stripEmptyOptionalFields(fieldData) {

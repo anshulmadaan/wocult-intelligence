@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
 const nav=readFileSync(new URL('../../app-navigation.js',import.meta.url),'utf8');
-const fn=name=>{const start=html.indexOf('function '+name+'(');assert.ok(start>=0,name);return html.slice(start,html.indexOf('\nfunction ',start+1));};
+const fn=name=>{const start=html.indexOf('function '+name+'(');assert.ok(start>=0,name);return html.slice(start,html.indexOf('\nfunction ',start+1))+'\n';};
 function navigation(){
  const calls=[];const c={currentUser:{uid:'staff'},currentAccessMode:'staff',currentAccessKey:'',isStaffUser:()=>true,isAdminUser:()=>true,confirmBeforeLeavingScreen:f=>f(),hideAllAppScreens(){},document:{getElementById:()=>({style:{}})},showAppSection:s=>calls.push(s)};
  for(const name of ['showMain','showUrlEntry','showManualNewsBrief','showManualLongView','showPodcastPrepDashboard','showStaffGuestWriterStories','showGuestWriterDashboard','showScratchChoice'])c[name]=()=>calls.push(name);

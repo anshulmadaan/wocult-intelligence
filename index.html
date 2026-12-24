@@ -14,7 +14,7 @@ var staffInvitation = (function() {
   return {token:token};
 })();
 </script>
-<link rel="stylesheet" href="app-ui.css?v=15.43">
+<link rel="stylesheet" href="app-ui.css?v=15.44">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:var(--font-ui);background:var(--app-bg);color:var(--app-text);min-height:100vh}
@@ -285,7 +285,7 @@ We’re looking for honest, experience-led stories — not polished perfection.<
   <div class="app-brand"><span class="app-brand-mark">W</span><span><strong>Wocult</strong><small>Intelligence</small></span></div>
   <nav id="app-nav" class="app-nav" aria-label="Primary"></nav>
   <div class="app-profile">
-    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.43</small></span></div>
+    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.44</small></span></div>
     <button type="button" class="app-logout" onclick="logout()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg><span>Logout</span></button>
   </div>
 </aside>
@@ -6642,7 +6642,7 @@ Return ONLY valid JSON:
   "refinedAnswerHtml": "<p>Refined answer here</p>",
   "refinedAnswerText": "Refined answer here"
 }`;
-    return fetch(WORKER+'/generate', {
+    return aiFetch({
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
@@ -6781,7 +6781,7 @@ Return ONLY valid JSON:
     }
   ]
 }`;
-  return fetch(WORKER+'/generate', {
+  return aiFetch({
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({
@@ -8274,6 +8274,14 @@ function workerFetchWithFirebaseAuth(path, options) {
       return fetch(WORKER + path, retryOptions);
     });
   });
+}
+
+// Every AI request goes through here. Interview guests have no account, so they send their link's key.
+function aiFetch(options) {
+  if (currentAccessMode !== 'guest') return workerFetchWithFirebaseAuth('/generate', options);
+  var body = JSON.parse(options.body);
+  body.interviewKey = window._guestInterviewKey || currentAccessKey;
+  return fetch(WORKER + '/generate', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
 }
 
 function workerFetchWithFirebaseAuthRaw(path, options) {
@@ -9903,7 +9911,7 @@ Return ONLY valid JSON:
     {"id":"q2","question":"Question text here"}
   ]
 }`;
-  fetch(WORKER+'/generate', {
+  aiFetch({
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({
@@ -10039,7 +10047,7 @@ Return ONLY valid JSON, no markdown:
   "readTime":"X min read"
 }`;
 
-  fetch(WORKER+'/generate', {
+  aiFetch({
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({
@@ -10312,7 +10320,7 @@ Return ONLY valid JSON, no markdown:
   "body":"<p>article HTML with story-specific h3 subheadings</p>",
   "readTime":"X min read"
 }`;
-  fetch(WORKER+'/generate', {
+  aiFetch({
     method:'POST', headers:{'Content-Type':'application/json'},
     body:JSON.stringify({
   briefType:'scratch',
@@ -10395,14 +10403,28 @@ function getMemoryContext() {
 }
 
 // --- ARTICLE STORAGE ---
-function saveArticleToFirebase(articleData, status) {
+// Remembers the saved draft of each long view, so submitting updates it and does not add a second copy.
+var longViewDraftSaves = new WeakMap();
+function saveLongViewDraft(story, articleData) {
+  var save = savedLongViewDraftId(story).then(function(docId) {
+    return saveArticleToFirebase(articleData, 'draft', docId);
+  });
+  longViewDraftSaves.set(story, save);
+  return save.catch(function(err) { console.warn('Long view draft was not saved', err); });
+}
+function savedLongViewDraftId(story) {
+  return Promise.resolve(longViewDraftSaves.get(story)).catch(function() { return ''; }).then(function(docId) { return docId || ''; });
+}
+function saveArticleToFirebase(articleData, status, docId) {
   if (!db) { console.warn('Firebase not connected — article not saved'); return Promise.resolve(null); }
   var data = Object.assign({}, articleData, {
     status: status || 'draft',
     savedAt: firebase.firestore.FieldValue.serverTimestamp(),
     wordCount: (articleData.body||'').replace(/<[^>]+>/g,'').trim().split(/\s+/).length
   });
-  return db.collection('articles').add(data)
+  var articles = db.collection('articles');
+  var saving = docId ? articles.doc(docId).set(data, {merge:true}).then(function() { return {id:docId}; }) : articles.add(data);
+  return saving
     .then(function(ref){
       fbToast('? Saved to Firebase — ID: '+ref.id.substring(0,8)+'...');
       clearUnsavedChanges();
@@ -11517,7 +11539,7 @@ Return JSON only:
 }
 
 Important: The body field must contain only the article body. It must not include the title or standfirst.`;
-  fetch(WORKER+'/generate', {
+  aiFetch({
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({
@@ -11709,7 +11731,7 @@ function repairGeneratedJsonOnce(malformedJson, requiredFields, maxTokens) {
     + requiredFields.join('\n')
     + '\n\nMalformed JSON:\n'
     + malformedJson;
-  return fetch(WORKER+'/generate', {
+  return aiFetch({
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({
@@ -12130,7 +12152,7 @@ Return ONLY valid JSON, no markdown:
 var hasUrl = !!currentCard._url;
   var genTools = hasUrl ? [{"type":"web_search_20250305","name":"web_search"}] : [];
   var urlInstruction = hasUrl ? 'First use web search to fetch and read this article URL, then write the Wocult story based on its content.\n' : '';
-  fetch(WORKER+'/generate', {
+  aiFetch({
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({
@@ -12228,7 +12250,7 @@ function sendChatMessage() {
   box.scrollTop = box.scrollHeight;
   document.getElementById('chat-send-btn').disabled = true;
   window._chatHistory.push({role:'user', content: msg});
-  fetch(WORKER+'/generate', {
+  aiFetch({
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({
@@ -12309,18 +12331,21 @@ function finishProceedToReview() {
     return;
   }
   // Save draft to Firebase
-  saveArticleToFirebase({
+  saveLongViewDraft(generatedContent, {
+    contentType: 'long_form',
+    cmsType: 'post',
+    sourceType: 'generated_long_view',
     title: generatedContent.title||'',
     slug: generatedContent.slug||'',
     shortIntro: generatedContent.shortIntro||'',
     intro40: generatedContent.intro40||'',
     excerpt: generatedContent.excerpt||'',
     introRichText: generatedContent.introRichText||'',
-    body: content,
+    body: generatedContent.body||'',
     readTime: generatedContent.readTime||'5 min read',
     writerName: document.getElementById('r-writer-name') ? document.getElementById('r-writer-name').value.trim() : '',
     versionCount: window._versionCount||1
-  }, 'draft');
+  });
   // Auto-learn from editorial changes: compare version 1 vs latest
   var v1Block = document.getElementById('version-1');
   var vLatestBlock = document.getElementById('version-'+(window._versionCount||1));
@@ -12331,7 +12356,7 @@ function finishProceedToReview() {
     var diff = Math.abs(v1Text.split(/\s+/).length - vLatestText.split(/\s+/).length);
     if (diff > 20 || v1Text.substring(0,200) !== vLatestText.substring(0,200)) {
       var learnPrompt = 'You are analyzing editorial changes made to a Wocult article draft.\n\nVersion 1 (AI original):\n'+v1Text.substring(0,3000)+'\n\nFinal version (editor approved):\n'+vLatestText.substring(0,3000)+'\n\nCompare these versions carefully. Extract 1-3 SPECIFIC editorial preferences the editor demonstrated through their changes. Be specific and actionable — not generic advice.\nReturn ONLY a JSON array of strings. Example: ["Always start with a specific real situation, not a general observation","Avoid corporate jargon like \'leverage\' or \'ecosystem\' — use plain words"]\nReturn [] if changes are too minor to reveal clear preferences.';
-      fetch(WORKER+'/generate', {
+      aiFetch({
         method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({
           briefType:'memory',
@@ -12368,7 +12393,7 @@ function updateDraft() {
   var updatePrompt = 'The user has made manual edits directly in the preview. Here is the current state of the article after their edits:\n\n'+currentHtml+'\n\nYour task: Review this version. Polish any rough edits, fix grammar or style inconsistencies from the manual changes, improve flow where content was added or deleted. Keep all existing content and structure exactly as is — only smooth out any rough edges from the manual edits. Return the full polished article wrapped in <version> tags.';
   var msgs = window._chatHistory.slice(0,2).concat([{role:'user', content: updatePrompt}]);
   box.innerHTML += '<div class="chat-msg-thinking" id="chat-thinking">Wocult is thinking...</div>';
-  fetch(WORKER+'/generate', {
+  aiFetch({
     method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({
       briefType:'refine',
@@ -12507,7 +12532,7 @@ function prepareUploadedStorySupportingFields() {
     + 'readTime: estimated reading time like "5 min read".\n\n'
     + 'Current title: '+((generatedContent && generatedContent.title) || (currentGuestWriterStory && currentGuestWriterStory.title) || '')+'\n\n'
     + 'Article body text:\n'+bodyText;
-  return fetch(WORKER+'/generate', {
+  return aiFetch({
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({
@@ -13655,7 +13680,7 @@ function generateNewsBriefCreativeFields(regenerate) {
   }
   var bulletCount = Math.max(1, bulletFields.length);
   var prompt = 'Generate structured JSON only for Wocult Canva Template 3 bullets. Required JSON shape: {"bullets":["..."]}. Requirements: British English; factual and grounded only in the submitted story; no invented figures, quotations, people or claims; generate exactly '+bulletCount+' concise bullets; each bullet must be a distinct fact or implication; do not repeat the headline; no source labels; no URLs; no hashtags; no emojis; no generic promotional language; respect a soft limit of 70 characters per bullet.\n\nHeadline, not to repeat:\n'+(article.title || '')+'\n\nStandfirst:\n'+(article.standfirst || article.shortIntro || article.subtitle || '')+'\n\nBody or summary:\n'+stripHtml(article.body || article.summary || '')+'\n\nSource context, not for inclusion:\n'+(article.sourceName || article.source || '')+'\n\nStory URL context, not for inclusion:\n'+newsBriefSocialArticleUrl();
-  return fetch(WORKER+'/generate', {
+  return aiFetch({
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({briefType:'news_brief',model:'claude-sonnet-4-6',max_tokens:900,messages:[{role:'user',content:prompt}]})
@@ -13881,7 +13906,7 @@ function generateNewsBriefSocialOptions() {
   var isLongForm = article.contentType === 'long_form' || article.cmsType === 'post';
   var contentLabel = isLongForm ? 'submitted long-view story' : 'submitted news brief';
   var prompt = 'Generate three distinct LinkedIn post options for the Wocult LinkedIn page from this '+contentLabel+'. Return structured JSON only in this shape: {"linkedinOptions":[{"label":"Straight news","text":"..."},{"label":"Why it matters","text":"..."},{"label":"Sharp perspective","text":"..."}]}. Requirements: British English; professional but human; avoid jargon; avoid excessive hashtags; no emojis; include a clear reading prompt without printing a URL; do not include Source:, Link:, citation lines, raw URLs or source attribution lines in the post text; never invent quotes, numbers or facts. Option 1 Straight news: clear factual summary. Option 2 Why it matters: connect the story to working professionals, leadership, careers or workplace culture. Option 3 Sharp perspective: stronger editorial observation, thought-provoking but fact-based.\n\nHeadline:\n' + (article.title || '') + '\n\nStandfirst or subtitle:\n' + (article.standfirst || article.shortIntro || article.subtitle || '') + '\n\nBody or summary:\n' + stripHtml(article.body || article.summary || '') + '\n\nBackground source URL, not for inclusion in the post:\n' + (article.sourceUrl || '') + '\n\nBackground submitted story link, not for inclusion in the post:\n' + newsBriefSocialArticleUrl();
-  return fetch(WORKER+'/generate', {
+  return aiFetch({
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({
@@ -14209,13 +14234,17 @@ function submitArticle() {
   btn.disabled = true; btn.textContent = 'Saving to Firebase...';
   autoDownloadCSV(articleData);
   var submittedDocId = '';
-  saveArticleToFirebase(articleData, 'submitted').then(function(docId) {
+  var story = generatedContent;
+  savedLongViewDraftId(story).then(function(draftId) {
+    return saveArticleToFirebase(articleData, 'submitted', draftId);
+  }).then(function(docId) {
     submittedDocId = docId || '';
     longViewSubmissionState.firebaseDocId = submittedDocId;
     btn.textContent = 'Creating THA Posts draft...';
     return createLongViewWebflowDraft(submittedDocId, articleData);
   }).then(function(webflowData) {
     longViewSubmissionState.webflowResult = webflowData;
+    longViewDraftSaves.delete(story);
     renderLongViewSubmissionSuccess(submittedDocId, articleData, webflowData);
   }).catch(function(e) {
     console.error('Long-view submission failed', e);
@@ -14324,7 +14353,7 @@ ${headline}
 
 Body:
 ${body}`;
-  return fetch(WORKER+'/generate', {
+  return aiFetch({
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({
@@ -16026,9 +16055,9 @@ if (staffInvitation) {
   }
 }
 </script>
-<script src="todo.js?v=15.43"></script>
-<script src="idea-board.js?v=15.43"></script>
-<script src="app-ui.js?v=15.43"></script>
-<script src="app-navigation.js?v=15.43"></script>
+<script src="todo.js?v=15.44"></script>
+<script src="idea-board.js?v=15.44"></script>
+<script src="app-ui.js?v=15.44"></script>
+<script src="app-navigation.js?v=15.44"></script>
 </body>
 </html>

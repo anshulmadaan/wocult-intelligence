@@ -9,7 +9,7 @@ const start=html.indexOf('function generateNewsBrief(');
 const block=html.slice(start,html.indexOf('\nfunction ',start+1));
 function request(card={},instructions){
  let captured;
- const context={window:{},document:{getElementById:()=>null},setInterval:()=>1,clearInterval(){},WORKER:'https://worker.example.test',fetch:(url,options)=>{captured={url,...JSON.parse(options.body)};return new Promise(()=>{});}};
+ const context={window:{},document:{getElementById:()=>null},setInterval:()=>1,clearInterval(){},WORKER:'https://worker.example.test',aiFetch:options=>context.fetch(context.WORKER+'/generate',options),fetch:(url,options)=>{captured={url,...JSON.parse(options.body)};return new Promise(()=>{});}};
  vm.createContext(context);vm.runInContext(block,context);context.generateNewsBrief(card,instructions);return captured;
 }
 const paragraphs={

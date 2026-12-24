@@ -6,6 +6,9 @@ import {
   verifyFirebaseIdToken, activeRole, changeAccess, setupEligibility, resolveInvitation, activateInvitation,
 } from './newsBriefAutomation.js';
 import { sendMicrosoftMail, validRecipient, safeMailDiagnostic, diagnoseMicrosoftToken } from './microsoftMail.js';
+import { identifyAiCaller, buildAiRequest, checkAiRate } from './aiAccess.js';
+import { fetchFeed } from './feedProxy.js';
+import { tidyHeadline } from './headline.js';
 
 export default {
   async scheduled(event, env, ctx) {
@@ -61,20 +64,6 @@ export default {
       if (raw.includes('compan')) return NEWS_BEAT_OPTIONS.companies;
       return NEWS_BEAT_OPTIONS['future of work'];
     };
-    const escapeRegExp = (value) => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const toSentenceCaseHeadline = (text) => {
-      let s = String(text || '').trim().replace(/\s+/g, ' ');
-      if (!s) return '';
-      s = s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
-
-      const preserve = ['AI','HR','CEO','CFO','CHRO','CTO','COO','CIO','IT','PF','EPF','EPFO','ESIC','POSH','TCS','HUL','RBI','SEBI','IPO','MSME','U.S.','US','UK','H-1B'];
-      preserve.forEach((term) => {
-        const re = new RegExp('\\b' + escapeRegExp(term) + '\\b', 'gi');
-        s = s.replace(re, term);
-      });
-
-      return s;
-    };
     function toWebflowDateTime(value) {
       const d = value ? new Date(value) : new Date();
       if (!d || Number.isNaN(d.getTime())) return new Date().toISOString();
@@ -100,7 +89,7 @@ export default {
     };
     const buildNewsFieldData = (payload) => {
       const data = payload.fieldData || payload;
-      const title = toSentenceCaseHeadline(data.title || data.name);
+      const title = tidyHeadline(data.title || data.name);
       const sourcePublishedDate = data.publishedDate || data.publishDate || data.date || data['published-date'] || data['publish-date'];
       if (!sourcePublishedDate) {
         const err = new Error('Publication date and time are missing.');
@@ -142,7 +131,7 @@ export default {
     };
     const buildPostFieldData = (payload) => {
       const data = payload.fieldData || payload;
-      const title = toSentenceCaseHeadline(data.title || data.name || data.postTitle);
+      const title = tidyHeadline(data.title || data.name || data.postTitle);
       const slug = String(data.slug || '').trim();
       const seoDescription = String(data.seoDescription || data['seo-description'] || '').replace(/\s+/g, ' ').trim();
       const storyIntro = String(data.storyIntro || data.storyIntroPara || data['story-intro'] || data['story-intro-para'] || '').trim();
@@ -886,18 +875,22 @@ export default {
 
     // /generate — proxy to Anthropic, with Firebase editorial brief injection
     if (url.pathname === '/generate') {
+      if (request.method !== 'POST') return jsonResponse({ error: { message: 'Method not allowed' } }, 405);
       try {
-        const body = await request.json();
+        const requestBody = await request.json().catch(() => null);
+        if (!requestBody || typeof requestBody !== 'object') return jsonResponse({ error: { message: 'The AI request was not valid.' } }, 400);
+
+        const caller = await identifyAiCaller(request, requestBody, {
+          verifyToken: (token) => verifyFirebaseIdToken(token, env),
+          staffRole: podcastStaffRole,
+          readDoc: getFirestoreDocLocal,
+        });
+        await checkAiRate(env, caller);
+        // body is rebuilt from allowed fields only. briefType picks the Firebase prompt.
+        const { briefType, payload: body } = buildAiRequest(caller, requestBody);
 
         // Debug flag: confirms Firebase brief injection without calling Anthropic
-        const debugBrief = body.debugBrief === true;
-        delete body.debugBrief;
-
-        // Which Firebase prompt to use: generation, scratch, refine, etc.
-        const briefType = body.briefType || 'generation';
-
-        // Remove briefType before forwarding request to Anthropic
-        delete body.briefType;
+        const debugBrief = requestBody.debugBrief === true && caller.kind === 'staff';
 
         // Fetch editorial brief from Firebase
         let editorialBrief = '';
@@ -979,7 +972,8 @@ export default {
         const data = await res.json();
         return jsonResponse(data, res.status);
       } catch (e) {
-        return jsonResponse({ error: e.message }, 500);
+        if (!e.status) console.error('AI request failed', e.message);
+        return jsonResponse({ error: { message: e.status ? e.message : 'Wocult AI could not be reached. Please try again.' } }, e.status || 502);
       }
     }
 
@@ -1885,9 +1879,8 @@ export default {
       }
 
       try {
-        const res = await fetch(target, {
-          headers: { 'User-Agent': 'Mozilla/5.0' },
-        });
+        const res = await fetchFeed(target);
+        if (!res) return new Response('ERROR: This address is not one of the news feeds', { status: 403, headers: cors });
 
         const txt = await res.text();
 

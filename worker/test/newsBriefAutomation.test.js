@@ -810,8 +810,8 @@ test('main Worker fetch still routes debug and generate requests to original han
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ debugBrief: true, briefType: 'generation', messages: [{ role: 'user', content: 'Test' }] }),
     }), {});
-    assert.equal(generate.status, 200);
-    assert.equal((await generate.json()).debugMode, true);
+    assert.equal(generate.status, 401);
+    assert.match((await generate.json()).error.message, /sign in/i);
   } finally {
     globalThis.fetch = originalFetch;
   }

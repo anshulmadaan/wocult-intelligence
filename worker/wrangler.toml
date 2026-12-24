@@ -5,3 +5,14 @@ compatibility_date = "2026-04-26"
 [vars]
 NEWS_BRIEF_MAX_ITEMS_PER_RUN = "1"
 WEBFLOW_SITE_ID = "6953cd76905788ee99a03a6c"
+
+# AI requests a minute: for each signed-in person, and for each interview link.
+[[ratelimits]]
+name = "AI_LIMITER"
+namespace_id = "7311"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "AI_INTERVIEW_LIMITER"
+namespace_id = "7312"
+simple = { limit = 10, period = 60 }
