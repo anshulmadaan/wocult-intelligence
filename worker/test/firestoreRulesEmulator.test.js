@@ -1238,3 +1238,30 @@ test('legacy setup invitation preserves active access, rejects registered accoun
   const events=(await getDocs(collection(authed(owner.email),'staff_access_audit'))).docs.map(d=>d.data());
   assert.equal(events.filter(e=>e.action==='complete_setup' && e.previousStatus==='active' && e.newStatus==='active').length,1);
 });
+
+test('the task board is open to active staff only, and unknown collections are closed to everyone', async () => {
+  await testEnv.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), 'tasks/existing'), { title: 'Existing', status: 'todo' });
+    await setDoc(doc(context.firestore(), 'members/existing'), { name: 'Existing' });
+    await setDoc(doc(context.firestore(), 'anything/else'), { secret: 'value' });
+  });
+  const staff = authed('staff@example.test');
+  const outsiders = [testEnv.unauthenticatedContext().firestore(), authed('guest@example.test')];
+  for (const name of ['tasks', 'members']) {
+    await assertSucceeds(getDocs(collection(staff, name)));
+    await assertSucceeds(setDoc(doc(staff, name, 'new'), { title: 'New' }));
+    await assertSucceeds(updateDoc(doc(staff, name, 'new'), { title: 'Changed' }));
+    await assertSucceeds(deleteDoc(doc(staff, name, 'new')));
+    for (const db of outsiders) {
+      await assertFails(getDocs(collection(db, name)));
+      await assertFails(getDoc(doc(db, name, 'existing')));
+      await assertFails(setDoc(doc(db, name, 'intruder'), { title: 'No' }));
+      await assertFails(updateDoc(doc(db, name, 'existing'), { title: 'No' }));
+      await assertFails(deleteDoc(doc(db, name, 'existing')));
+    }
+  }
+  for (const db of [staff, ...outsiders]) {
+    await assertFails(getDoc(doc(db, 'anything/else')));
+    await assertFails(setDoc(doc(db, 'anything/new'), { a: 1 }));
+  }
+});

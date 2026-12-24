@@ -40,7 +40,7 @@ test('creator editing is UID-based, admin editing preserves metadata and only ad
  assert.match(source,/if \(idea\) await db\.collection\('ideas'\)\.doc\(idea\.id\)\.update\(data\)/);
  assert.match(source,/await ref\.delete\(\);parentRemoved=true/);
  assert.match(source,/collection\('comments'\)\.limit\(400\)/);
- assert.match(rules,/collection != "ideas"/);
+ assert.doesNotMatch(rules,/match \/\{collection\}/);
  assert.match(rules,/allow delete: if isCanvaAdmin\(\)/);
  assert.match(rules,/affectedKeys\(\)\.hasOnly\(\['title','description','priority','updatedAt'\]\)/);
 });

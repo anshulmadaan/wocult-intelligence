@@ -74,14 +74,13 @@ test('Canva URL validation supports safe remote URLs and local preview fallbacks
   assert.match(rules, /isSafePreviewImageUrl\(template\.previewImageUrl\)/);
 });
 
-test('catch-all rule excludes editorial_config while preserving non-Canva compatibility access', () => {
+test('collections without their own rule are closed, and the task board is staff only', () => {
   assert.match(rules, /match \/editorial_config\/\{documentId\} \{/);
   assert.match(rules, /allow read: if documentId != "canva_templates";/);
-  assert.match(rules, /match \/\{collection\}\/\{document=\*\*\} \{/);
-  assert.match(rules, /collection != "news_brief_automation"/);
-  assert.match(rules, /collection != "news_brief_automation_runs"/);
-  assert.match(rules, /collection != "podcast_sessions"/);
-  assert.match(rules, /collection != "editorial_config"/);
+  assert.doesNotMatch(rules, /match \/\{collection\}/);
+  for (const name of ['tasks', 'members']) {
+    assert.match(rules, new RegExp(`match /${name}/\\{id\\} \\{\\s+allow read, write: if isWocultStaff\\(\\);`));
+  }
 });
 
 test('Podcast Prep collection has explicit authenticated guest and staff rules', () => {

@@ -568,18 +568,13 @@ service cloud.firestore {
     match /{internal}/{id=**} {
       allow read, write: if internal in ['editorial_calendar','editorial_memory'] && isWocultStaff();
     }
-    match /{collection}/{document=**} {
-      allow read, write: if
-        !(collection in ['staff_access','staff_access_audit','editorial_calendar','editorial_memory',
-          'guest_writers','notifications','unsent_submissions','interview_sessions'])
-        && collection != "comments"
-        && collection != "ideas"
-        && collection != "todos"
-        && collection != "articles"
-        && collection != "news_brief_automation"
-        && collection != "news_brief_automation_runs"
-        && collection != "podcast_sessions"
-        && collection != "editorial_config";
+    // The task board at tasks.wocult.com.
+    match /tasks/{id} {
+      allow read, write: if isWocultStaff();
     }
+    match /members/{id} {
+      allow read, write: if isWocultStaff();
+    }
+    // There is no rule for other collections, so they are closed to every client.
   }
 }
