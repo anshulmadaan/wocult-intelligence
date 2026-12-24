@@ -14,7 +14,7 @@ var staffInvitation = (function() {
   return {token:token};
 })();
 </script>
-<link rel="stylesheet" href="app-ui.css?v=15.44">
+<link rel="stylesheet" href="app-ui.css?v=15.45">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:var(--font-ui);background:var(--app-bg);color:var(--app-text);min-height:100vh}
@@ -285,7 +285,7 @@ We’re looking for honest, experience-led stories — not polished perfection.<
   <div class="app-brand"><span class="app-brand-mark">W</span><span><strong>Wocult</strong><small>Intelligence</small></span></div>
   <nav id="app-nav" class="app-nav" aria-label="Primary"></nav>
   <div class="app-profile">
-    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.44</small></span></div>
+    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.45</small></span></div>
     <button type="button" class="app-logout" onclick="logout()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg><span>Logout</span></button>
   </div>
 </aside>
@@ -12954,13 +12954,15 @@ function showUserAccess() {
     event.preventDefault();
     change({action:'invite',name:form.fullName.value.trim(),email:form.email.value.trim().toLowerCase(),role:form.role.value});
   };
-  async function change(input) {
+  async function change(input, pressed) {
     if (!valid() || busy) return;
     busy = true;
+    var pressedLabel = pressed && pressed.textContent;
     var status = add.open ? error : feedback;
     var sending = ['invite','resend_invitation','reinvite','send_setup_invitation','resend_setup_invitation'].includes(input.action);
     form.querySelector('.btn-y').disabled = true;
     status.textContent = sending ? 'Sending invitation...' : 'Saving...';
+    if (pressed) { pressed.disabled = true; pressed.textContent = sending ? 'Sending...' : 'Saving...'; }
     try {
       var res = await workerFetch('/admin/staff-access',{method:'POST',body:JSON.stringify(input)});
       if (!valid()) return;
@@ -12977,9 +12979,19 @@ function showUserAccess() {
       }
       add.close();
       await load();
-      if (sending) feedback.textContent = 'Invitation accepted for delivery to ' + input.email + '.';
+      if (sending) feedback.textContent = 'Invitation email sent to ' + input.email + '.';
     } catch (_) { status.textContent = 'Could not confirm the change. Refresh before trying again.'; }
-    finally { busy = false; form.querySelector('.btn-y').disabled = false; }
+    finally {
+      busy = false;
+      form.querySelector('.btn-y').disabled = false;
+      if (pressed) { pressed.disabled = false; pressed.textContent = pressedLabel; }
+    }
+  }
+  function invitationNote(row) {
+    if (!row.inviteExpiresAt) return '';
+    if (Date.parse(row.inviteExpiresAt) <= Date.now()) return 'Invitation expired. Resend it to create a new link.';
+    if (!row.invitationLastSentAt) return 'Email delivery not confirmed. Check the address before resending.';
+    return 'Invitation sent ' + accessDate(row.invitationLastSentAt) + '. Waiting for them to join.';
   }
   async function events(row) {
     var root = panel.querySelector('#access-events');
@@ -13024,17 +13036,17 @@ function showUserAccess() {
           invited||row.invitationRevoked?'Not granted':row.accessGrantedAt?accessDate(row.accessGrantedAt):'Existing access',
           accessDate(row.lastChangedAt),'']);
         function button(label,fn){
-          var b=document.createElement('button'); b.textContent=label; b.onclick=fn; actions.append(b);
+          var b=document.createElement('button'); b.textContent=label; b.onclick=()=>fn(b); actions.append(b);
         }
         if (invited) {
-          button('Resend invitation',()=>change({email:row.email,action:'resend_invitation'}));
+          button('Resend invitation',b=>change({email:row.email,action:'resend_invitation'},b));
           button('Revoke invitation',function(){
             if (confirm('Revoke the invitation for '+row.name+'? Their invitation link will stop working.')) {
               change({email:row.email,action:'revoke_invitation'});
             }
           });
         } else if (row.invitationRevoked) {
-          button('Send invitation',()=>change({email:row.email,action:'reinvite'}));
+          button('Send invitation',b=>change({email:row.email,action:'reinvite'},b));
         } else if (row.email!==staffAccess.email) {
           if (active && !row.migratedAt && !row.activatedAt && !row.onboardingCompletedAt) {
             var pending = row.invitePurpose === 'setup';
@@ -13047,9 +13059,9 @@ function showUserAccess() {
               .then(function(res){ if (!res.ok) throw Error(); return res.json(); })
               .then(function(result){
                 if (!valid() || !actions.isConnected || !result.eligible) return;
-                button(pending?'Resend invitation':'Send invitation',()=>change({
+                button(pending?'Resend invitation':'Send invitation',b=>change({
                   email:row.email, action:pending?'resend_setup_invitation':'send_setup_invitation'
-                }));
+                },b));
               }).catch(function(){
                 if (valid() && actions.isConnected) feedback.textContent='Could not check account registration. Refresh to retry.';
               });
@@ -13061,6 +13073,10 @@ function showUserAccess() {
           });
         }
         button('Access history',function(){ history.dataset.email=row.email; events(row); });
+        var note = invitationNote(row);
+        if (note) {
+          var p=document.createElement('p'); p.className='access-note'; p.textContent=note; actions.append(p);
+        }
       });
     } catch (_) { feedback.textContent='Could not load users. Reopen User access to retry.'; }
   }
@@ -16055,9 +16071,9 @@ if (staffInvitation) {
   }
 }
 </script>
-<script src="todo.js?v=15.44"></script>
-<script src="idea-board.js?v=15.44"></script>
-<script src="app-ui.js?v=15.44"></script>
-<script src="app-navigation.js?v=15.44"></script>
+<script src="todo.js?v=15.45"></script>
+<script src="idea-board.js?v=15.45"></script>
+<script src="app-ui.js?v=15.45"></script>
+<script src="app-navigation.js?v=15.45"></script>
 </body>
 </html>
