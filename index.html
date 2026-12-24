@@ -14,7 +14,7 @@ var staffInvitation = (function() {
   return {token:token};
 })();
 </script>
-<link rel="stylesheet" href="app-ui.css?v=15.45">
+<link rel="stylesheet" href="app-ui.css?v=15.46">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:var(--font-ui);background:var(--app-bg);color:var(--app-text);min-height:100vh}
@@ -285,7 +285,7 @@ We’re looking for honest, experience-led stories — not polished perfection.<
   <div class="app-brand"><span class="app-brand-mark">W</span><span><strong>Wocult</strong><small>Intelligence</small></span></div>
   <nav id="app-nav" class="app-nav" aria-label="Primary"></nav>
   <div class="app-profile">
-    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.45</small></span></div>
+    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.46</small></span></div>
     <button type="button" class="app-logout" onclick="logout()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg><span>Logout</span></button>
   </div>
 </aside>
@@ -10782,6 +10782,7 @@ function runSearch() {
   document.getElementById('grid').innerHTML = '<div class="empty"><div class="spinner"></div><div>Searching...</div></div>';
   fetchNews(q).then(function(items) {
     useNDCredit();
+    if (activeTab !== 'search') { dot.classList.remove('spin'); btn.disabled = false; return; }
     if (!items.length) { document.getElementById('grid').innerHTML = '<div class="empty">No results found. Try different keywords.</div>'; dot.classList.remove('spin'); btn.disabled=false; return; }
     var seen = {};
     var results = items.map(function(i) {
@@ -10792,7 +10793,7 @@ function runSearch() {
     cards = results;
     render();
     dot.classList.remove('spin'); btn.disabled = false;
-  }).catch(function(){ document.getElementById('grid').innerHTML = '<div class="empty">Search failed. Try again.</div>'; dot.classList.remove('spin'); btn.disabled=false; });
+  }).catch(function(){ if (activeTab === 'search') document.getElementById('grid').innerHTML = '<div class="empty">Search failed. Try again.</div>'; dot.classList.remove('spin'); btn.disabled=false; });
 }
 
 // --- News Tracker rendering ---
@@ -10802,30 +10803,38 @@ function setNewsTrackerFilter(f) {
   setCardsForActiveTab(newsTrackerCards);
 }
 
+var newsTrackerRequest = null;
 function loadNewsTracker(forceRefresh) {
   if (activeTab !== 'newsTracker') return Promise.resolve();
   if (newsTrackerLoaded && !forceRefresh) { setCardsForActiveTab(newsTrackerCards); return Promise.resolve(newsTrackerCards); }
   var grid = document.getElementById('grid');
   grid.innerHTML = '<div class="empty"><div class="spinner"></div><div>Loading News Tracker...</div></div>';
+  // The feed is slow, so coming back to this tab waits for the request already running.
+  if (newsTrackerRequest) return newsTrackerRequest;
   var url = NEWS_TRACKER_API;
   url += (url.indexOf('?') === -1 ? '?' : '&') + 't=' + Date.now();
-  return fetch(url)
+  newsTrackerRequest = fetch(url)
     .then(function(r){ if (!r.ok) throw new Error('Tracker API returned '+r.status); return r.json(); })
     .then(function(data) {
       if (!data || data.ok === false) throw new Error((data && data.error) || 'Tracker API failed');
-      newsTrackerCards = (data.items || []).map(normalizeNewsTrackerCard);
+      // The feed holds the whole sheet. Drop old rows before doing any work on them.
+      newsTrackerCards = recentTrendingCards(data.items || [], Date.now()).map(normalizeNewsTrackerCard);
       newsTrackerLoaded = true;
-      setCardsForActiveTab(newsTrackerCards);
+      // The reader may have moved to another tab by now, so leave that tab alone.
+      if (activeTab === 'newsTracker') setCardsForActiveTab(newsTrackerCards);
       return newsTrackerCards;
     }).catch(function(err) {
       newsTrackerCards = [];
       newsTrackerLoaded = false;
-      grid.innerHTML = '<div class="empty">Could not load News Tracker stories. Try again later.</div>';
-      cards = [];
-      updateStats();
+      if (activeTab === 'newsTracker') {
+        grid.innerHTML = '<div class="empty">Could not load News Tracker stories. Try again later.</div>';
+        cards = [];
+        updateStats();
+      }
       console.warn('News Tracker failed:', err);
       throw err;
-    });
+    }).finally(function() { newsTrackerRequest = null; });
+  return newsTrackerRequest;
 }
 
 function refreshNewsTracker() {
@@ -11151,9 +11160,10 @@ function loadRadar(force) {
     .then(function(data) {
       radarCards = normalizeWorkerCards(workerResults(data), 'Radar').slice(0,40);
       radarCache = {key:key, at:Date.now(), cards:radarCards.slice()};
-      setCardsForActiveTab(radarCards);
+      if (activeTab === 'radar') setCardsForActiveTab(radarCards);
     }).catch(function() {
       radarCards = [];
+      if (activeTab !== 'radar') return;
       cards = radarCards;
       grid.innerHTML = '<div class="empty">Radar search failed. Try refreshing later.</div>';
       updateStats();
@@ -11172,10 +11182,11 @@ function loadReddit(force) {
     .then(function(data) {
       redditLoaded = true;
       redditCards = normalizeWorkerCards(workerResults(data), 'Reddit').slice(0,40);
-      setCardsForActiveTab(redditCards);
+      if (activeTab === 'reddit') setCardsForActiveTab(redditCards);
     }).catch(function() {
       redditLoaded = true;
       redditCards = [];
+      if (activeTab !== 'reddit') return;
       cards = redditCards;
       grid.innerHTML = '<div class="empty">No Reddit signals found yet. Try refreshing later.</div>';
       updateStats();
@@ -11219,11 +11230,13 @@ function loadOfficial(force) {
     .then(function(data) {
       officialLoaded = true;
       officialCards = normalizeWorkerCards(workerResults(data), 'Official').slice(0,40);
+      if (activeTab !== 'official') return;
       cards = officialCards;
       render();
     }).catch(function() {
       officialLoaded = true;
       officialCards = [];
+      if (activeTab !== 'official') return;
       cards = officialCards;
       grid.innerHTML = '<div class="empty">No official signals found yet. Try refreshing later.</div>';
       updateStats();
@@ -16071,9 +16084,9 @@ if (staffInvitation) {
   }
 }
 </script>
-<script src="todo.js?v=15.45"></script>
-<script src="idea-board.js?v=15.45"></script>
-<script src="app-ui.js?v=15.45"></script>
-<script src="app-navigation.js?v=15.45"></script>
+<script src="todo.js?v=15.46"></script>
+<script src="idea-board.js?v=15.46"></script>
+<script src="app-ui.js?v=15.46"></script>
+<script src="app-navigation.js?v=15.46"></script>
 </body>
 </html>

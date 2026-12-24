@@ -11,7 +11,7 @@ function block(name){
 const now=Date.parse('2026-09-25T12:00:00Z'), hour=3600000;
 function setup(){
   const logs=[],grid={innerHTML:'',style:{}};
-  const c=vm.createContext({console:{info:m=>logs.push(m),warn:()=>{}},Date,Number,Promise,activeTab:'newsTracker',newsTrackerCards:[],newsTrackerLoaded:false,cards:[],NEWS_TRACKER_API:'https://existing.test/feed',document:{getElementById:()=>grid},render:()=>{},updateStats:()=>{},strip:v=>v,ago:()=>'',newsTrackerHeat:()=>8,mapNewsTrackerThemeToCardCat:()=> 'general'});
+  const c=vm.createContext({console:{info:m=>logs.push(m),warn:()=>{}},Date,Number,Promise,activeTab:'newsTracker',newsTrackerRequest:null,newsTrackerCards:[],newsTrackerLoaded:false,cards:[],NEWS_TRACKER_API:'https://existing.test/feed',document:{getElementById:()=>grid},render:()=>{},updateStats:()=>{},strip:v=>v,ago:()=>'',newsTrackerHeat:()=>8,mapNewsTrackerThemeToCardCat:()=> 'general'});
   for(const name of ['trendingTimestamp','recentTrendingCards','normalizeNewsTrackerCard','setCardsForActiveTab','loadNewsTracker','openDraft','chooseDraftType']) vm.runInContext(block(name),c);
   return {c,logs,grid};
 }
@@ -67,4 +67,21 @@ test('selection passes the same eligible card to existing brief and long draftin
 test('existing empty-state supplies the 3-day message without an older-record fallback',()=>{
   assert.match(block('render'),/No trending stories found in the last 3 days\./);
   assert.doesNotMatch(block('loadNewsTracker'),/WORKER/);
+});
+test('a late tracker reply never touches the tab the reader moved to, and is ready on return',async()=>{
+  const {c,grid}=setup();let reply,calls=0,renders=0;const rss=[row(1)],recent={...row(1),dateFound:new Date().toISOString()};
+  c.fetch=()=>{calls++;return new Promise(r=>{reply=r;});};c.render=()=>{renders++;};
+  const first=c.loadNewsTracker();
+  c.activeTab='cards';c.setCardsForActiveTab(rss);grid.innerHTML='RSS';
+  c.activeTab='newsTracker';const second=c.loadNewsTracker();assert.equal(second,first);assert.equal(calls,1);
+  c.activeTab='cards';grid.innerHTML='RSS';renders=0;
+  reply({ok:true,json:async()=>({items:[...Array(500)].map((_,i)=>row(100000,i)).concat(recent)})});await first;
+  assert.equal(c.cards,rss);assert.equal(grid.innerHTML,'RSS');assert.equal(renders,0);assert.equal(c.newsTrackerCards.length,1);
+  c.activeTab='newsTracker';await c.loadNewsTracker();assert.equal(calls,1);assert.equal(c.cards.length,1);
+});
+test('a late tracker failure leaves the other tab alone and can be retried',async()=>{
+  const {c,grid}=setup();let reply,calls=0;const rss=[row(1)];c.fetch=()=>{calls++;return new Promise(r=>{reply=r;});};
+  const first=c.loadNewsTracker();c.activeTab='cards';c.setCardsForActiveTab(rss);grid.innerHTML='RSS';
+  reply({ok:false,status:503});await assert.rejects(first,/503/);assert.equal(c.cards,rss);assert.equal(grid.innerHTML,'RSS');
+  c.activeTab='newsTracker';c.loadNewsTracker();assert.equal(calls,2);
 });

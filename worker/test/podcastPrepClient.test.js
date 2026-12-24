@@ -633,8 +633,8 @@ test('Podcast Prep create disables duplicate clicks while creation is in progres
   assert.match(reset, /finishPodcastPrepCreateButton\(false\)/);
 });
 
-test('application version badge is 15.45', () => {
-  assert.match(html, /id="app-version">v15\.45<\/small>/);
+test('application version badge is 15.46', () => {
+  assert.match(html, /id="app-version">v15\.46<\/small>/);
   assert.doesNotMatch(html, />15\.20<\/div>/);
   assert.doesNotMatch(html, />15\.19<\/div>/);
   assert.doesNotMatch(html, />15\.18<\/div>/);
