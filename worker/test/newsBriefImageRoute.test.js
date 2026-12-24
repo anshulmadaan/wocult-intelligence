@@ -116,7 +116,7 @@ test('valid staff token can search Unsplash without returning the key', async (t
         id: 'photo-1',
         width: 1600,
         height: 900,
-        urls: { small: 'https://images.unsplash.com/small.jpg', raw: 'https://images.unsplash.com/raw.jpg' },
+        urls: { small: 'https://images.unsplash.com/small.jpg', raw: 'https://images.unsplash.com/raw.jpg?ixid=fixture' },
         user: { name: 'Photographer', links: { html: 'https://unsplash.com/@photo' } },
         links: { html: 'https://unsplash.com/photos/photo-1', download_location: 'https://api.unsplash.com/photos/photo-1/download' },
       }],
@@ -127,6 +127,7 @@ test('valid staff token can search Unsplash without returning the key', async (t
   const body = await res.json();
   assert.equal(res.status, 200);
   assert.equal(body.results[0].unsplashPhotoId, 'photo-1');
+  assert.equal(body.results[0].processingUrl, 'https://images.unsplash.com/raw.jpg?ixid=fixture&w=2400&fit=max');
   assert.equal(JSON.stringify(body).includes('unsplash-key'), false);
   assert.match(calls[0].url, /query=Indian\+smartphone\+users/);
   assert.equal(calls[0].options.headers.Authorization, 'Client-ID unsplash-key');
@@ -770,6 +771,9 @@ test('image route uploads one Webflow asset, updates existing item and writes Fi
   assert.equal(webflowBody.fieldData['image-photographer-link'], 'https://unsplash.com/@photo');
   assert.equal(webflowBody.fieldData['image-source-link'], 'https://unsplash.com/photos/unsplash-1');
   const finalPatch = calls.filter((c) => c.url.includes('/documents/articles/article-1') && c.options.method === 'PATCH').pop();
+  const imageFields = JSON.parse(finalPatch.options.body).fields;
+  assert.equal(imageFields.imageWidth.integerValue, '1600');
+  assert.equal(imageFields.imageHeight.integerValue, '900');
   assert.match(finalPatch.options.body, /"imageStatus"/);
   assert.match(finalPatch.options.body, /"completed"/);
   assert.match(finalPatch.options.body, /"webflowAssetId"/);

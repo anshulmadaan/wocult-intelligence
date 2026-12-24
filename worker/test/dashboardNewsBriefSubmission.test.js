@@ -30,8 +30,8 @@ test('News Brief submission uses authenticated Worker fetch for Webflow draft cr
   assert.match(createDraft, /collectionName: 'News'/);
 });
 
-test('dashboard version badge is 15.42 for enterprise shell', () => {
-  assert.match(html, /id="app-version">v15\.42<\/small>/);
+test('dashboard version badge is 15.43 for enterprise shell', () => {
+  assert.match(html, /id="app-version">v15\.43<\/small>/);
   assert.doesNotMatch(html, />15\.20<\/div>/);
   assert.doesNotMatch(html, />15\.16<\/div>/);
   assert.doesNotMatch(html, />15\.15<\/div>/);
@@ -397,8 +397,8 @@ test('Manual selector runtime reset keeps confirmed form image out of modal edit
     className: '',
     parentElement: { id: 'app-root' },
     disabled: false,
-    width: 1050,
-    height: 700,
+    width: 1600,
+    height: 900,
     removeAttribute(name) { this[name] = ''; },
     getContext() { return { clearRect: () => { this.canvasCleared = true; } }; },
   });
@@ -544,8 +544,8 @@ test('News Brief image search, crop, filename and skip paths preserve submitted 
   assert.match(functionBlock('searchNewsBriefUnsplash'), /newsBriefImageState\.query = query/);
   assert.match(functionBlock('searchNewsBriefUnsplash'), /\/news-briefs\/unsplash-search/);
   assert.match(functionBlock('handleNewsBriefComputerImage'), /\^image\\\/\(jpeg\|png\|webp\)\$/);
-  assert.match(functionBlock('newsBriefImageTargetConfig'), /width:1050/);
-  assert.match(functionBlock('newsBriefImageTargetConfig'), /height:700/);
+  assert.match(functionBlock('newsBriefImageTargetConfig'), /width:1600/);
+  assert.match(functionBlock('newsBriefImageTargetConfig'), /height:900/);
   assert.match(functionBlock('getNewsBriefCropDrawRect'), /newsBriefImageTargetConfig/);
   assert.match(functionBlock('canvasToJpegBlob'), /image\/jpeg/);
   assert.match(functionBlock('processNewsBriefImageOutput'), /target\.maxBytes/);
@@ -764,13 +764,19 @@ test('Disabled Template 4 disappears from social workflow without affecting miss
   assert.match(context.wrap.innerHTML, /Preview unavailable/);
 });
 
-test('Canva workflow reuses the News Brief image while article crop remains 1050 by 700', () => {
+test('Canva workflow reuses the News Brief image while article crop uses 1600 by 900', () => {
   const config = functionBlock('newsBriefImageTargetConfig');
   assert.doesNotMatch(config, /width:1080/);
   assert.doesNotMatch(config, /height:1350/);
   assert.doesNotMatch(config, /500 \* 1024/);
-  assert.match(config, /width:1050/);
-  assert.match(config, /height:700/);
+  assert.match(config, /width:1600/);
+  assert.match(config, /height:900/);
+  assert.match(config, /aspectRatio:'16\/9'/);
+  assert.match(config, /outputLabel:'1600 x 900 px', minLabel:'1600 x 900 pixels'/);
+  assert.match(html, /id="news-image-crop-canvas"[^>]*width="1600" height="900"/);
+  const preview = functionBlock('renderNewsBriefPreSubmitImagePreview');
+  assert.match(preview, /newsBriefImageTargetConfig\(\)\.outputLabel/);
+  assert.match(preview, /width:128px;height:72px/);
   assert.match(config, /maxBytes:100 \* 1024/);
   assert.doesNotMatch(functionBlock('uploadNewsBriefImageToWorker'), /form\.append\('purpose'/);
   assert.doesNotMatch(functionBlock('useSelectedNewsBriefImage'), /newsBriefImageState\.mode === 'social'/);
