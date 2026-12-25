@@ -265,7 +265,7 @@ export async function pitchEmail(d, stories, who) {
   let html = `<h1>${stories.length === 1 ? "One story idea" : `${stories.length} story ideas`}</h1><p>Hi ${escapeHtml(PEOPLE[who].name)}, one click is enough. The first answer from either of you counts.</p>`;
   for (const s of stories) {
     const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
-    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Work on it")}${button(await link("pass"), "Pass")}</div>`;
+    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}</div>`;
   }
   return html;
 }
@@ -273,7 +273,7 @@ export async function pitchEmail(d, stories, who) {
 // Sent when a story could not be drafted as asked. Says so first, then why, then what they can do.
 export async function noteEmail(d, s, message, who) {
   const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
-  return `<p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · Not drafted yet</p><h1>${escapeHtml(s.title)}</h1>${richText(message)}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p style="margin:0 0 8px"><b>What would you like to do?</b></p>${button(await link("draft"), "Try the draft again", true)}${button(await link("work"), "Work on it")}${button(await link("pass"), "Pass")}<p class="m" style="margin:12px 0 0">To add information, click one of the first two and use the note box.</p>${s.source_url ? `<p class="m">Source: <a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a></p>` : ""}</div>`;
+  return `<p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · Not drafted yet</p><h1>${escapeHtml(s.title)}</h1>${richText(message)}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p style="margin:0 0 8px"><b>What would you like to do?</b></p>${button(await link("draft"), "Try the draft again", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}<p class="m" style="margin:12px 0 0">To add information, click one of the first two and use the note box.</p>${s.source_url ? `<p class="m">Source: <a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a></p>` : ""}</div>`;
 }
 
 const SHOW = { news: [["standfirst", "Standfirst"], ["seo-description", "SEO description"]], posts: [["sub-title-heading", "Subtitle"], ["story-intro", "Opening paragraph"], ["seo-description", "SEO description"], ["excerpt", "Excerpt"], ["excerpt-2", "Excerpt 2"], ["40-word-intro", "Short intro"], ["four-line-intro", "Short brief"], ["takeaway", "Takeaway"], ["stat-figure", "Stat figure"], ["stat-unit", "Stat unit"], ["stat-line", "Stat line"], ["stat-source", "Stat source"], ["best-with", "Best with"], ["writer", "Writer"]] };
@@ -307,9 +307,9 @@ export async function deskSite(request, env) {
     const note = String(form.get("note") || "").trim().slice(0, 5000);
     if (note) { await d.addNote(s.id, who, note); return page("<h1>Note saved</h1><p>You can close this tab.</p>"); }
     const r = await d.choose(s.id, who, action), c = r.story;
-    const chose = { draft_requested: "a draft", work_requested: "more work on it", passed: "a pass" }[c.status];
+    const chose = { draft_requested: "a draft", work_requested: "a change to the idea", passed: "a pass" }[c.status];
     if (!r.changed) return page(`<h1>Already answered</h1><p>${escapeHtml(PEOPLE[c.chosen_by]?.name || "Someone")} ${chose ? `asked for ${chose}.` : "has already moved this story on."}</p>`);
-    const said = { draft: ["We are on it", r.started === "started" || r.started === "already_started" ? "Drafting starts now. The draft will come by email." : "Saved. The draft will come by email."], work: ["We will dig further", "A sharper version of this idea will come by email."], pass: ["Passed", "We will not bring this one back."] }[action];
+    const said = { draft: ["We are on it", r.started === "started" || r.started === "already_started" ? "Drafting starts now. The draft will come by email." : "Saved. The draft will come by email."], work: ["Tell us what to change", "The reworked idea will come by email."], pass: ["Passed", "We will not bring this one back."] }[action];
     return page(`<h1>${said[0]}</h1><p>${escapeHtml(s.title)}</p><p>${said[1]} You can close this tab.</p>${action === "pass" ? "" : `<form method="post"><label for="n">Add a note (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Save note</button></form>`}`);
   }
   if (parts[0] === "picture" && parts.length === 6) {

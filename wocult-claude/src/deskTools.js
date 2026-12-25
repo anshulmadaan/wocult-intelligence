@@ -30,7 +30,7 @@ export function deskTools(env, read, write) {
     return { mail_sign_in: m.ok, replies_by_email: env.DESK_READ_REPLIES === "on" ? await canReply() : "off", mail_error: m.error || null, inbox_error: (await d.meta("inbox_error")) || null, claude_start_ready: Boolean(env.DESK_FIRE_URL && env.DESK_FIRE_TOKEN), last_start_result: (await d.meta("last_wake_status")) || null, publish_code_ready: /^\d{6}$/.test(String(env.DESK_CODE || "").trim()), webflow };
   });
 
-  write("desk_send_pitches", "Email story ideas", "Email all of a scan's story ideas to the two editors (Anshul and Divya) in one call, which sends one email, with Draft it, Work on it and Pass buttons. Give id and claim to send a sharper version of an idea they asked to work on.", {
+  write("desk_send_pitches", "Email story ideas", "Email all of a scan's story ideas to the two editors (Anshul and Divya) in one call, which sends one email, with Draft it, Change the idea and Pass buttons. Give id and claim to send a sharper version of an idea they asked to change.", {
     pitches: z.array(z.object({
       id: z.number().int().positive().optional(), claim, section: z.enum(SECTIONS), kind: z.enum(["brief", "editorial"]), title: z.string().min(8).max(200),
       angle: z.string().min(30).max(900).describe("The story and why it matters, in plain English. Two or three short paragraphs separated by blank lines"), source_name: z.string().min(2).max(200), source_url: z.string().max(1000),
