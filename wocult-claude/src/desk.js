@@ -156,6 +156,12 @@ export function desk(env) {
   async function tick() {
     await setup();
     await readReplies().catch((e) => setMeta("inbox_error", String(e.message).slice(0, 200)));
+    // Once an hour, note which mail permissions Microsoft reports. Names only, never the token.
+    if (((await meta("mail_checked")) || "") < ago(60)) {
+      const m = await env.DESK_MAIL.status().catch(() => ({ ok: false }));
+      await setMeta("mail_status", JSON.stringify({ ok: m.ok, can_send: m.can_send, can_read: m.can_read, error: m.error }));
+      await setMeta("mail_checked", now());
+    }
     const stale = await q(`SELECT 1 FROM stories WHERE ${WAITING} AND updated_at < ? AND updated_at > ? LIMIT 1`, ago(45), ago(2), ago(180)).first();
     if (stale) await wake(5).catch(() => {});
   }
