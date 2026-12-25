@@ -144,7 +144,7 @@ export function desk(env) {
   }
 
   // Says a story is live and offers the LinkedIn post.
-  const sendLive = (s, by) => mail(`Live: ${s.title}`, async (who) => `<h1>${escapeHtml(s.title)}</h1><p>${by ? `${escapeHtml(PEOPLE[by].name)} approved this and it is now live.` : "This story is live."}</p>${button(s.live_url, "Read it on wocult.com")}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Share it on LinkedIn</h2><p>One click, and you will get three ready posts by email, each with its own artwork. Nothing is posted for you.</p>${button(`${BASE}/desk/social/${s.id}/${who}/${await sign("social", s.id, who)}`, "Make the LinkedIn post", true)}</div>`);
+  const sendLive = (s, by, problem) => mail(problem ? `LinkedIn posts not made yet: ${s.title}` : `Live: ${s.title}`, async (who) => `<h1>${escapeHtml(s.title)}</h1>${problem ? richText(problem) : ""}<p>${by ? `${escapeHtml(PEOPLE[by].name)} approved this and it is now live.` : "This story is live."}</p>${button(s.live_url, "Read it on wocult.com")}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Share it on LinkedIn</h2><p>One click, and you will get three ready posts by email, each with its own artwork. Nothing is posted for you.</p>${button(`${BASE}/desk/social/${s.id}/${who}/${await sign("social", s.id, who)}`, "Make the LinkedIn post", true)}</div>`);
 
   // The code is compared here and never stored, logged or shown to Claude.
   async function publish(id, version, who, code, ajayCleared) {

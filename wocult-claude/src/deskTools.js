@@ -8,7 +8,7 @@ const ist = (t) => t && new Date(Date.parse(t) + 330 * 60000).toISOString().slic
 const emailTime = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date());
 const claim = z.string().max(60).optional().describe("The claim value desk_queue returned for this story");
 
-const HOW_SOCIAL = "The editors want LinkedIn posts for this live story. Read the 'LinkedIn posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three posts with clearly different angles, using only facts in the live story, and send them with desk_send_social (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong, then call it again with preview set to false. Do not change the story, Webflow or the Pitch log.";
+const HOW_SOCIAL = "The editors want LinkedIn posts for this live story. Read the 'LinkedIn posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three posts with clearly different angles, using only facts in the live story, and send them with desk_send_social (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong, then call it again with preview set to false. If it cannot be done, call desk_send_note with the claim and explain why. Do not change the story, Webflow or the Pitch log.";
 const line = (min, max) => z.string().min(min).max(max);
 const artwork = {
   title: line(8, 80).optional().describe("photo and carousel: the headline on the picture. Say plainly what the news is"),
@@ -149,7 +149,16 @@ export function deskTools(env, read, write) {
   });
 
   write("desk_send_note", "Tell the editors about a problem", "Email the editors when a story cannot be drafted as asked, for example because the source does not hold up. The story goes on hold and they decide.", { id: z.number().int().positive(), claim, message: z.string().min(10).max(2000).describe("Plain English for a busy editor. First line: the problem in one sentence. Then short paragraphs separated by blank lines, and lists with each item on its own line starting with - or 1. End with what they can do.") }, async (a) => {
-    const d = await open(), s = await d.story(a.id); need(s, "There is no story with that number."); held(s, a.claim); await lateNotes(d, s);
+    const d = await open(), s = await d.story(a.id); need(s, "There is no story with that number.");
+    // LinkedIn posts that could not be made: say why, and offer the button again.
+    const j = s.status === "published" && a.claim ? await d.social(s.id) : null;
+    if (j?.claimed_at === a.claim) {
+      await d.log(s.id, "claude", "social_problem", a.message);
+      if (j.version) await d.q("UPDATE social SET status = 'with_editors', claimed_at = NULL WHERE story_id = ?", s.id).run();
+      else await d.q("DELETE FROM social WHERE story_id = ?", s.id).run();
+      return { email: await d.sendLive(s, null, a.message) };
+    }
+    held(s, a.claim); await lateNotes(d, s);
     need(["draft_requested", "work_requested", "changes_requested"].includes(s.status), "This story is not being worked on.");
     await d.q("UPDATE stories SET status='pitched', claimed_at=NULL, updated_at=? WHERE id=?", now(), s.id).run(); await d.log(s.id, "claude", "desk_note", a.message);
     return { email: await d.mail(`[Wocult #${s.id} v0] Not drafted yet: ${s.title}`, (who) => noteEmail(d, s, a.message, who)) };
