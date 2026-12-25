@@ -38,3 +38,6 @@ Remove the connector in Claude to stop using it. To cut off access at once, dele
 ## Test
 
 `npm test` runs everything against stand-in services. It never contacts Firebase or Webflow.
+
+## LinkedIn posts
+When a story goes live, the email has a "Make the LinkedIn post" button. Claude writes three angles and calls `desk_send_social`. `src/art.js` holds the one fixed template (photo, big number, carousel) and the colour for each section. Cloudflare's browser (`BROWSER`) draws the artwork, and it is kept in the R2 bucket `wocult-desk-art` (`DESK_ART`). Nothing is posted: an editor downloads the artwork and copies the text.

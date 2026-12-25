@@ -2,6 +2,7 @@
 // Claude's tools can pitch, draft and revise. They cannot publish. Publishing happens only in
 // publish() below, after an editor gives the 6-digit code, and only for the exact version they saw.
 import { ToolError, need, hmac, sameSecret, escapeHtml, words } from "./lib.js";
+import { serveArt } from "./art.js";
 
 export const PEOPLE = { ash: { name: "Anshul", email: "ash@wocult.com" }, divya: { name: "Divya", email: "divya@wocult.com" } };
 export const SECTIONS = ["News brief", "Affairs (Long View)", "Signals", "Worklife Playbook", "Work Culture", "Unwind", "Legally Yours"];
@@ -14,10 +15,14 @@ const whoIs = (email) => Object.keys(PEOPLE).find((k) => PEOPLE[k].email === ema
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS stories (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, section TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, angle TEXT NOT NULL, source_name TEXT, source_url TEXT, story_time TEXT, recommended INTEGER DEFAULT 0, legal INTEGER DEFAULT 0, status TEXT NOT NULL, chosen_by TEXT, chosen_at TEXT, claimed_at TEXT, tries INTEGER DEFAULT 0, collection TEXT, item_id TEXT, hash TEXT, version INTEGER DEFAULT 0, sources TEXT, desk_note TEXT, wrong_codes INTEGER DEFAULT 0, live_url TEXT, published_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, story_id INTEGER, at TEXT NOT NULL, who TEXT, type TEXT NOT NULL, text TEXT, message_id TEXT UNIQUE)`,
-  `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`
+  `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`,
+  `CREATE TABLE IF NOT EXISTS social (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
 const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
+
+// LinkedIn posts wait in the same way, in their own table, so a live story's record is never touched.
+const SOCIAL_WAITING = `(status IN ('requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?) AND tries < 4)`;
 
 export function desk(env) {
   const db = env.DESK_DB;
@@ -72,6 +77,23 @@ export function desk(env) {
     return true;
   }
 
+  const social = (id) => q("SELECT * FROM social WHERE story_id = ?", id).first();
+  const socialNote = async (id, who, text) => { await log(id, who, "social_note", text); await q("UPDATE social SET updated_at = ? WHERE story_id = ?", now(), id).run(); };
+  // One request per story. A second click changes nothing.
+  async function askSocial(id, who) {
+    const r = await q("INSERT INTO social (story_id, status, asked_by, updated_at) SELECT id, 'requested', ?, ? FROM stories WHERE id = ? AND status = 'published' ON CONFLICT(story_id) DO NOTHING", who, now(), id).run();
+    if (!r.meta.changes) return { changed: false, row: await social(id) };
+    await log(id, who, "social_requested");
+    return { changed: true, started: await wake().catch(() => "failed") };
+  }
+  async function changeSocial(id, version, who, text) {
+    const r = await q("UPDATE social SET status = 'changes_requested', claimed_at = NULL, tries = 0, updated_at = ? WHERE story_id = ? AND version = ? AND status IN ('with_editors','changes_requested')", now(), id, version).run();
+    if (!r.meta.changes) return false;
+    await log(id, who, "social_note", text);
+    await wake().catch(() => {});
+    return true;
+  }
+
   const wf = async (path, init = {}) => {
     need(env.WEBFLOW_TOKEN, "The Webflow token is missing.");
     const r = await fetch(`https://api.webflow.com/v2/collections/${path}`, { ...init, headers: { Authorization: `Bearer ${env.WEBFLOW_TOKEN}`, "Content-Type": "application/json", accept: "application/json" } });
@@ -121,6 +143,9 @@ export function desk(env) {
     return result;
   }
 
+  // Says a story is live and offers the LinkedIn post.
+  const sendLive = (s, by) => mail(`Live: ${s.title}`, async (who) => `<h1>${escapeHtml(s.title)}</h1><p>${by ? `${escapeHtml(PEOPLE[by].name)} approved this and it is now live.` : "This story is live."}</p>${button(s.live_url, "Read it on wocult.com")}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Share it on LinkedIn</h2><p>One click, and you will get three ready posts by email, each with its own artwork. Nothing is posted for you.</p>${button(`${BASE}/desk/social/${s.id}/${who}/${await sign("social", s.id, who)}`, "Make the LinkedIn post", true)}</div>`);
+
   // The code is compared here and never stored, logged or shown to Claude.
   async function publish(id, version, who, code, ajayCleared) {
     const s = await story(id);
@@ -147,7 +172,7 @@ export function desk(env) {
       const url = `https://www.wocult.com/${s.collection === "news" ? "news" : "posts"}/${item.fieldData.slug}`;
       await q("UPDATE stories SET status = 'published', live_url = ?, published_at = ?, updated_at = ? WHERE id = ?", url, at, at, id).run();
       await log(id, who, "published", url);
-      await mail(`Live: ${s.title}`, () => `<h1>${escapeHtml(s.title)}</h1><p>${escapeHtml(PEOPLE[who].name)} approved this and it is now live.</p>${button(url, "Read it on wocult.com", true)}`).catch(() => {});
+      await sendLive({ ...s, live_url: url }, who).catch(() => {});
       return { ok: true, url };
     } catch (e) {
       // It may or may not be live, so it is not offered for approval again until someone has looked.
@@ -205,10 +230,11 @@ export function desk(env) {
       await setMeta("mail_checked", now());
     }
     const stale = await q(`SELECT 1 FROM stories WHERE ${WAITING} AND updated_at < ? AND updated_at > ? LIMIT 1`, ago(45), ago(2), ago(180)).first();
-    if (stale) await wake(5).catch(() => {});
+    const slow = await q(`SELECT 1 FROM social WHERE ${SOCIAL_WAITING} AND updated_at < ? AND updated_at > ? LIMIT 1`, ago(45), ago(2), ago(180)).first();
+    if (stale || slow) await wake(5).catch(() => {});
   }
 
-  return { db, q, story, meta, pictures, savePictures, checkPicture, usePicture, log, setup, sign, mail, wake, choose, addNote, comment, publish, readReplies, tick, wf, collectionId };
+  return { db, q, story, social, socialNote, askSocial, changeSocial, sendLive, meta, pictures, savePictures, checkPicture, usePicture, log, setup, sign, mail, wake, choose, addNote, comment, publish, readReplies, tick, wf, collectionId };
 }
 
 const DATE_FIELDS = new Set(["published-date", "published-iso", "publish-date"]);
@@ -287,6 +313,18 @@ export async function draftEmail(d, s, f, who, canReply, options = []) {
   return `<p class="m">#${s.id} · ${escapeHtml(s.section)} · Draft ${s.version}</p>${how}${s.desk_note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(s.desk_note)}</div>` : ""}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:22px"><h1>${escapeHtml(f.name)}</h1>${s.collection === "news" && f.standfirst ? `<p style="font-size:18px">${escapeHtml(f.standfirst)}</p>` : ""}${s.collection === "posts" && f["story-intro"] ? `<p>${escapeHtml(f["story-intro"])}</p>` : ""}${image?.url ? `<img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt || "")}" width="600"><p class="m">${escapeHtml(f["image-attribution"] || image.alt || "")}</p>` : "<p><b>No picture yet.</b></p>"}${f.body || ""}</div>${choose}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p class="m">${words(f.body)} words · Headline ${String(f.name).length} characters · wocult.com/${s.collection === "news" ? "news" : "posts"}/${escapeHtml(f.slug)}</p><table>${rows}</table><p><b>Sources</b></p><ul>${JSON.parse(s.sources || "[]").map((x) => `<li><a href="${escapeHtml(x.url)}">${escapeHtml(x.name)}</a></li>`).join("")}</ul></div>`;
 }
 
+// LinkedIn has no bold button, so the first line uses bold letters from Unicode. Used once per post.
+export const boldLine = (v) => String(v).replace(/[A-Za-z0-9]/g, (c) => { const n = c.charCodeAt(0); return String.fromCodePoint(n >= 97 ? 0x1d5ee + n - 97 : n >= 65 ? 0x1d5d4 + n - 65 : 0x1d7ec + n - 48); });
+export const postText = (p) => `${boldLine(p.headline)}\n\n${p.text}`;
+const firstComment = (s) => `Full story: ${s.live_url}`;
+const artUrl = (key, name) => `${BASE}/desk/art/${key}${name ? `/${name}` : ""}`;
+const KIND = { photo: "Single image", number: "Single image", carousel: "Carousel (PDF)" };
+export async function socialEmail(d, s, version, posts, note, who) {
+  let html = `<p class="m">#${s.id} · ${escapeHtml(s.section)} · LinkedIn${version > 1 ? ` · Version ${version}` : ""}</p><h1>${escapeHtml(s.title)}</h1><p>Three angles, each with its own artwork. Pick the one you like and post it on Wocult's LinkedIn page.</p>${note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(note)}</div>` : ""}`;
+  for (const [n, p] of posts.entries()) html += `<div style="border-top:1px solid #CFC7BA;margin-top:22px;padding-top:20px"><h2>Angle ${n + 1}: ${escapeHtml(p.angle)}</h2><p class="m">${KIND[p.format]}${p.format === "carousel" ? `, ${p.slides} slides` : ""}${p.recommended ? " · <b>Our pick</b>" : ""}</p><img src="${artUrl(p.preview || p.file)}" alt="${escapeHtml(p.alt)}" width="600" style="width:100%;height:auto;display:block;margin:0 0 14px"><p><b>${escapeHtml(p.headline)}</b></p>${richText(p.text)}${button(`${BASE}/desk/post/${s.id}/${version}/${n}/${who}/${await d.sign("post", s.id, version, n, who)}`, `Use angle ${n + 1}`, true)}</div>`;
+  return html;
+}
+
 const nonce = () => crypto.randomUUID().replace(/-/g, "");
 function page(body, status = 200, script = "") {
   const n = nonce();
@@ -311,6 +349,34 @@ export async function deskSite(request, env) {
     if (!r.changed) return page(`<h1>Already answered</h1><p>${escapeHtml(PEOPLE[c.chosen_by]?.name || "Someone")} ${chose ? `asked for ${chose}.` : "has already moved this story on."}</p>`);
     const said = { draft: ["We are on it", r.started === "started" || r.started === "already_started" ? "Drafting starts now. The draft will come by email." : "Saved. The draft will come by email."], work: ["Tell us what to change", "The reworked idea will come by email."], pass: ["Passed", "We will not bring this one back."] }[action];
     return page(`<h1>${said[0]}</h1><p>${escapeHtml(s.title)}</p><p>${said[1]} You can close this tab.</p>${action === "pass" ? "" : `<form method="post"><label for="n">Add a note (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Save note</button></form>`}`);
+  }
+  if (parts[0] === "art" && [2, 3].includes(parts.length)) return serveArt(env, parts[1], parts[2]);
+  if (parts[0] === "social" && parts.length === 4) {
+    const [, id, who, sig] = parts;
+    if (!/^\d+$/.test(id) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("social", Number(id), who)))) return gone();
+    const s = await d.story(Number(id)); if (!s || s.status !== "published") return gone();
+    if (!form) return page('<h1>Saving your answer</h1><form method="post" id="f"><noscript><button>Make the LinkedIn post</button></noscript></form>', 200, "document.getElementById('f').submit()");
+    await d.setup();
+    const note = String(form.get("note") || "").trim().slice(0, 5000), box = '<form method="post"><label for="n">Add a note (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Save note</button></form>';
+    if (note) {
+      const row = await d.social(s.id);
+      if (row?.status === "with_editors") return page("<h1>The posts have already been emailed</h1><p>To change them, open an angle in that email and use the box there.</p>");
+      await d.socialNote(s.id, who, note); return page("<h1>Note saved</h1><p>You can close this tab.</p>");
+    }
+    const r = await d.askSocial(s.id, who);
+    if (!r.changed) return page(r.row?.status === "with_editors" ? "<h1>These are ready</h1><p>The posts are already in your email. To change them, open an angle there and use the box.</p>" : `<h1>Already on it</h1><p>${escapeHtml(PEOPLE[r.row?.asked_by]?.name || "Someone")} asked for this. The posts will come by email.</p>`);
+    return page(`<h1>We are on it</h1><p>${escapeHtml(s.title)}</p><p>Three LinkedIn posts with artwork will come by email. You can close this tab.</p>${box}`);
+  }
+  if (parts[0] === "post" && parts.length === 6) {
+    const [, id, version, n, who, sig] = parts;
+    if (![id, version, n].every((x) => /^\d+$/.test(x)) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("post", Number(id), Number(version), Number(n), who)))) return gone();
+    const s = await d.story(Number(id)), row = await d.social(Number(id)); if (!s || !row) return gone();
+    if (row.version !== Number(version)) return page("<h1>There is a newer version</h1><p>Please use the newest LinkedIn email for this story.</p>");
+    const p = JSON.parse(row.posts || "[]")[Number(n)]; if (!p) return gone();
+    const text = String(form?.get("comment") || "").trim().slice(0, 5000);
+    if (text) return (await d.changeSocial(s.id, row.version, who, `About angle ${Number(n) + 1}: ${text}`)) ? page("<h1>Changes received</h1><p>New versions will come by email. You can close this tab.</p>") : page("<h1>This has moved on</h1><p>Please use the newest LinkedIn email for this story.</p>");
+    const area = (key, value, rows) => `<textarea id="${key}" rows="${rows}" readonly>${escapeHtml(value)}</textarea><button type="button" data-copy="${key}">Copy</button>`;
+    return page(`<h1>Angle ${Number(n) + 1}: ${escapeHtml(p.angle)}</h1><p><b>1. Download the ${p.format === "carousel" ? "carousel" : "image"}</b></p><img src="${artUrl(p.preview || p.file)}" alt="${escapeHtml(p.alt)}"><a class="go" href="${artUrl(p.file, `wocult-${s.id}-angle-${Number(n) + 1}`)}">Download ${p.format === "carousel" ? "PDF" : "image"}</a><label for="post">2. Copy the post</label>${area("post", postText(p), 14)}<label for="link">3. Copy the link, for the first comment</label>${area("link", firstComment(s), 2)}<form method="post" style="border-top:1px solid #CFC7BA;margin-top:32px"><label for="t">Want something changed?</label><textarea id="t" name="comment" maxlength="5000" required></textarea><button>Send changes</button></form>`, 200, "document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{const t=document.getElementById(b.dataset.copy);try{await navigator.clipboard.writeText(t.value)}catch{t.select();document.execCommand('copy')}b.textContent='Copied'})");
   }
   if (parts[0] === "picture" && parts.length === 6) {
     const [, id, version, n, who, sig] = parts;
@@ -343,4 +409,4 @@ export async function deskSite(request, env) {
   return gone();
 }
 
-export { WAITING, ago };
+export { WAITING, SOCIAL_WAITING, artUrl, ago };

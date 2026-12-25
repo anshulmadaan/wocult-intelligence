@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 const PASSWORD = "test-password-that-is-long-enough";
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
 const docs = new Map(), wfItems = [], outside = [];
-const sent = [], fires = [], deskItems = new Map(); let inbox = { ok: true, messages: [] }, publishWorks = true;
+const drawn = [], sent = [], fires = [], deskItems = new Map(); let inbox = { ok: true, messages: [] }, publishWorks = true;
 let clock = 1, webflowMode = "ok", trackerRows = 0;
 const S = (v) => v === null ? { nullValue: null } : typeof v === "string" ? { stringValue: v } : typeof v === "number" ? { integerValue: String(v) } : typeof v === "boolean" ? { booleanValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(S) } } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, S(x)])) } };
 const U = (v) => "mapValue" in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, U(x)])) : "arrayValue" in v ? (v.arrayValue.values || []).map(U) : "integerValue" in v ? Number(v.integerValue) : Object.values(v)[0];
@@ -29,6 +29,7 @@ async function outbound(req) {
     if (url.pathname === "/inbox") return json(inbox);
     return json({ ok: true, can_send: true, can_read: true });
   }
+  if (url.host === "browser.test") { const b = await req.json(); drawn.push(b); return new MfResponse(new Uint8Array(6000), { headers: { "content-type": "image/jpeg" } }); }
   if (url.host === "img.test") return url.pathname.startsWith("/big") ? new MfResponse(new Uint8Array(200 * 1024), { headers: { "content-type": "image/jpeg" } }) : url.pathname.startsWith("/page") ? new MfResponse("<html>", { headers: { "content-type": "text/html" } }) : new MfResponse(new Uint8Array(1000), { headers: { "content-type": "image/jpeg" } });
   if (url.host === "api.anthropic.com") { fires.push({ body: await req.json(), beta: req.headers.get("anthropic-beta") }); return json({}, 200); }
   if (url.host === "api.webflow.com" && deskItems.size) {
@@ -74,8 +75,9 @@ const PICS = [1, 2, 3].map((n) => ({ url: `https://img.test/${n}.jpg`, alt: `Opt
 const mailStub = `import { WorkerEntrypoint } from "cloudflare:workers";
 const go = async (p, b) => (await fetch("https://mail.test/" + p, { method: "POST", body: JSON.stringify(b ?? {}) })).json();
 export class DeskMail extends WorkerEntrypoint { send(m) { return go("send", m); } inbox(s) { return go("inbox", s); } status() { return go("status"); } }
+export class Browser extends WorkerEntrypoint { quickAction(kind, o) { return fetch("https://browser.test/", { method: "POST", body: JSON.stringify({ kind, ...o }) }); } }
 export default { fetch: () => new Response("x") };`;
-const mf = new Miniflare({ workers: [{ name: "wocult-claude", d1Databases: { DESK_DB: "desk" }, serviceBindings: { DESK_MAIL: { name: "mail", entrypoint: "DeskMail" } }, modules: [{ type: "ESModule", path: "index.js", contents: readFileSync("dist/index.js", "utf8") }], compatibilityDate: "2026-04-26", kvNamespaces: ["OAUTH_KV"], ratelimits: { LOGIN_LIMITER: { namespace_id: "7301", simple: { limit: 5, period: 60 } } }, outboundService: outbound,
+const mf = new Miniflare({ workers: [{ name: "wocult-claude", d1Databases: { DESK_DB: "desk" }, r2Buckets: ["DESK_ART"], serviceBindings: { DESK_MAIL: { name: "mail", entrypoint: "DeskMail" }, BROWSER: { name: "mail", entrypoint: "Browser" } }, modules: [{ type: "ESModule", path: "index.js", contents: readFileSync("dist/index.js", "utf8") }], compatibilityDate: "2026-04-26", kvNamespaces: ["OAUTH_KV"], ratelimits: { LOGIN_LIMITER: { namespace_id: "7301", simple: { limit: 5, period: 60 } } }, outboundService: outbound,
   bindings: { FIREBASE_PROJECT_ID: "wocult-tasks", FIREBASE_CLIENT_EMAIL: "a@b.c", FIREBASE_PRIVATE_KEY: privateKey.replace(/\n/g, "\\n"), WEBFLOW_TOKEN: "w", ACCESS_PASSWORD: PASSWORD, WEBFLOW_NEWS_COLLECTION_ID: "news", WEBFLOW_POSTS_COLLECTION_ID: "posts", NEWS_TRACKER_API: "https://script.google.com/x", DESK_LINK_KEY: "k".repeat(40), DESK_CODE: CODE, DESK_FIRE_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire", DESK_FIRE_TOKEN: "tok", DESK_READ_REPLIES: "on" } },
   { name: "mail", compatibilityDate: "2026-04-26", modules: [{ type: "ESModule", path: "m.js", contents: mailStub }], outboundService: outbound }] });
 const BASE = "https://wocult-claude.anmadaan.workers.dev";
@@ -187,6 +189,22 @@ await test("desk: notes arrive as readable paragraphs and lists, and cannot add 
   await anHourLater(); const r = await call("desk_send_pitches", { pitches: [pitch({ title: "Readable note test idea", source_url: "https://example.org/5" })] }); const id = r.ids[0].id; await post(links(sent.at(-1).html, `/pick/${id}/draft`)[0]); const n = await call("desk_queue"); assert.equal(n.next.id, id); sent.length = 0;
   await call("desk_send_note", { id, claim: n.next.claim, message: "The paper would not open.\n\nWhat we know:\n- It came out on 24 December.\n- Nothing is <script>binding</script>.\n\n1. Try **again**\n2. See https://example.org/a?b=1." });
   const h = sent[0].html; assert.match(sent[0].subject, /Not drafted yet/); for (const t of ["<p style=\"margin:0 0 14px\">The paper would not open.</p>", "<b>What we know:</b>", "</li><li", "<ol", "<b>again</b>", "example.org/a?b=1</a>.", "Try the draft again"]) assert.ok(h.includes(t), t); assert.ok(!h.includes("<script>binding"));
+});
+await test("desk: a live story offers LinkedIn posts, drawn from the fixed template", async () => {
+  const live = sent.length; const o = await call("desk_offer_social", { id: P1 }); assert.equal(o.email?.Anshul, "sent", JSON.stringify(o)); const l = links(sent[live].html, "/desk/social/")[0];
+  assert.match(await (await hit(l)).text(), /submit\(\)/); assert.ok((await call("desk_offer_social", { id: P1 })).email); assert.equal((await post(l.slice(0, -1))).status, 404);
+  assert.match(await (await post(l)).text(), /We are on it/); assert.match(await (await post(l)).text(), /Already on it/); await post(l, { note: "Keep it short" });
+  let n = await call("desk_queue"); while (n.next && !/LinkedIn/.test(n.next.wanted)) n = await call("desk_queue"); assert.equal(n.next.id, P1); assert.match(n.next.live_url, /wocult\.com/); assert.equal(n.next.editors_notes[0].text, "Keep it short"); assert.equal((await call("desk_queue")).next, null);
+  const base = { headline: "Late filing closes on 31 December", text: "You can still file a late return, but there is a fee of up to Rs 5,000. After that date it costs more.", alt: "Rupee notes and coins on a table" }, ph = { title: "Late filing closes on 31 December", photo_url: "https://img.test/1.jpg", photo_credit: "Photo: A B, Unsplash" };
+  const slide = { title: "What the <late> fee is", rows: [{ label: "Total income above Rs 5 lakh", value: "Rs 5,000" }], highlight: "Interest is extra." };
+  const posts = [{ ...base, ...ph, angle: "The deadline", format: "photo", recommended: true }, { ...base, angle: "The cost", format: "number", number: "Rs 5,000", line: "is the late fee above Rs 5 lakh", source: "Source: Tax Department" }, { ...base, ...ph, angle: "What to do now", format: "carousel", source: "Source: Tax Department", slides: [slide, slide, slide] }];
+  const go = (o = {}, p = posts) => call("desk_send_social", { id: P1, claim: n.next.claim, preview: false, posts: p, ...o });
+  assert.match((await go({ claim: "x" })).error, /desk_queue/); assert.match((await go({}, [{ ...posts[0], text: base.text + " #tax" }, posts[1], posts[2]])).error, /hashtag/); assert.match((await go({}, [{ ...posts[0], headline: "Late filing \u2014 the end" }, posts[1], posts[2]])).error, /em dash/); assert.match((await go({}, [{ ...posts[0], photo_url: undefined }, posts[1], posts[2]])).error, /photo_url/);
+  const before = sent.length, v = await go({ preview: true }); assert.equal(v.look_at?.length, 3, JSON.stringify(v)); assert.equal(sent.length, before); assert.deepEqual(drawn.map((x) => x.kind), ["screenshot", "screenshot", "screenshot", "pdf"]); assert.ok(drawn[2].html.includes("&lt;late&gt;") && drawn[2].html.includes("4 of 4") && drawn[2].html.includes("Rs&nbsp;5,000"));
+  const r = await go(); assert.equal(r.version, 1, JSON.stringify(r)); assert.equal(drawn.length, 4); const m = sent[before]; assert.match(m.subject, /^LinkedIn: /); const p = links(m.html, "/desk/post/"); assert.equal(p.length, 3);
+  const h = await (await hit(p[2])).text(); for (const x of ["Download PDF", "Full story: https://www.wocult.com/news/us-rule", "\u{1d5df}\u{1d5ee}\u{1d601}\u{1d5f2}"]) assert.ok(h.includes(x), x);
+  const file = await hit(links(h, "/desk/art/")[0]); assert.equal(file.status, 200); assert.match(file.headers.get("content-disposition"), /angle-3\.pdf/); assert.equal((await hit("/desk/art/../x")).status, 404); await file.arrayBuffer();
+  assert.match(await (await post(p[0], { comment: "Make the headline shorter" })).text(), /Changes received/); const again = await call("desk_queue"); assert.equal(again.next.wanted, "change the LinkedIn posts"); assert.match(again.next.editors_notes.at(-1).text, /About angle 1: Make/); assert.equal(again.next.last_posts[0].angle, "The deadline"); assert.equal(await statusOf(P1), "published");
 });
 await test("desk: status is clear and shows no secrets", async () => { const r = await call("desk_status"); assert.equal(r.publish_code_ready, true); assert.equal(r.replies_by_email, true); assert.ok(!JSON.stringify(r).includes(CODE) && !JSON.stringify(r).includes("tok")); });
 await test("sixth sign-in attempt in a minute is blocked", async () => { let last; for (let i = 0; i < 7; i++) last = await hit(authUrl, { method: "POST", body: new URLSearchParams({ password: "no" }) }); assert.equal(last.status, 429); });

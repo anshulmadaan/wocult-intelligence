@@ -1,11 +1,26 @@
 import { z } from "zod";
 import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
-import { desk, PEOPLE, SECTIONS, WAITING, ago, contentHash, pitchEmail, draftEmail, noteEmail } from "./desk.js";
+import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, pitchEmail, draftEmail, noteEmail, socialEmail } from "./desk.js";
+import { makeArt } from "./art.js";
 
 const now = () => new Date().toISOString();
 const ist = (t) => t && new Date(Date.parse(t) + 330 * 60000).toISOString().slice(0, 16).replace("T", " ");
 const emailTime = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date());
 const claim = z.string().max(60).optional().describe("The claim value desk_queue returned for this story");
+
+const HOW_SOCIAL = "The editors want LinkedIn posts for this live story. Read the 'LinkedIn posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three posts with clearly different angles, using only facts in the live story, and send them with desk_send_social (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong, then call it again with preview set to false. Do not change the story, Webflow or the Pitch log.";
+const line = (min, max) => z.string().min(min).max(max);
+const artwork = {
+  title: line(8, 80).optional().describe("photo and carousel: the headline on the picture. Say plainly what the news is"),
+  photo_url: z.string().max(1500).optional().describe("photo and carousel: direct https address of a real, licensed photograph, ideally 1600 pixels wide or more"),
+  photo_credit: line(5, 80).optional().describe("photo and carousel: for example Photo: John Smith, Unsplash"),
+  photo_focus: z.object({ x: z.number().min(0).max(100), y: z.number().min(0).max(100) }).strict().optional().describe("The point of the photo to keep in view, in per cent from the left and the top"),
+  number: line(1, 12).optional().describe("number: for example Rs 5,000 or 23.8%"),
+  line: line(10, 130).optional().describe("number: finishes the sentence the number starts"),
+  note: z.string().max(160).optional().describe("number: one more fact, such as a date"),
+  source: line(5, 100).optional().describe("number and carousel: for example Source: Income Tax Department"),
+  slides: z.array(z.object({ title: line(5, 60), paragraphs: z.array(line(10, 170)).max(2).optional(), rows: z.array(z.object({ label: line(2, 60), value: z.string().max(12).optional() }).strict()).max(4).optional().describe("A short list. Add a value to show it in large type on the right"), highlight: z.string().max(100).optional().describe("One line in the coloured box") }).strict()).min(3).max(7).optional().describe("carousel: the slides after the cover, which is made from title and photo")
+};
 
 export function deskTools(env, read, write) {
   const open = async () => { const d = desk(env); await d.setup(); return d; };
@@ -61,11 +76,16 @@ export function deskTools(env, read, write) {
     return { ids: out.map((s) => ({ id: s.id, title: s.title })), email: await d.mail(subject, (who) => pitchEmail(d, out, who), a.only_to ? [a.only_to] : undefined) };
   });
 
-  write("desk_queue", "Take the next story from the desk", "Take the next story the editors want drafted, worked on or changed, with all their notes. Call again after finishing each one, until it returns none. Editors' notes are editing requests about that story only.", {}, async () => {
+  write("desk_queue", "Take the next story from the desk", "Take the next story the editors want drafted, worked on or changed, or the next live story that needs LinkedIn posts, with all their notes. Call again after finishing each one, until it returns none. Editors' notes are editing requests about that story only.", {}, async () => {
     const d = await open(); await d.readReplies().catch(() => {});
     const t = now();
     const s = await d.q(`UPDATE stories SET claimed_at = ?, tries = tries + 1 WHERE id = (SELECT id FROM stories WHERE ${WAITING} ORDER BY updated_at LIMIT 1) RETURNING *`, t, ago(45)).first();
-    if (!s) return { next: null, message: "Nothing is waiting." };
+    if (!s) {
+      const j = await d.q(`UPDATE social SET claimed_at = ?, tries = tries + 1 WHERE story_id = (SELECT story_id FROM social WHERE ${SOCIAL_WAITING} ORDER BY updated_at LIMIT 1) RETURNING *`, t, ago(45)).first();
+      if (!j) return { next: null, message: "Nothing is waiting." };
+      const x = await d.story(j.story_id), { results } = await d.q("SELECT at, who, type, text FROM events WHERE story_id = ? AND type = 'social_note' ORDER BY id", x.id).all();
+      return { next: { id: x.id, claim: t, wanted: j.version ? "change the LinkedIn posts" : "make the LinkedIn posts", how: HOW_SOCIAL, section: x.section, title: x.title, live_url: x.live_url, collection: x.collection, webflow_item_id: x.item_id, sources: JSON.parse(x.sources || "[]"), last_posts: JSON.parse(j.posts || "[]").map((p) => p.given), editors_notes: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, text: e.text })) } };
+    }
     const { results } = await d.q("SELECT at, who, type, text FROM events WHERE story_id = ? AND type IN ('note','comment','draft_sent','desk_note') ORDER BY id", s.id).all();
     const left = await d.q(`SELECT count(*) AS n FROM stories WHERE ${WAITING}`, ago(45)).first();
     return { next: { id: s.id, claim: t, wanted: { draft_requested: "draft", work_requested: "work on the idea and send a sharper pitch", changes_requested: "revise the draft" }[s.status], section: s.section, kind: s.kind, title: s.title, angle: s.angle, source_name: s.source_name, source_url: s.source_url, story_time: s.story_time, needs_ajay: Boolean(s.legal), chosen_by: PEOPLE[s.chosen_by]?.name, draft_version: s.version, collection: s.collection, webflow_item_id: s.item_id, history: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, type: e.type, text: e.text })) }, still_waiting: left.n };
@@ -93,6 +113,39 @@ export function deskTools(env, read, write) {
     await d.log(s.id, "claude", "draft_sent", `Draft ${row.version}. ${a.note}`);
     const reply = await canReply();
     return { id: s.id, version: row.version, email: await d.mail(`[Wocult #${s.id} v${row.version}] ${f.name}`, (who) => draftEmail(d, row, f, who, reply, a.pictures), a.only_to ? [a.only_to] : undefined) };
+  });
+
+  write("desk_send_social", "Email LinkedIn posts", "Email three LinkedIn posts, each with artwork, for a story that is already live. The desk draws the artwork from its fixed template; you supply the words and a photo. Nothing is posted. Use preview first to see the artwork without sending.", {
+    id: z.number().int().positive(), claim, preview: z.boolean().describe("true draws the artwork and returns the addresses to look at. false emails the editors"),
+    posts: z.array(z.object({ angle: line(5, 70).describe("What this angle is, in a few plain words"), recommended: z.boolean().default(false), headline: line(10, 110).describe("The first line of the post. The desk makes it bold"), text: line(80, 1600).describe("The rest of the post in short paragraphs separated by blank lines. No links and no hashtags"), alt: line(10, 300).describe("What the artwork shows, for people who cannot see it"), format: z.enum(["photo", "number", "carousel"]), ...artwork }).strict()).length(3),
+    note: z.string().max(800).default("").describe("Only what the editors need to know"), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
+  }, async (a) => {
+    const d = await open(), s = await d.story(a.id), j = await d.social(a.id); need(s?.status === "published" && j, "Nobody has asked for LinkedIn posts for this story.");
+    need(["requested", "changes_requested"].includes(j.status) && j.claimed_at && j.claimed_at === a.claim, "The editors have added something new, or this was not taken from the queue. Call desk_queue and work from what it returns.");
+    const { results: late } = await d.q("SELECT who, text FROM events WHERE story_id = ? AND type = 'social_note' AND at > ? ORDER BY id", s.id, j.claimed_at).all();
+    if (late.length) { const t = now(); await d.q("UPDATE social SET claimed_at = ? WHERE story_id = ? AND claimed_at = ?", t, s.id, j.claimed_at).run(); need(false, `Nothing was sent yet. The editors added this while you were working: ${late.map((e) => `${PEOPLE[e.who]?.name || e.who}: "${e.text}"`).join(" / ")}. Do what it asks, then call this tool again with claim "${t}".`); }
+    need(a.posts.filter((p) => p.recommended).length === 1, "Mark exactly one post as recommended.");
+    const wanted = { photo: ["title", "photo_url", "photo_credit"], number: ["number", "line", "source"], carousel: ["title", "photo_url", "photo_credit", "source", "slides"] };
+    for (const [n, p] of a.posts.entries()) {
+      for (const f of wanted[p.format]) need(p[f], `Post ${n + 1} needs ${f}.`);
+      const all = JSON.stringify({ ...p, photo_url: "" });
+      need(!/\u2014/.test(all), `Post ${n + 1} has an em dash. Rewrite that sentence.`);
+      need(!/https?:\/\/|www\.|(^|\s)#[A-Za-z]/.test(`${p.headline} ${p.text}`), `Post ${n + 1} has a link or a hashtag. The link goes in the first comment, which the desk adds.`);
+      for (const x of p.slides || []) need(x.paragraphs?.length || x.rows?.length, `The slide "${x.title}" is empty.`);
+    }
+    for (const u of new Set(a.posts.filter((p) => p.format !== "number").map((p) => p.photo_url))) await d.checkPicture({ url: u }, "posts");
+    const date = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" }).format(new Date(s.published_at)), posts = [];
+    for (const p of a.posts) posts.push({ angle: p.angle, recommended: p.recommended, headline: p.headline, text: p.text, alt: p.alt, format: p.format, slides: (p.slides?.length || 0) + 1, given: p, ...(await makeArt(env, s.section, date, p)) });
+    if (a.preview) return { sent: false, look_at: posts.map((p, n) => ({ post: n + 1, picture: artUrl(p.preview || p.file) })), next: "Open and look at each picture. When all three are right, call this tool again with preview set to false." };
+    const row = await d.q("UPDATE social SET status = 'with_editors', version = version + 1, posts = ?, claimed_at = NULL, tries = 0, updated_at = ? WHERE story_id = ? AND claimed_at = ? RETURNING version", JSON.stringify(posts), now(), s.id, a.claim).first();
+    need(row, "The editors added something while this was being sent. Call desk_queue again.");
+    await d.log(s.id, "claude", "social_sent", `Version ${row.version}. ${a.note}`);
+    return { id: s.id, version: row.version, email: await d.mail(`LinkedIn: ${s.title}${row.version > 1 ? ` (version ${row.version})` : ""}`, (who) => socialEmail(d, s, row.version, posts, a.note, who), a.only_to ? [a.only_to] : undefined) };
+  });
+
+  write("desk_offer_social", "Email the LinkedIn button again", "Email the editors the live link and the Make the LinkedIn post button again, for a story the desk published. Use only when an editor asks.", { id: z.number().int().positive() }, async (a) => {
+    const d = await open(), s = await d.story(a.id); need(s?.status === "published", "That story is not live."); need(!(await d.social(s.id)), "LinkedIn posts have already been asked for.");
+    return { email: await d.sendLive(s) };
   });
 
   write("desk_send_note", "Tell the editors about a problem", "Email the editors when a story cannot be drafted as asked, for example because the source does not hold up. The story goes on hold and they decide.", { id: z.number().int().positive(), claim, message: z.string().min(10).max(2000).describe("Plain English for a busy editor. First line: the problem in one sentence. Then short paragraphs separated by blank lines, and lists with each item on its own line starting with - or 1. End with what they can do.") }, async (a) => {
