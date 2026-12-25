@@ -9,14 +9,15 @@ const claim = z.string().max(60).optional().describe("The claim value desk_queue
 
 export function deskTools(env, read, write) {
   const open = async () => { const d = desk(env); await d.setup(); return d; };
-  const canReply = async () => (await env.DESK_MAIL.status()).can_read === true;
+  // Ask the mailbox itself: access limited to one mailbox is not listed in the Microsoft token.
+  const canReply = async () => (await env.DESK_MAIL.inbox(new Date().toISOString())).ok === true;
   // A story that is being worked on can be finished only by the run that claimed its latest request.
   const held = (s, given) => need(!["draft_requested", "work_requested", "changes_requested"].includes(s.status) || (s.claimed_at && s.claimed_at === given), "The editors have added something new, or this story was not taken from the queue. Call desk_queue and work from what it returns.");
 
   read("desk_status", "Check the desk", "Whether the desk can send mail, read replies, start Claude, reach Webflow and take the 6-digit code. Never shows secrets.", {}, async () => {
     const d = await open(), m = await env.DESK_MAIL.status();
     const webflow = await d.wf(`${env.WEBFLOW_NEWS_COLLECTION_ID}/items?limit=1`).then(() => "ok", (e) => e.message);
-    return { mail_send: m.can_send, mail_read: m.can_read, mail_error: m.error || null, inbox_error: (await d.meta("inbox_error")) || null, claude_start_ready: Boolean(env.DESK_FIRE_URL && env.DESK_FIRE_TOKEN), last_start_result: (await d.meta("last_wake_status")) || null, publish_code_ready: /^\d{6}$/.test(String(env.DESK_CODE || "").trim()), webflow };
+    return { mail_sign_in: m.ok, mail_read: await canReply(), mail_error: m.error || null, inbox_error: (await d.meta("inbox_error")) || null, claude_start_ready: Boolean(env.DESK_FIRE_URL && env.DESK_FIRE_TOKEN), last_start_result: (await d.meta("last_wake_status")) || null, publish_code_ready: /^\d{6}$/.test(String(env.DESK_CODE || "").trim()), webflow };
   });
 
   write("desk_send_pitches", "Email story ideas", "Email all of a scan's story ideas to the two editors (Anshul and Divya) in one call, which sends one email, with Draft it, Work on it and Pass buttons. Give id and claim to send a sharper version of an idea they asked to work on.", {
