@@ -13,10 +13,15 @@ const page = (body, status = 200) => new Response(`<!doctype html><html lang="en
 const form = (error = "") => page(`<h1>Connect Claude to Wocult Intelligence</h1><p>Claude will be able to read the editorial system and save drafts and calendar entries. It can email ideas and drafts to the two editors. It cannot publish: that takes their 6-digit code.</p>${error && `<p class="error" role="alert">${escapeHtml(error)}</p>`}<form method="post"><label for="p">Sign-in password</label><input id="p" name="password" type="password" autocomplete="current-password" required autofocus><button>Connect</button></form>`, error ? 401 : 200);
 
 const site = {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/") return page("<h1>Wocult for Claude</h1><p>This is a private connector.</p>");
-    if (url.pathname.startsWith("/desk/")) return deskSite(request, env);
+    if (url.pathname.startsWith("/desk/")) {
+      // Finish the work even if the tab is closed or the button is pressed twice.
+      const work = deskSite(request, env);
+      ctx.waitUntil(work.catch(() => {}));
+      return work;
+    }
     if (url.pathname !== "/authorize") return new Response("Not found", { status: 404 });
     if (!["GET", "POST"].includes(request.method)) return new Response("Method not allowed", { status: 405 });
     if (String(env.ACCESS_PASSWORD || "").length < 20) return page("<h1>Setup is not finished</h1><p>Add an ACCESS_PASSWORD secret of at least 20 characters.</p>", 503);

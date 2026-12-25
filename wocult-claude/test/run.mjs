@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 const PASSWORD = "test-password-that-is-long-enough";
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
 const docs = new Map(), wfItems = [], outside = [];
-const buffer = { posts: [], uploads: [], state: "sending", channels: [{ id: "c0", name: "anshul", displayName: "Anshul", service: "linkedin", type: "profile" }, { id: "c1", name: "wocult", displayName: "Wocult", service: "linkedin", type: "page", isDisconnected: false }], refuse: null }, drawn = [], sent = [], fires = [], deskItems = new Map(); let inbox = { ok: true, messages: [] }, publishWorks = true;
+let mailWorks = true; const buffer = { posts: [], uploads: [], state: "sending", channels: [{ id: "c0", name: "anshul", displayName: "Anshul", service: "linkedin", type: "profile" }, { id: "c1", name: "wocult", displayName: "Wocult", service: "linkedin", type: "page", isDisconnected: false }], refuse: null }, drawn = [], sent = [], fires = [], deskItems = new Map(); let inbox = { ok: true, messages: [] }, publishWorks = true;
 let clock = 1, webflowMode = "ok", trackerRows = 0;
 const S = (v) => v === null ? { nullValue: null } : typeof v === "string" ? { stringValue: v } : typeof v === "number" ? { integerValue: String(v) } : typeof v === "boolean" ? { booleanValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(S) } } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, S(x)])) } };
 const U = (v) => "mapValue" in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, U(x)])) : "arrayValue" in v ? (v.arrayValue.values || []).map(U) : "integerValue" in v ? Number(v.integerValue) : Object.values(v)[0];
@@ -25,7 +25,7 @@ async function outbound(req) {
     return json({ ok: true, items });
   }
   if (url.host === "mail.test") {
-    if (url.pathname === "/send") { const m = await req.json(); sent.push(m); return json({ ok: true }); }
+    if (url.pathname === "/send") { const m = await req.json(); if (!mailWorks) return json({ ok: false, error: "busy" }); sent.push(m); return json({ ok: true }); }
     if (url.pathname === "/inbox") return json(inbox);
     return json({ ok: true, can_send: true, can_read: true });
   }
@@ -226,6 +226,7 @@ await test("desk: a live story offers LinkedIn posts, drawn from the fixed templ
   const told = sent.length; await call("desk_send_note", { id: P1, claim: again.next.claim, message: "The photo could not be opened." }); assert.match(sent[told].subject, /not made yet/); assert.match(sent[told].html, /could not be opened/); assert.equal((await call("desk_queue")).next, null);
 });
 await test("desk: a live email can be sent again to one editor", async () => { const n = sent.length, db = await mf.getD1Database("DESK_DB", "wocult-claude"); await db.prepare("INSERT INTO meta (key, value) VALUES ('resend_live', ?)").bind(`${P1}:ash`).run(); await tick(); await tick(); assert.deepEqual(sent.slice(n).map((m) => m.to), ["ash@wocult.com"]); assert.match(sent[n].html, /Make the LinkedIn post/); });
+await test("desk: a live email that was cut off or refused is sent by the next check, once each", async () => { const n = sent.length, db = await mf.getD1Database("DESK_DB", "wocult-claude"); await db.prepare("INSERT INTO meta (key, value) VALUES (?, 'divya')").bind(`live_due:${P1}`).run(); mailWorks = false; await tick(); mailWorks = true; assert.equal(sent.length, n); await tick(); await tick(); assert.deepEqual(sent.slice(n).map((m) => m.to).sort(), ["ash@wocult.com", "divya@wocult.com"]); assert.match(sent[n].html, /Divya approved this/); });
 await test("desk: status is clear and shows no secrets", async () => { const r = await call("desk_status"); assert.equal(r.publish_code_ready, true); assert.equal(r.replies_by_email, true); assert.ok(!JSON.stringify(r).includes(CODE) && !JSON.stringify(r).includes("tok")); });
 await test("sixth sign-in attempt in a minute is blocked", async () => { let last; for (let i = 0; i < 7; i++) last = await hit(authUrl, { method: "POST", body: new URLSearchParams({ password: "no" }) }); assert.equal(last.status, 429); });
 console.log(`\n${passed} passed`); await mf.dispose();

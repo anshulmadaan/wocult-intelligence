@@ -189,10 +189,22 @@ export function desk(env) {
   // Says a story is live and offers the LinkedIn post.
   const sendLive = (s, by, problem, people) => mail(problem ? `LinkedIn posts not made yet: ${s.title}` : `Live: ${s.title}`, async (who) => `<h1>${escapeHtml(s.title)}</h1>${problem ? richText(problem) : ""}<p>${by ? `${escapeHtml(PEOPLE[by].name)} approved this and it is now live.` : "This story is live."}</p>${button(s.live_url, "Read it on wocult.com")}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Share it on LinkedIn</h2><p>One click, and you will get three ready posts by email, each with its own artwork. Nothing is posted for you.</p>${button(`${BASE}/desk/social/${s.id}/${who}/${await sign("social", s.id, who)}`, "Make the LinkedIn post", true)}</div>`, people);
 
+  // Sends a live email that is due, once. If any copy fails, that person's copy is tried again a minute later, for up to an hour.
+  async function sendDue(id) {
+    const key = `live_due:${id}`, value = await meta(key);
+    if (!value) return;
+    const take = await q("DELETE FROM meta WHERE key = ? AND value = ?", key, value).run();
+    if (!take.meta.changes) return;
+    const [by, left, tries] = value.split(":"), people = left ? left.split(",") : Object.keys(PEOPLE), s = await story(id);
+    const sent = await sendLive(s, PEOPLE[by] ? by : null, null, people).catch(() => ({}));
+    const again = people.filter((w) => sent[PEOPLE[w].name] !== "sent");
+    if (again.length && Number(tries || 0) < 60) await setMeta(key, `${by}:${again.join(",")}:${Number(tries || 0) + 1}`);
+  }
+
   // The code is compared here and never stored, logged or shown to Claude.
   async function publish(id, version, who, code, ajayCleared) {
     const s = await story(id);
-    if (!s || s.status !== "with_editors" || s.version !== version) return { ok: false, reason: s?.status === "published" ? `This story is already live: ${s.live_url}` : "This is not the latest draft. Use the newest email for this story." };
+    if (!s || s.status !== "with_editors" || s.version !== version) return { ok: false, reason: s?.status === "publishing" ? "This story is being published right now. You will get an email when it is live." : s?.status === "published" ? `This story is already live: ${s.live_url}` : "This is not the latest draft. Use the newest email for this story." };
     if (!/^\d{6}$/.test(String(env.DESK_CODE || "").trim())) return { ok: false, reason: "The 6-digit code has not been set up yet." };
     if (s.wrong_codes >= MAX_WRONG) return { ok: false, reason: "Too many wrong codes. This story is locked. Ask for it in the Claude chat." };
     if (!(await sameSecret(String(code).trim(), env.DESK_CODE.trim()))) {
@@ -213,9 +225,10 @@ export function desk(env) {
       const done = await wf(`${col}/items/publish`, { method: "POST", body: JSON.stringify({ itemIds: [s.item_id] }) });
       need((done.publishedItemIds || []).includes(s.item_id), "Webflow did not confirm that the story is live.");
       const url = `https://www.wocult.com/${s.collection === "news" ? "news" : "posts"}/${item.fieldData.slug}`;
-      await q("UPDATE stories SET status = 'published', live_url = ?, published_at = ?, updated_at = ? WHERE id = ?", url, at, at, id).run();
+      // The email is recorded as due in the same step, so it still goes out if this request is cut off.
+      await db.batch([q("UPDATE stories SET status = 'published', live_url = ?, published_at = ?, updated_at = ? WHERE id = ?", url, at, at, id), q("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", `live_due:${id}`, who)]);
       await log(id, who, "published", url);
-      await sendLive({ ...s, live_url: url }, who).catch(() => {});
+      await sendDue(id).catch(() => {});
       return { ok: true, url };
     } catch (e) {
       // It may or may not be live, so it is not offered for approval again until someone has looked.
@@ -272,6 +285,7 @@ export function desk(env) {
       const s = await story(Number(again));
       if (s?.status === "published") await sendLive(s, null, null, PEOPLE[person] ? [person] : undefined).catch(() => {});
     }
+    for (const m of (await q("SELECT key FROM meta WHERE key LIKE 'live_due:%' LIMIT 5").all()).results) await sendDue(Number(m.key.split(":")[1])).catch(() => {});
     await checkPosts().catch(() => {});
     await readReplies().catch((e) => setMeta("inbox_error", String(e.message).slice(0, 200)));
     // Once an hour, note which mail permissions Microsoft reports. Names only, never the token.
@@ -379,7 +393,7 @@ export async function socialEmail(d, s, version, posts, note, who) {
 const nonce = () => crypto.randomUUID().replace(/-/g, "");
 function page(body, status = 200, script = "") {
   const n = nonce();
-  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Wocult desk</title><style>body{font:16px/1.55 Arial,sans-serif;background:#FAF7F2;color:#2E2E30;margin:0}main{max-width:520px;margin:0 auto;padding:40px 20px}h1{font:700 26px/1.3 Merriweather,Georgia,serif}label{display:block;font-weight:700;margin:22px 0 6px}textarea,input[type=password]{width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid #6B665F;border-radius:4px;background:#fff}textarea{min-height:130px}img{max-width:100%;height:auto;display:block;border-radius:4px}a.go{display:inline-block;margin-top:14px;padding:12px 20px;font-weight:700;background:#FFC500;color:#2E2E30;border-radius:4px;text-decoration:none}button{margin-top:12px;padding:12px 20px;font:inherit;font-weight:700;background:#FFC500;color:#2E2E30;border:0;border-radius:4px;cursor:pointer}form+form{border-top:1px solid #CFC7BA;margin-top:32px}.check{font-weight:400}</style><main>${body}</main>${script ? `<script nonce="${n}">${script}</script>` : ""}</html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex", "Content-Security-Policy": `default-src 'none'; img-src https:; style-src 'unsafe-inline'; script-src 'nonce-${n}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` } });
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Wocult desk</title><style>body{font:16px/1.55 Arial,sans-serif;background:#FAF7F2;color:#2E2E30;margin:0}main{max-width:520px;margin:0 auto;padding:40px 20px}h1{font:700 26px/1.3 Merriweather,Georgia,serif}label{display:block;font-weight:700;margin:22px 0 6px}textarea,input[type=password]{width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid #6B665F;border-radius:4px;background:#fff}textarea{min-height:130px}img{max-width:100%;height:auto;display:block;border-radius:4px}a.go{display:inline-block;margin-top:14px;padding:12px 20px;font-weight:700;background:#FFC500;color:#2E2E30;border-radius:4px;text-decoration:none}button{margin-top:12px;padding:12px 20px;font:inherit;font-weight:700;background:#FFC500;color:#2E2E30;border:0;border-radius:4px;cursor:pointer}form+form{border-top:1px solid #CFC7BA;margin-top:32px}.check{font-weight:400}</style><main>${body}</main><script nonce="${n}">document.addEventListener("submit",e=>{const b=e.target.querySelector("button:not([type=button])");if(b)setTimeout(()=>{b.disabled=true;b.textContent="One moment..."})});addEventListener("pageshow",e=>{if(e.persisted)location.reload()});${script}</script></html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex", "Content-Security-Policy": `default-src 'none'; img-src https:; style-src 'unsafe-inline'; script-src 'nonce-${n}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` } });
 }
 const gone = () => page("<h1>This link does not work</h1><p>Use the buttons in the newest desk email.</p>", 404);
 
