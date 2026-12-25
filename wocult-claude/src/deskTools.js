@@ -2,6 +2,7 @@ import { z } from "zod";
 import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
 import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, pitchEmail, draftEmail, noteEmail, socialEmail } from "./desk.js";
 import { makeArt } from "./art.js";
+import { bufferReady, wocultPage } from "./buffer.js";
 
 const now = () => new Date().toISOString();
 const ist = (t) => t && new Date(Date.parse(t) + 330 * 60000).toISOString().slice(0, 16).replace("T", " ");
@@ -42,7 +43,7 @@ export function deskTools(env, read, write) {
   read("desk_status", "Check the desk", "Whether the desk can send mail, read replies, start Claude, reach Webflow and take the 6-digit code. Never shows secrets.", {}, async () => {
     const d = await open(), m = await env.DESK_MAIL.status();
     const webflow = await d.wf(`${env.WEBFLOW_NEWS_COLLECTION_ID}/items?limit=1`).then(() => "ok", (e) => e.message);
-    return { mail_sign_in: m.ok, replies_by_email: env.DESK_READ_REPLIES === "on" ? await canReply() : "off", mail_error: m.error || null, inbox_error: (await d.meta("inbox_error")) || null, claude_start_ready: Boolean(env.DESK_FIRE_URL && env.DESK_FIRE_TOKEN), last_start_result: (await d.meta("last_wake_status")) || null, publish_code_ready: /^\d{6}$/.test(String(env.DESK_CODE || "").trim()), webflow };
+    return { mail_sign_in: m.ok, replies_by_email: env.DESK_READ_REPLIES === "on" ? await canReply() : "off", mail_error: m.error || null, inbox_error: (await d.meta("inbox_error")) || null, claude_start_ready: Boolean(env.DESK_FIRE_URL && env.DESK_FIRE_TOKEN), linkedin_posting: bufferReady(env) ? await wocultPage(env).then((p) => `ready: ${p.displayName || p.name}`, (e) => e.message) : "not connected", last_start_result: (await d.meta("last_wake_status")) || null, publish_code_ready: /^\d{6}$/.test(String(env.DESK_CODE || "").trim()), webflow };
   });
 
   write("desk_send_pitches", "Email story ideas", "Email all of a scan's story ideas to the two editors (Anshul and Divya) in one call, which sends one email, with Draft it, Change the idea and Pass buttons. Give id and claim to send a sharper version of an idea they asked to change.", {
@@ -115,7 +116,7 @@ export function deskTools(env, read, write) {
     return { id: s.id, version: row.version, email: await d.mail(`[Wocult #${s.id} v${row.version}] ${f.name}`, (who) => draftEmail(d, row, f, who, reply, a.pictures), a.only_to ? [a.only_to] : undefined) };
   });
 
-  write("desk_send_social", "Email LinkedIn posts", "Email three LinkedIn posts, each with artwork, for a story that is already live. The desk draws the artwork from its fixed template; you supply the words and a photo. Nothing is posted. Use preview first to see the artwork without sending.", {
+  write("desk_send_social", "Email LinkedIn posts", "Email three LinkedIn posts, each with artwork, for a story that is already live. The desk draws the artwork from its fixed template; you supply the words and a photo. Nothing is posted by this tool. Use preview first to see the artwork without sending.", {
     id: z.number().int().positive(), claim, preview: z.boolean().describe("true draws the artwork and returns the addresses to look at. false emails the editors"),
     posts: z.array(z.object({ angle: line(5, 70).describe("What this angle is, in a few plain words"), recommended: z.boolean().default(false), headline: line(10, 110).describe("The first line of the post. The desk makes it bold"), text: line(80, 1600).describe("The rest of the post in short paragraphs separated by blank lines. No links and no hashtags"), alt: line(10, 300).describe("What the artwork shows, for people who cannot see it"), format: z.enum(["photo", "number", "carousel"]), ...artwork }).strict()).length(3),
     note: z.string().max(800).default("").describe("Only what the editors need to know"), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")

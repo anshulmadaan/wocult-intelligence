@@ -3,6 +3,7 @@
 // publish() below, after an editor gives the 6-digit code, and only for the exact version they saw.
 import { ToolError, need, hmac, sameSecret, escapeHtml, words } from "./lib.js";
 import { serveArt } from "./art.js";
+import { bufferReady, sendToLinkedIn, postState } from "./buffer.js";
 
 export const PEOPLE = { ash: { name: "Anshul", email: "ash@wocult.com" }, divya: { name: "Divya", email: "divya@wocult.com" } };
 export const SECTIONS = ["News brief", "Affairs (Long View)", "Signals", "Worklife Playbook", "Work Culture", "Unwind", "Legally Yours"];
@@ -92,6 +93,48 @@ export function desk(env) {
     await log(id, who, "social_note", text);
     await wake().catch(() => {});
     return true;
+  }
+
+  // Posts one angle on Wocult's LinkedIn page. Same 6-digit code as publishing, and once per story.
+  async function postSocial(id, version, n, who, code) {
+    const s = await story(id), row = await social(id), p = JSON.parse(row?.posts || "[]")[n];
+    if (!p || row.version !== version || row.status !== "with_editors") return { ok: false, reason: ["posting", "posted"].includes(row?.status) ? "A post for this story has already gone to LinkedIn." : row?.status === "post_unsure" ? "An earlier try did not finish. Check LinkedIn first, then ask in the Claude chat." : "These posts are being changed. Use the newest LinkedIn email." };
+    if (!/^\d{6}$/.test(String(env.DESK_CODE || "").trim())) return { ok: false, reason: "The 6-digit code has not been set up yet." };
+    const wrong = Number((await meta(`social_wrong:${id}`)) || 0);
+    if (wrong >= MAX_WRONG) return { ok: false, reason: "Too many wrong codes. Posting is locked for this story. Ask for it in the Claude chat." };
+    if (!(await sameSecret(String(code).trim(), env.DESK_CODE.trim()))) { await setMeta(`social_wrong:${id}`, wrong + 1); await log(id, who, "wrong_code"); return { ok: false, reason: "That code is not right. Nothing was posted." }; }
+    const lock = await q("UPDATE social SET status = 'posting', updated_at = ? WHERE story_id = ? AND version = ? AND status = 'with_editors'", now(), id, version).run();
+    if (!lock.meta.changes) return { ok: false, reason: "A post for this story is already on its way." };
+    const set = (status) => q("UPDATE social SET status = ?, updated_at = ? WHERE story_id = ?", status, now(), id).run();
+    let sending = false;
+    try {
+      const post = await sendToLinkedIn(env, { text: postText(p), url: artUrl(p.file), format: p.format, title: String(p.given?.title || s.title).slice(0, 90), firstComment: firstComment(s) }, async () => { sending = true; await setMeta(`social_post:${id}`, JSON.stringify({ n, who })); });
+      await setMeta(`social_post:${id}`, JSON.stringify({ n, who, post }));
+      await log(id, who, "social_posted", `Angle ${n + 1}: ${p.angle}`);
+      return { ok: true };
+    } catch (e) {
+      const safe = !sending || e.refused;
+      await set(safe ? "with_editors" : "post_unsure");
+      await log(id, who, "social_post_failed", e.message);
+      return { ok: false, reason: `${e instanceof ToolError ? e.message : "Something went wrong."} ${safe ? "Nothing was posted." : "It may or may not have gone out. Check Wocult's LinkedIn page before doing anything else."}` };
+    }
+  }
+
+  // Asks Buffer whether posts on their way have gone out, then tells both editors.
+  async function checkPosts() {
+    if (!bufferReady(env)) return;
+    const { results } = await q("SELECT * FROM social WHERE status = 'posting' AND updated_at < ? LIMIT 3", ago(0.5)).all();
+    for (const row of results) {
+      const id = row.story_id, s = await story(id), sent = JSON.parse((await meta(`social_post:${id}`)) || "{}"), old = row.updated_at < ago(20);
+      const state = sent.post ? await postState(env, sent.post).catch(() => null) : null;
+      const end = state?.status === "sent" ? "posted" : state?.status === "error" ? "with_editors" : old ? "post_unsure" : null;
+      if (!end) continue;
+      const done = await q("UPDATE social SET status = ?, updated_at = ? WHERE story_id = ? AND status = 'posting'", end, now(), id).run();
+      if (!done.meta.changes) continue;
+      const comment = env.BUFFER_FIRST_COMMENT === "on" ? "" : `<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p style="margin:0 0 8px"><b>One thing left: the first comment</b></p><p>Open the post and add this as the first comment:</p><p style="background:#fff;border:1px solid #CFC7BA;padding:12px;border-radius:4px">${escapeHtml(firstComment(s))}</p></div>`;
+      if (end === "posted") await mail(`Posted on LinkedIn: ${s.title}`, () => `<h1>It is on LinkedIn</h1><p>${escapeHtml(PEOPLE[sent.who]?.name || "An editor")} approved angle ${sent.n + 1} for "${escapeHtml(s.title)}".</p>${state.externalLink && /^https:\/\//.test(state.externalLink) ? button(state.externalLink, "Open the post", true) : ""}${comment}`).catch(() => {});
+      else await mail(`Not posted on LinkedIn: ${s.title}`, () => `<h1>${end === "with_editors" ? "The post did not go out" : "We could not confirm the post"}</h1><p>${end === "with_editors" ? `LinkedIn or Buffer said: ${escapeHtml(state.error?.message || "no reason given")}. You can try again from the LinkedIn email.` : "Buffer has not said whether it went out. Please check Wocult's LinkedIn page before trying again."}</p>`).catch(() => {});
+    }
   }
 
   const wf = async (path, init = {}) => {
@@ -229,6 +272,7 @@ export function desk(env) {
       const s = await story(Number(again));
       if (s?.status === "published") await sendLive(s, null, null, PEOPLE[person] ? [person] : undefined).catch(() => {});
     }
+    await checkPosts().catch(() => {});
     await readReplies().catch((e) => setMeta("inbox_error", String(e.message).slice(0, 200)));
     // Once an hour, note which mail permissions Microsoft reports. Names only, never the token.
     if (((await meta("mail_checked")) || "") < ago(60)) {
@@ -241,7 +285,7 @@ export function desk(env) {
     if (stale || slow) await wake(5).catch(() => {});
   }
 
-  return { db, q, story, social, socialNote, askSocial, changeSocial, sendLive, meta, pictures, savePictures, checkPicture, usePicture, log, setup, sign, mail, wake, choose, addNote, comment, publish, readReplies, tick, wf, collectionId };
+  return { db, q, story, social, socialNote, askSocial, changeSocial, postSocial, sendLive, meta, pictures, savePictures, checkPicture, usePicture, log, setup, sign, mail, wake, choose, addNote, comment, publish, readReplies, tick, wf, collectionId };
 }
 
 const DATE_FIELDS = new Set(["published-date", "published-iso", "publish-date"]);
@@ -327,7 +371,7 @@ const firstComment = (s) => `Full story: ${s.live_url}`;
 const artUrl = (key, name) => `${BASE}/desk/art/${key}${name ? `/${name}` : ""}`;
 const KIND = { photo: "Single image", number: "Single image", carousel: "Carousel (PDF)" };
 export async function socialEmail(d, s, version, posts, note, who) {
-  let html = `<p class="m">#${s.id} · ${escapeHtml(s.section)} · LinkedIn${version > 1 ? ` · Version ${version}` : ""}</p><h1>${escapeHtml(s.title)}</h1><p>Three angles, each with its own artwork. Pick the one you like and post it on Wocult's LinkedIn page.</p>${note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(note)}</div>` : ""}`;
+  let html = `<p class="m">#${s.id} · ${escapeHtml(s.section)} · LinkedIn${version > 1 ? ` · Version ${version}` : ""}</p><h1>${escapeHtml(s.title)}</h1><p>Three angles, each with its own artwork. Open the one you like to post it.</p>${note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(note)}</div>` : ""}`;
   for (const [n, p] of posts.entries()) html += `<div style="border-top:1px solid #CFC7BA;margin-top:22px;padding-top:20px"><h2>Angle ${n + 1}: ${escapeHtml(p.angle)}</h2><p class="m">${KIND[p.format]}${p.format === "carousel" ? `, ${p.slides} slides` : ""}${p.recommended ? " · <b>Our pick</b>" : ""}</p><img src="${artUrl(p.preview || p.file)}" alt="${escapeHtml(p.alt)}" width="600" style="width:100%;height:auto;display:block;margin:0 0 14px"><p><b>${escapeHtml(p.headline)}</b></p>${richText(p.text)}${button(`${BASE}/desk/post/${s.id}/${version}/${n}/${who}/${await d.sign("post", s.id, version, n, who)}`, `Use angle ${n + 1}`, true)}</div>`;
   return html;
 }
@@ -371,7 +415,7 @@ export async function deskSite(request, env) {
       await d.socialNote(s.id, who, note); return page("<h1>Note saved</h1><p>You can close this tab.</p>");
     }
     const r = await d.askSocial(s.id, who);
-    if (!r.changed) return page(r.row?.status === "with_editors" ? "<h1>These are ready</h1><p>The posts are already in your email. To change them, open an angle there and use the box.</p>" : `<h1>Already on it</h1><p>${escapeHtml(PEOPLE[r.row?.asked_by]?.name || "Someone")} asked for this. The posts will come by email.</p>`);
+    if (!r.changed) return page(["posting", "posted", "post_unsure"].includes(r.row?.status) ? "<h1>Already sent to LinkedIn</h1><p>A post for this story has already gone out.</p>" : r.row?.status === "with_editors" ? "<h1>These are ready</h1><p>The posts are already in your email. To change them, open an angle there and use the box.</p>" : `<h1>Already on it</h1><p>${escapeHtml(PEOPLE[r.row?.asked_by]?.name || "Someone")} asked for this. The posts will come by email.</p>`);
     return page(`<h1>We are on it</h1><p>${escapeHtml(s.title)}</p><p>Three LinkedIn posts with artwork will come by email. You can close this tab.</p>${box}`);
   }
   if (parts[0] === "post" && parts.length === 6) {
@@ -382,8 +426,16 @@ export async function deskSite(request, env) {
     const p = JSON.parse(row.posts || "[]")[Number(n)]; if (!p) return gone();
     const text = String(form?.get("comment") || "").trim().slice(0, 5000);
     if (text) return (await d.changeSocial(s.id, row.version, who, `About angle ${Number(n) + 1}: ${text}`)) ? page("<h1>Changes received</h1><p>New versions will come by email. You can close this tab.</p>") : page("<h1>This has moved on</h1><p>Please use the newest LinkedIn email for this story.</p>");
+    const code = form?.get("code");
+    let error = "";
+    if (code !== null && code !== undefined) {
+      const x = await d.postSocial(s.id, row.version, Number(n), who, code);
+      if (x.ok) return page("<h1>It is going out on LinkedIn</h1><p>You will both get an email with the link in a minute or two. You can close this tab.</p>");
+      error = x.reason;
+    }
+    const direct = bufferReady(env) && row.status === "with_editors" ? `${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}<form method="post"><label for="c">Post it on Wocult's LinkedIn page</label><p style="margin:0 0 8px">Enter your 6-digit code. It goes out straight away.</p><input id="c" name="code" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required><button>Post on LinkedIn</button></form><h2 style="margin-top:36px;border-top:1px solid #CFC7BA;padding-top:24px">Or post it yourself</h2>` : ["posting", "posted", "post_unsure"].includes(row.status) ? `<p><b>${error ? escapeHtml(error) : "A post for this story has already gone to LinkedIn."}</b></p>` : "";
     const area = (key, value, rows) => `<textarea id="${key}" rows="${rows}" readonly>${escapeHtml(value)}</textarea><button type="button" data-copy="${key}">Copy</button>`;
-    return page(`<h1>Angle ${Number(n) + 1}: ${escapeHtml(p.angle)}</h1><p><b>1. Download the ${p.format === "carousel" ? "carousel" : "image"}</b></p><img src="${artUrl(p.preview || p.file)}" alt="${escapeHtml(p.alt)}"><a class="go" href="${artUrl(p.file, `wocult-${s.id}-angle-${Number(n) + 1}`)}">Download ${p.format === "carousel" ? "PDF" : "image"}</a><label for="post">2. Copy the post</label>${area("post", postText(p), 14)}<label for="link">3. Copy the link, for the first comment</label>${area("link", firstComment(s), 2)}<form method="post" style="border-top:1px solid #CFC7BA;margin-top:32px"><label for="t">Want something changed?</label><textarea id="t" name="comment" maxlength="5000" required></textarea><button>Send changes</button></form>`, 200, "document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{const t=document.getElementById(b.dataset.copy);try{await navigator.clipboard.writeText(t.value)}catch{t.select();document.execCommand('copy')}b.textContent='Copied'})");
+    return page(`<h1>Angle ${Number(n) + 1}: ${escapeHtml(p.angle)}</h1><img src="${artUrl(p.preview || p.file)}" alt="${escapeHtml(p.alt)}">${direct}<p><b>1. Download the ${p.format === "carousel" ? "carousel" : "image"}</b></p><a class="go" href="${artUrl(p.file, `wocult-${s.id}-angle-${Number(n) + 1}`)}">Download ${p.format === "carousel" ? "PDF" : "image"}</a><label for="post">2. Copy the post</label>${area("post", postText(p), 14)}<label for="link">3. Copy the link, for the first comment</label>${area("link", firstComment(s), 2)}<form method="post" style="border-top:1px solid #CFC7BA;margin-top:32px"><label for="t">Want something changed?</label><textarea id="t" name="comment" maxlength="5000" required></textarea><button>Send changes</button></form>`, 200, "document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=async()=>{const t=document.getElementById(b.dataset.copy);try{await navigator.clipboard.writeText(t.value)}catch{t.select();document.execCommand('copy')}b.textContent='Copied'})");
   }
   if (parts[0] === "picture" && parts.length === 6) {
     const [, id, version, n, who, sig] = parts;

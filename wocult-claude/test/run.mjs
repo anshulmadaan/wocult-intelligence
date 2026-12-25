@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 const PASSWORD = "test-password-that-is-long-enough";
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
 const docs = new Map(), wfItems = [], outside = [];
-const drawn = [], sent = [], fires = [], deskItems = new Map(); let inbox = { ok: true, messages: [] }, publishWorks = true;
+const buffer = { posts: [], uploads: [], state: "sending", channels: [{ id: "c0", name: "anshul", displayName: "Anshul", service: "linkedin", type: "profile" }, { id: "c1", name: "wocult", displayName: "Wocult", service: "linkedin", type: "page", isDisconnected: false }], refuse: null }, drawn = [], sent = [], fires = [], deskItems = new Map(); let inbox = { ok: true, messages: [] }, publishWorks = true;
 let clock = 1, webflowMode = "ok", trackerRows = 0;
 const S = (v) => v === null ? { nullValue: null } : typeof v === "string" ? { stringValue: v } : typeof v === "number" ? { integerValue: String(v) } : typeof v === "boolean" ? { booleanValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(S) } } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, S(x)])) } };
 const U = (v) => "mapValue" in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, U(x)])) : "arrayValue" in v ? (v.arrayValue.values || []).map(U) : "integerValue" in v ? Number(v.integerValue) : Object.values(v)[0];
@@ -28,6 +28,14 @@ async function outbound(req) {
     if (url.pathname === "/send") { const m = await req.json(); sent.push(m); return json({ ok: true }); }
     if (url.pathname === "/inbox") return json(inbox);
     return json({ ok: true, can_send: true, can_read: true });
+  }
+  if (url.host === "uploads.buffer.com") { const b = await req.json(); buffer.uploads.push(b); return json({ id: "as1", status: "ready" }); }
+  if (url.host === "api.buffer.com") {
+    const { query, variables: v } = await req.json(); assert.equal(req.headers.get("authorization"), "Bearer buf");
+    if (/createPost/.test(query)) { if (buffer.refuse === "crash") return json({}, 500); if (buffer.refuse) return json({ data: { createPost: { __typename: "InvalidInputError", message: buffer.refuse } } }); buffer.posts.push(v.input); return json({ data: { createPost: { __typename: "PostActionSuccess", post: { id: "p1" } } } }); }
+    if (/channels/.test(query)) return json({ data: { channels: buffer.channels } });
+    if (/post\(/.test(query)) return json({ data: { post: { status: buffer.state, externalLink: "https://www.linkedin.com/feed/update/1", error: null } } });
+    return json({ data: { account: { organizations: [{ id: "o1" }] } } });
   }
   if (url.host === "browser.test") { const b = await req.json(); drawn.push(b); return new MfResponse(new Uint8Array(6000), { headers: { "content-type": "image/jpeg" } }); }
   if (url.host === "img.test") return url.pathname.startsWith("/big") ? new MfResponse(new Uint8Array(200 * 1024), { headers: { "content-type": "image/jpeg" } }) : url.pathname.startsWith("/page") ? new MfResponse("<html>", { headers: { "content-type": "text/html" } }) : new MfResponse(new Uint8Array(1000), { headers: { "content-type": "image/jpeg" } });
@@ -78,7 +86,7 @@ export class DeskMail extends WorkerEntrypoint { send(m) { return go("send", m);
 export class Browser extends WorkerEntrypoint { quickAction(kind, o) { return fetch("https://browser.test/", { method: "POST", body: JSON.stringify({ kind, ...o }) }); } }
 export default { fetch: () => new Response("x") };`;
 const mf = new Miniflare({ workers: [{ name: "wocult-claude", d1Databases: { DESK_DB: "desk" }, r2Buckets: ["DESK_ART"], serviceBindings: { DESK_MAIL: { name: "mail", entrypoint: "DeskMail" }, BROWSER: { name: "mail", entrypoint: "Browser" } }, modules: [{ type: "ESModule", path: "index.js", contents: readFileSync("dist/index.js", "utf8") }], compatibilityDate: "2026-04-26", kvNamespaces: ["OAUTH_KV"], ratelimits: { LOGIN_LIMITER: { namespace_id: "7301", simple: { limit: 5, period: 60 } } }, outboundService: outbound,
-  bindings: { FIREBASE_PROJECT_ID: "wocult-tasks", FIREBASE_CLIENT_EMAIL: "a@b.c", FIREBASE_PRIVATE_KEY: privateKey.replace(/\n/g, "\\n"), WEBFLOW_TOKEN: "w", ACCESS_PASSWORD: PASSWORD, WEBFLOW_NEWS_COLLECTION_ID: "news", WEBFLOW_POSTS_COLLECTION_ID: "posts", NEWS_TRACKER_API: "https://script.google.com/x", DESK_LINK_KEY: "k".repeat(40), DESK_CODE: CODE, DESK_FIRE_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire", DESK_FIRE_TOKEN: "tok", DESK_READ_REPLIES: "on" } },
+  bindings: { FIREBASE_PROJECT_ID: "wocult-tasks", FIREBASE_CLIENT_EMAIL: "a@b.c", FIREBASE_PRIVATE_KEY: privateKey.replace(/\n/g, "\\n"), WEBFLOW_TOKEN: "w", ACCESS_PASSWORD: PASSWORD, WEBFLOW_NEWS_COLLECTION_ID: "news", WEBFLOW_POSTS_COLLECTION_ID: "posts", NEWS_TRACKER_API: "https://script.google.com/x", DESK_LINK_KEY: "k".repeat(40), DESK_CODE: CODE, DESK_FIRE_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire", DESK_FIRE_TOKEN: "tok", DESK_READ_REPLIES: "on", BUFFER_API_KEY: "buf" } },
   { name: "mail", compatibilityDate: "2026-04-26", modules: [{ type: "ESModule", path: "m.js", contents: mailStub }], outboundService: outbound }] });
 const BASE = "https://wocult-claude.anmadaan.workers.dev";
 const hit = (path, init = {}) => mf.dispatchFetch(BASE + path, { redirect: "manual", ...init });
@@ -204,6 +212,16 @@ await test("desk: a live story offers LinkedIn posts, drawn from the fixed templ
   const r = await go(); assert.equal(r.version, 1, JSON.stringify(r)); assert.equal(drawn.length, 4); const m = sent[before]; assert.match(m.subject, /^LinkedIn: /); const p = links(m.html, "/desk/post/"); assert.equal(p.length, 3);
   const h = await (await hit(p[2])).text(); for (const x of ["Download PDF", "Full story: https://www.wocult.com/news/us-rule", "\u{1d5df}\u{1d5ee}\u{1d601}\u{1d5f2}"]) assert.ok(h.includes(x), x);
   const file = await hit(links(h, "/desk/art/")[0]); assert.equal(file.status, 200); assert.match(file.headers.get("content-disposition"), /angle-3\.pdf/); assert.equal((await hit("/desk/art/../x")).status, 404); await file.arrayBuffer();
+  await call("desk_status").then((x) => assert.equal(x.linkedin_posting, "ready: Wocult"));
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"), state = async () => (await db.prepare("SELECT status FROM social WHERE story_id = ?").bind(P1).first()).status, later = () => db.prepare("UPDATE social SET updated_at = ?").bind(new Date(Date.now() - 60000).toISOString()).run();
+  assert.match(h, /Post on LinkedIn/); assert.match(await (await post(p[2], { code: "000000" })).text(), /not right/); assert.equal(buffer.posts.length, 0);
+  buffer.refuse = "Too long"; assert.match(await (await post(p[2], { code: CODE })).text(), /Too long.*Nothing was posted/); assert.equal(await state(), "with_editors"); buffer.refuse = null;
+  buffer.channels[1].isDisconnected = true; assert.match(await (await post(p[2], { code: CODE })).text(), /lost its connection/); buffer.channels[1].isDisconnected = false;
+  const twice = await Promise.all([post(p[2], { code: CODE }), post(p[0], { code: CODE })]); await Promise.all(twice.map((x) => x.text())); assert.equal(buffer.posts.length, 1); assert.equal(await state(), "posting");
+  await db.prepare("UPDATE social SET status = 'with_editors'").run(); buffer.posts.length = 0; assert.match(await (await post(p[2], { code: CODE })).text(), /going out/);
+  const bp = buffer.posts[0]; assert.equal(bp.channelId, "c1"); assert.equal(bp.mode, "shareNow"); assert.deepEqual(bp.assets, [{ document: { id: "as1", title: ph.title } }]); assert.ok(!bp.metadata); assert.match(buffer.uploads.at(-1).url, /\/desk\/art\/[\w-]{43}\.pdf$/);
+  await later(); const mails = sent.length; await tick(); assert.equal(await state(), "posting"); buffer.state = "sent"; await tick(); assert.equal(await state(), "posted"); assert.equal(sent.length, mails + 2); assert.match(sent[mails].subject, /^Posted on LinkedIn/); assert.match(sent[mails].html, /Full story: https/); assert.match(await (await post(p[0], { code: CODE })).text(), /already gone/); assert.equal(buffer.posts.length, 1);
+  await db.prepare("UPDATE social SET status = 'with_editors'").run(); buffer.refuse = "crash"; assert.match(await (await post(p[0], { code: CODE })).text(), /may or may not/); assert.equal(await state(), "post_unsure"); buffer.refuse = null; await db.prepare("UPDATE social SET status = 'with_editors'").run();
   assert.match(await (await post(p[0], { comment: "Make the headline shorter" })).text(), /Changes received/); const again = await call("desk_queue"); assert.equal(again.next.wanted, "change the LinkedIn posts"); assert.match(again.next.editors_notes.at(-1).text, /About angle 1: Make/); assert.equal(again.next.last_posts[0].angle, "The deadline"); assert.equal(await statusOf(P1), "published");
   const told = sent.length; await call("desk_send_note", { id: P1, claim: again.next.claim, message: "The photo could not be opened." }); assert.match(sent[told].subject, /not made yet/); assert.match(sent[told].html, /could not be opened/); assert.equal((await call("desk_queue")).next, null);
 });

@@ -22,5 +22,5 @@
   }
   // Secrets, added in the Cloudflare dashboard and never in this file:
   // FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, WEBFLOW_TOKEN, ACCESS_PASSWORD (20+ characters),
-  // DESK_LINK_KEY, DESK_CODE (6 digits), DESK_FIRE_URL, DESK_FIRE_TOKEN
+  // DESK_LINK_KEY, DESK_CODE (6 digits), DESK_FIRE_URL, DESK_FIRE_TOKEN, BUFFER_API_KEY
 }
