@@ -196,6 +196,26 @@ export function readReply(raw, secret) {
   return { type: "comment", text, choice, bare: text.split("\n").filter((l) => l.trim()).length === 1 && text.length < 14 };
 }
 
+// Turns plain text into readable email HTML: paragraphs, bullet and numbered lists, short headings ending
+// in a colon, **bold** and links. Everything is escaped first, so the text can never add its own HTML.
+export function richText(raw) {
+  const inline = (t) => escapeHtml(t).replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/https?:\/\/[^\s<]+/g, (u) => { const end = u.match(/(?:[.,;:!?)]|&#39;|&quot;)+$/)?.[0] || "", link = u.slice(0, u.length - end.length); return `<a href="${link}">${link.replace(/^https?:\/\//, "").replace(/\/$/, "")}</a>${end}`; });
+  let html = "", list = "", para = [];
+  const flush = () => { if (para.length) { const t = para.join("<br>"); html += para.length === 1 && t.endsWith(":") && t.length < 70 ? `<p style="margin:18px 0 6px"><b>${t}</b></p>` : `<p style="margin:0 0 14px">${t}</p>`; } para = []; };
+  const close = () => { if (list) html += `</${list}>`; list = ""; };
+  for (const line of String(raw ?? "").replace(/\r/g, "").split("\n")) {
+    const t = line.trim(), item = t.match(/^(?:([-*•])|(\d{1,2})[.)])\s+(.+)$/);
+    if (!t) { flush(); close(); continue; }
+    if (item) {
+      flush(); const kind = item[1] ? "ul" : "ol";
+      if (list !== kind) { close(); html += `<${kind} style="margin:0 0 14px;padding-left:22px"${kind === "ol" ? ` start="${Number(item[2])}"` : ""}>`; list = kind; }
+      html += `<li style="margin:0 0 6px">${inline(item[3])}</li>`;
+    } else { close(); para.push(inline(t.replace(/^#{1,4}\s+/, ""))); }
+  }
+  flush(); close();
+  return html;
+}
+
 const button = (href, label, main = false) => `<a href="${escapeHtml(href)}" style="display:inline-block;margin:6px 8px 6px 0;padding:11px 18px;border-radius:4px;font:600 15px Arial,sans-serif;text-decoration:none;color:#2E2E30;border:1px solid ${main ? "#FFC500" : "#2E2E30"};background:${main ? "#FFC500" : "#FFFFFF"}">${escapeHtml(label)}</a>`;
 const layout = (inner) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>h1{font:700 26px/1.3 Merriweather,Georgia,serif;margin:0 0 14px}h2{font:700 20px/1.35 Merriweather,Georgia,serif;margin:0 0 8px}p,li,td,th{font:16px/1.6 Arial,sans-serif}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #DDD6CA;padding:8px;text-align:left;vertical-align:top}a{color:#2E2E30}.m{color:#6B665F;font-size:14px}</style></head><body style="margin:0;background:#FAF7F2;color:#2E2E30"><div style="max-width:640px;margin:0 auto;padding:28px 20px"><div style="font:700 15px Merriweather,Georgia,serif;letter-spacing:1px;margin-bottom:22px">WOCULT DESK</div>${inner}</div></body></html>`;
 
@@ -203,9 +223,15 @@ export async function pitchEmail(d, stories, who) {
   let html = `<h1>${stories.length === 1 ? "One story idea" : `${stories.length} story ideas`}</h1><p>Hi ${escapeHtml(PEOPLE[who].name)}, one click is enough. The first answer from either of you counts.</p>`;
   for (const s of stories) {
     const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
-    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2><p style="margin:0 0 8px">${escapeHtml(s.angle)}</p><p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Work on it")}${button(await link("pass"), "Pass")}</div>`;
+    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Work on it")}${button(await link("pass"), "Pass")}</div>`;
   }
   return html;
+}
+
+// Sent when a story could not be drafted as asked. Says so first, then why, then what they can do.
+export async function noteEmail(d, s, message, who) {
+  const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
+  return `<p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · Not drafted yet</p><h1>${escapeHtml(s.title)}</h1>${richText(message)}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p style="margin:0 0 8px"><b>What would you like to do?</b></p>${button(await link("draft"), "Try the draft again", true)}${button(await link("work"), "Work on it")}${button(await link("pass"), "Pass")}<p class="m" style="margin:12px 0 0">To add information, click one of the first two and use the note box.</p>${s.source_url ? `<p class="m">Source: <a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a></p>` : ""}</div>`;
 }
 
 const SHOW = { news: [["standfirst", "Standfirst"], ["seo-description", "SEO description"]], posts: [["sub-title-heading", "Subtitle"], ["story-intro", "Opening paragraph"], ["seo-description", "SEO description"], ["excerpt", "Excerpt"], ["excerpt-2", "Excerpt 2"], ["40-word-intro", "Short intro"], ["four-line-intro", "Short brief"], ["takeaway", "Takeaway"], ["stat-figure", "Stat figure"], ["stat-unit", "Stat unit"], ["stat-line", "Stat line"], ["stat-source", "Stat source"], ["best-with", "Best with"], ["writer", "Writer"]] };
@@ -213,7 +239,7 @@ export async function draftEmail(d, s, f, who, canReply) {
   const image = f[s.collection === "news" ? "news-image" : "post-image"], page = `${BASE}/desk/draft/${s.id}/${s.version}/${who}/${await d.sign("draft", s.id, s.version, who)}`;
   const rows = SHOW[s.collection].filter(([k]) => f[k]).map(([k, label]) => `<tr><td class="m" style="width:130px">${label}</td><td>${escapeHtml(f[k])}</td></tr>`).join("");
   const how = `<p>${canReply ? "<b>Changes:</b> reply to this email.<br><b>Publish:</b> reply with your 6-digit code. It goes live straight away." : "Use the button to send changes, or to publish with your 6-digit code. It goes live straight away."}${s.legal ? "<br><b>Legal story:</b> it needs Ajay's check first. When he has cleared it, write \"Ajay cleared\" with the code." : ""}</p>${button(page, canReply ? "Or answer on a page" : "Send changes or publish", true)}`;
-  return `<p class="m">#${s.id} · ${escapeHtml(s.section)} · Draft ${s.version}</p>${how}${s.desk_note ? `<p><b>Note from the desk:</b> ${escapeHtml(s.desk_note)}</p>` : ""}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:22px"><h1>${escapeHtml(f.name)}</h1>${s.collection === "news" && f.standfirst ? `<p style="font-size:18px">${escapeHtml(f.standfirst)}</p>` : ""}${s.collection === "posts" && f["story-intro"] ? `<p>${escapeHtml(f["story-intro"])}</p>` : ""}${image?.url ? `<img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt || "")}" width="600"><p class="m">${escapeHtml(f["image-attribution"] || image.alt || "")}</p>` : "<p><b>No picture yet.</b></p>"}${f.body || ""}</div><div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p class="m">${words(f.body)} words · Headline ${String(f.name).length} characters · wocult.com/${s.collection === "news" ? "news" : "posts"}/${escapeHtml(f.slug)}</p><table>${rows}</table><p><b>Sources</b></p><ul>${JSON.parse(s.sources || "[]").map((x) => `<li><a href="${escapeHtml(x.url)}">${escapeHtml(x.name)}</a></li>`).join("")}</ul></div>`;
+  return `<p class="m">#${s.id} · ${escapeHtml(s.section)} · Draft ${s.version}</p>${how}${s.desk_note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(s.desk_note)}</div>` : ""}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:22px"><h1>${escapeHtml(f.name)}</h1>${s.collection === "news" && f.standfirst ? `<p style="font-size:18px">${escapeHtml(f.standfirst)}</p>` : ""}${s.collection === "posts" && f["story-intro"] ? `<p>${escapeHtml(f["story-intro"])}</p>` : ""}${image?.url ? `<img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt || "")}" width="600"><p class="m">${escapeHtml(f["image-attribution"] || image.alt || "")}</p>` : "<p><b>No picture yet.</b></p>"}${f.body || ""}</div><div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p class="m">${words(f.body)} words · Headline ${String(f.name).length} characters · wocult.com/${s.collection === "news" ? "news" : "posts"}/${escapeHtml(f.slug)}</p><table>${rows}</table><p><b>Sources</b></p><ul>${JSON.parse(s.sources || "[]").map((x) => `<li><a href="${escapeHtml(x.url)}">${escapeHtml(x.name)}</a></li>`).join("")}</ul></div>`;
 }
 
 const nonce = () => crypto.randomUUID().replace(/-/g, "");

@@ -166,6 +166,11 @@ await test("desk: legal stories need Ajay's clearance; five wrong codes lock a s
   wfDraft("c".repeat(24), "Lock test idea here"); await call("desk_send_draft", { id: y, collection: "news", webflow_item_id: "c".repeat(24), sources: [{ name: "a source", url: "https://e.org" }] });
   const k = links(sent.at(-1).html, "/desk/draft/")[0]; for (let i = 0; i < 5; i++) await post(k, { code: "000000" }); assert.match(await (await post(k, { code: CODE })).text(), /locked/);
 });
+await test("desk: notes arrive as readable paragraphs and lists, and cannot add HTML", async () => {
+  await anHourLater(); const r = await call("desk_send_pitches", { pitches: [pitch({ title: "Readable note test idea", source_url: "https://example.org/5" })] }); const id = r.ids[0].id; await post(links(sent.at(-1).html, `/pick/${id}/draft`)[0]); const n = await call("desk_queue"); assert.equal(n.next.id, id); sent.length = 0;
+  await call("desk_send_note", { id, claim: n.next.claim, message: "The paper would not open.\n\nWhat we know:\n- It came out on 24 December.\n- Nothing is <script>binding</script>.\n\n1. Try **again**\n2. See https://example.org/a?b=1." });
+  const h = sent[0].html; assert.match(sent[0].subject, /Not drafted yet/); for (const t of ["<p style=\"margin:0 0 14px\">The paper would not open.</p>", "<b>What we know:</b>", "</li><li", "<ol", "<b>again</b>", "example.org/a?b=1</a>.", "Try the draft again"]) assert.ok(h.includes(t), t); assert.ok(!h.includes("<script>binding"));
+});
 await test("desk: status is clear and shows no secrets", async () => { const r = await call("desk_status"); assert.equal(r.publish_code_ready, true); assert.equal(r.mail_read, true); assert.ok(!JSON.stringify(r).includes(CODE) && !JSON.stringify(r).includes("tok")); });
 await test("sixth sign-in attempt in a minute is blocked", async () => { let last; for (let i = 0; i < 7; i++) last = await hit(authUrl, { method: "POST", body: new URLSearchParams({ password: "no" }) }); assert.equal(last.status, 429); });
 console.log(`\n${passed} passed`); await mf.dispose();

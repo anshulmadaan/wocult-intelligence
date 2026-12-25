@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
-import { desk, PEOPLE, SECTIONS, WAITING, ago, contentHash, pitchEmail, draftEmail } from "./desk.js";
+import { desk, PEOPLE, SECTIONS, WAITING, ago, contentHash, pitchEmail, draftEmail, noteEmail } from "./desk.js";
 
 const now = () => new Date().toISOString();
 const ist = (t) => t && new Date(Date.parse(t) + 330 * 60000).toISOString().slice(0, 16).replace("T", " ");
@@ -23,7 +23,7 @@ export function deskTools(env, read, write) {
   write("desk_send_pitches", "Email story ideas", "Email all of a scan's story ideas to the two editors (Anshul and Divya) in one call, which sends one email, with Draft it, Work on it and Pass buttons. Give id and claim to send a sharper version of an idea they asked to work on.", {
     pitches: z.array(z.object({
       id: z.number().int().positive().optional(), claim, section: z.enum(SECTIONS), kind: z.enum(["brief", "editorial"]), title: z.string().min(8).max(200),
-      angle: z.string().min(30).max(900).describe("The story and why it matters, in plain English"), source_name: z.string().min(2).max(200), source_url: z.string().max(1000),
+      angle: z.string().min(30).max(900).describe("The story and why it matters, in plain English. Two or three short paragraphs separated by blank lines"), source_name: z.string().min(2).max(200), source_url: z.string().max(1000),
       story_time: z.string().max(60).describe("When the story broke, Indian time"), recommended: z.boolean().default(false), needs_ajay: z.boolean().default(false)
     }).strict()).min(1).max(8), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
@@ -64,7 +64,7 @@ export function deskTools(env, read, write) {
   write("desk_send_draft", "Email a draft", "Email a finished draft to the editors. First create or update the story as a DRAFT in Webflow with its picture; the email shows exactly what is saved there. Only an editor's 6-digit code can publish it.", {
     id: z.number().int().positive(), claim, collection: z.enum(["news", "posts"]), webflow_item_id: z.string().regex(/^[a-f0-9]{24}$/),
     sources: z.array(z.object({ name: z.string().min(2).max(200), url: z.string().max(1000) }).strict()).min(1).max(20),
-    note: z.string().max(1200).default("").describe("What changed, or what the editors should check"), needs_ajay: z.boolean().default(false), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
+    note: z.string().max(1200).default("").describe("What changed, or what the editors should check. Short paragraphs separated by blank lines; each list item on its own line starting with -"), needs_ajay: z.boolean().default(false), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
     const d = await open(), s = await d.story(a.id); need(s, "There is no story with that number.");
     need(!["published", "publishing", "publish_failed"].includes(s.status), "This story has already gone to publishing.");
@@ -81,12 +81,11 @@ export function deskTools(env, read, write) {
     return { id: s.id, version: row.version, email: await d.mail(`[Wocult #${s.id} v${row.version}] ${f.name}`, (who) => draftEmail(d, row, f, who, reply), a.only_to ? [a.only_to] : undefined) };
   });
 
-  write("desk_send_note", "Tell the editors about a problem", "Email the editors when a story cannot be drafted as asked, for example because the source does not hold up. The story goes on hold and they decide.", { id: z.number().int().positive(), claim, message: z.string().min(10).max(2000) }, async (a) => {
+  write("desk_send_note", "Tell the editors about a problem", "Email the editors when a story cannot be drafted as asked, for example because the source does not hold up. The story goes on hold and they decide.", { id: z.number().int().positive(), claim, message: z.string().min(10).max(2000).describe("Plain English for a busy editor. First line: the problem in one sentence. Then short paragraphs separated by blank lines, and lists with each item on its own line starting with - or 1. End with what they can do.") }, async (a) => {
     const d = await open(), s = await d.story(a.id); need(s, "There is no story with that number."); held(s, a.claim);
     need(["draft_requested", "work_requested", "changes_requested"].includes(s.status), "This story is not being worked on.");
     await d.q("UPDATE stories SET status='pitched', claimed_at=NULL, updated_at=? WHERE id=?", now(), s.id).run(); await d.log(s.id, "claude", "desk_note", a.message);
-    const row = { ...s, angle: a.message, recommended: 0 };
-    return { email: await d.mail(`[Wocult #${s.id} v0] Problem with: ${s.title}`, (who) => pitchEmail(d, [row], who)) };
+    return { email: await d.mail(`[Wocult #${s.id} v0] Not drafted yet: ${s.title}`, (who) => noteEmail(d, s, a.message, who)) };
   });
 
   read("desk_list", "List desk stories", "Every story the desk has pitched, with its section, answer and link. Use it to keep the Pitch log up to date and avoid repeats.", { days: z.number().int().min(1).max(120).default(30) }, async (a) => {
