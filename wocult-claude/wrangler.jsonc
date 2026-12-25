@@ -16,6 +16,7 @@
   "triggers": { "crons": ["* * * * *"] },
   "vars": {
     "FIREBASE_PROJECT_ID": "wocult-tasks",
+    "BUFFER_FIRST_COMMENT": "on",
     "WEBFLOW_NEWS_COLLECTION_ID": "6a4d6ad32871d46ed1edc6a4",
     "WEBFLOW_POSTS_COLLECTION_ID": "695be252bae2cf37c3a4b17b",
     "NEWS_TRACKER_API": "https://script.google.com/macros/s/AKfycbx0jptMFVvxkqzxzPLjh0buzWyeILTS_D8gcKWciLVmUhd2AdQ9CIWvfyGYbXcZH-Dx/exec?key=wocult-news-tracker-2026"
