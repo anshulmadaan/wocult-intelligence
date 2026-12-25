@@ -4,6 +4,7 @@ import { desk, PEOPLE, SECTIONS, WAITING, ago, contentHash, pitchEmail, draftEma
 
 const now = () => new Date().toISOString();
 const ist = (t) => t && new Date(Date.parse(t) + 330 * 60000).toISOString().slice(0, 16).replace("T", " ");
+const emailTime = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date());
 const claim = z.string().max(60).optional().describe("The claim value desk_queue returned for this story");
 
 export function deskTools(env, read, write) {
@@ -18,7 +19,7 @@ export function deskTools(env, read, write) {
     return { mail_send: m.can_send, mail_read: m.can_read, mail_error: m.error || null, inbox_error: (await d.meta("inbox_error")) || null, claude_start_ready: Boolean(env.DESK_FIRE_URL && env.DESK_FIRE_TOKEN), last_start_result: (await d.meta("last_wake_status")) || null, publish_code_ready: /^\d{6}$/.test(String(env.DESK_CODE || "").trim()), webflow };
   });
 
-  write("desk_send_pitches", "Email story ideas", "Email story ideas to the two editors (Anshul and Divya) with Draft it, Work on it and Pass buttons. Give id and claim to send a sharper version of an idea they asked to work on.", {
+  write("desk_send_pitches", "Email story ideas", "Email all of a scan's story ideas to the two editors (Anshul and Divya) in one call, which sends one email, with Draft it, Work on it and Pass buttons. Give id and claim to send a sharper version of an idea they asked to work on.", {
     pitches: z.array(z.object({
       id: z.number().int().positive().optional(), claim, section: z.enum(SECTIONS), kind: z.enum(["brief", "editorial"]), title: z.string().min(8).max(200),
       angle: z.string().min(30).max(900).describe("The story and why it matters, in plain English"), source_name: z.string().min(2).max(200), source_url: z.string().max(1000),
@@ -26,6 +27,11 @@ export function deskTools(env, read, write) {
     }).strict()).min(1).max(8), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
     const d = await open(), out = [];
+    // One scan is one email. Sharper versions of ideas an editor asked us to work on may go at any time.
+    if (a.pitches.some((p) => !p.id)) {
+      const last = await d.q("SELECT created_at FROM stories WHERE created_at > ? LIMIT 1", ago(60)).first();
+      need(!last, "This scan's ideas email has already gone out. Keep any further ideas for the next scan and send them all in one call.");
+    }
     for (const p of a.pitches) {
       need(httpUrl(p.source_url), `The source link for "${p.title}" must be a full web address.`);
       if (p.id) { const s = await d.story(p.id); need(s && ["work_requested", "pitched"].includes(s.status), `Idea ${p.id} is not waiting for more work.`); held(s, p.claim); }
@@ -40,7 +46,7 @@ export function deskTools(env, read, write) {
       await d.log(row.id, "claude", p.id ? "pitched_again" : "pitched"); out.push(row);
     }
     out.sort((x, y) => y.recommended - x.recommended);
-    const subject = out.length === 1 ? `[Wocult #${out[0].id} v0] ${out[0].title}` : `Wocult story ideas: ${out[0].title}, and ${out.length - 1} more`;
+    const subject = out.length === 1 ? `[Wocult #${out[0].id} v0] ${out[0].title}` : `Wocult story ideas: ${emailTime()} (${out.length} ideas)`;
     return { ids: out.map((s) => ({ id: s.id, title: s.title })), email: await d.mail(subject, (who) => pitchEmail(d, out, who), a.only_to ? [a.only_to] : undefined) };
   });
 
