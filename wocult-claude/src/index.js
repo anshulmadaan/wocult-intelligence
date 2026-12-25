@@ -1,6 +1,7 @@
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createServer } from "./tools.js";
+import { desk, deskSite } from "./desk.js";
 import { escapeHtml, sameSecret } from "./lib.js";
 
 const RESOURCE = "https://wocult-claude.anmadaan.workers.dev/mcp";
@@ -9,12 +10,13 @@ const CALLBACKS = ["https://claude.ai/api/mcp/auth_callback", "https://claude.co
 const page = (body, status = 200) => new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wocult for Claude</title><style>body{font:16px/1.5 system-ui,sans-serif;background:#FAF7F2;color:#2E2E30;display:grid;place-items:center;min-height:100vh;margin:0}main{max-width:380px;padding:24px}h1{font-size:24px}label{display:block;font-weight:600;margin:20px 0 6px}input{width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid #7A756E;border-radius:6px}button{margin-top:16px;width:100%;padding:12px;font:inherit;font-weight:600;background:#FFC500;color:#2E2E30;border:0;border-radius:6px;cursor:pointer}.error{color:#A32020}</style><main>${body}</main></html>`, {
   status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" }
 });
-const form = (error = "") => page(`<h1>Connect Claude to Wocult Intelligence</h1><p>Claude will be able to read the editorial system and save drafts and calendar entries. It cannot publish live.</p>${error && `<p class="error" role="alert">${escapeHtml(error)}</p>`}<form method="post"><label for="p">Sign-in password</label><input id="p" name="password" type="password" autocomplete="current-password" required autofocus><button>Connect</button></form>`, error ? 401 : 200);
+const form = (error = "") => page(`<h1>Connect Claude to Wocult Intelligence</h1><p>Claude will be able to read the editorial system and save drafts and calendar entries. It can email ideas and drafts to the two editors. It cannot publish: that takes their 6-digit code.</p>${error && `<p class="error" role="alert">${escapeHtml(error)}</p>`}<form method="post"><label for="p">Sign-in password</label><input id="p" name="password" type="password" autocomplete="current-password" required autofocus><button>Connect</button></form>`, error ? 401 : 200);
 
 const site = {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/") return page("<h1>Wocult for Claude</h1><p>This is a private connector.</p>");
+    if (url.pathname.startsWith("/desk/")) return deskSite(request, env);
     if (url.pathname !== "/authorize") return new Response("Not found", { status: 404 });
     if (!["GET", "POST"].includes(request.method)) return new Response("Method not allowed", { status: 405 });
     if (String(env.ACCESS_PASSWORD || "").length < 20) return page("<h1>Setup is not finished</h1><p>Add an ACCESS_PASSWORD secret of at least 20 characters.</p>", 503);
@@ -39,7 +41,7 @@ const api = {
   }
 };
 
-export default new OAuthProvider({
+const provider = new OAuthProvider({
   apiRoute: "/mcp", apiHandler: api, defaultHandler: site,
   authorizeEndpoint: "/authorize", tokenEndpoint: "/token", clientRegistrationEndpoint: "/register",
   scopesSupported: ["wocult"], requiredScopes: ["wocult"],
@@ -50,3 +52,9 @@ export default new OAuthProvider({
     if (!Array.isArray(uris) || !uris.length || !uris.every((u) => CALLBACKS.includes(u))) return { code: "invalid_redirect_uri", description: "Only Claude can connect here." };
   }
 });
+
+export default {
+  fetch: (request, env, ctx) => provider.fetch(request, env, ctx),
+  // Every minute: read new replies to desk emails, and restart anything left waiting.
+  scheduled: (event, env, ctx) => ctx.waitUntil(desk(env).tick())
+};

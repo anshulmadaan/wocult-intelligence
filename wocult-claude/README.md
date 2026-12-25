@@ -1,6 +1,6 @@
 # wocult-claude
 
-A private connector that lets Claude work in Wocult Intelligence. It is separate from `wocult-news-proxy` and does not change it. It cannot publish live, change staff access or delete stories.
+A private connector that lets Claude work in Wocult Intelligence. It is separate from `wocult-news-proxy`. Claude's tools cannot publish live, change staff access or delete stories.
 
 ## Set up
 
@@ -18,6 +18,18 @@ A private connector that lets Claude work in Wocult Intelligence. It is separate
 3. In Claude, add a custom connector with the address `https://wocult-claude.anmadaan.workers.dev/mcp`, then sign in with `ACCESS_PASSWORD`.
 
 4. In the connector's tool permissions, leave these five on "ask": `create_webflow_draft`, `decide_brief`, `review_guest_story`, `manage_comment`, `manage_unsent`.
+
+## Editorial desk
+
+Ideas and drafts are emailed from studio@wocult.com to the two editors, through the private `DeskMail` entrypoint of `wocult-news-proxy`. Their choices are kept in the D1 database `wocult-desk`. A story is published only by this Worker, only after an editor gives the 6-digit code, and only if the Webflow draft still matches the version that was emailed.
+
+| Secret | Value |
+|---|---|
+| `DESK_LINK_KEY` | random, signs the links in the emails |
+| `DESK_CODE` | the 6-digit publish code, known only to the editors |
+| `DESK_FIRE_URL`, `DESK_FIRE_TOKEN` | from the scheduled task's API trigger, so a click starts Claude at once |
+
+Reading replies needs the Microsoft Graph application permission `Mail.Read`, limited to studio@wocult.com. To stop the desk, delete `DESK_CODE` (no publishing) or `DESK_LINK_KEY` (no links).
 
 ## Turn it off
 

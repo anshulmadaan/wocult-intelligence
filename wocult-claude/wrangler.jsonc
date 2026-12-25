@@ -9,6 +9,9 @@
   "observability": { "enabled": true },
   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "67e099b29dc44c8f866c02af7a1daf0c" }],
   "ratelimits": [{ "name": "LOGIN_LIMITER", "namespace_id": "7301", "simple": { "limit": 5, "period": 60 } }],
+  "d1_databases": [{ "binding": "DESK_DB", "database_name": "wocult-desk", "database_id": "3a7a765d-05b2-4f37-9b47-2a0315fe08df" }],
+  "services": [{ "binding": "DESK_MAIL", "service": "wocult-news-proxy", "entrypoint": "DeskMail" }],
+  "triggers": { "crons": ["* * * * *"] },
   "vars": {
     "FIREBASE_PROJECT_ID": "wocult-tasks",
     "WEBFLOW_NEWS_COLLECTION_ID": "6a4d6ad32871d46ed1edc6a4",
@@ -16,5 +19,6 @@
     "NEWS_TRACKER_API": "https://script.google.com/macros/s/AKfycbx0jptMFVvxkqzxzPLjh0buzWyeILTS_D8gcKWciLVmUhd2AdQ9CIWvfyGYbXcZH-Dx/exec?key=wocult-news-tracker-2026"
   }
   // Secrets, added in the Cloudflare dashboard and never in this file:
-  // FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, WEBFLOW_TOKEN, ACCESS_PASSWORD (20+ characters)
+  // FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, WEBFLOW_TOKEN, ACCESS_PASSWORD (20+ characters),
+  // DESK_LINK_KEY, DESK_CODE (6 digits), DESK_FIRE_URL, DESK_FIRE_TOKEN
 }

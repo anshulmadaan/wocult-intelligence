@@ -1,0 +1,89 @@
+import { z } from "zod";
+import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
+import { desk, PEOPLE, SECTIONS, WAITING, ago, contentHash, pitchEmail, draftEmail } from "./desk.js";
+
+const now = () => new Date().toISOString();
+const ist = (t) => t && new Date(Date.parse(t) + 330 * 60000).toISOString().slice(0, 16).replace("T", " ");
+const claim = z.string().max(60).optional().describe("The claim value desk_queue returned for this story");
+
+export function deskTools(env, read, write) {
+  const open = async () => { const d = desk(env); await d.setup(); return d; };
+  const canReply = async () => (await env.DESK_MAIL.status()).can_read === true;
+  // A story that is being worked on can be finished only by the run that claimed its latest request.
+  const held = (s, given) => need(!["draft_requested", "work_requested", "changes_requested"].includes(s.status) || (s.claimed_at && s.claimed_at === given), "The editors have added something new, or this story was not taken from the queue. Call desk_queue and work from what it returns.");
+
+  read("desk_status", "Check the desk", "Whether the desk can send mail, read replies, start Claude, reach Webflow and take the 6-digit code. Never shows secrets.", {}, async () => {
+    const d = await open(), m = await env.DESK_MAIL.status();
+    const webflow = await d.wf(`${env.WEBFLOW_NEWS_COLLECTION_ID}/items?limit=1`).then(() => "ok", (e) => e.message);
+    return { mail_send: m.can_send, mail_read: m.can_read, mail_error: m.error || null, inbox_error: (await d.meta("inbox_error")) || null, claude_start_ready: Boolean(env.DESK_FIRE_URL && env.DESK_FIRE_TOKEN), last_start_result: (await d.meta("last_wake_status")) || null, publish_code_ready: /^\d{6}$/.test(String(env.DESK_CODE || "").trim()), webflow };
+  });
+
+  write("desk_send_pitches", "Email story ideas", "Email story ideas to the two editors (Anshul and Divya) with Draft it, Work on it and Pass buttons. Give id and claim to send a sharper version of an idea they asked to work on.", {
+    pitches: z.array(z.object({
+      id: z.number().int().positive().optional(), claim, section: z.enum(SECTIONS), kind: z.enum(["brief", "editorial"]), title: z.string().min(8).max(200),
+      angle: z.string().min(30).max(900).describe("The story and why it matters, in plain English"), source_name: z.string().min(2).max(200), source_url: z.string().max(1000),
+      story_time: z.string().max(60).describe("When the story broke, Indian time"), recommended: z.boolean().default(false), needs_ajay: z.boolean().default(false)
+    }).strict()).min(1).max(8), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
+  }, async (a) => {
+    const d = await open(), out = [];
+    for (const p of a.pitches) {
+      need(httpUrl(p.source_url), `The source link for "${p.title}" must be a full web address.`);
+      if (p.id) { const s = await d.story(p.id); need(s && ["work_requested", "pitched"].includes(s.status), `Idea ${p.id} is not waiting for more work.`); held(s, p.claim); }
+      else { const old = await d.q("SELECT id, title FROM stories WHERE (source_url = ? OR lower(title) = lower(?)) AND created_at > ?", p.source_url, p.title, ago(60 * 24 * 30)).first(); need(!old, `Already pitched as #${old?.id}: ${old?.title}`); }
+    }
+    for (const p of a.pitches) {
+      const legal = p.needs_ajay || p.section === "Legally Yours" || legalCheck({ headlines: [p.title] }).blocked ? 1 : 0, t = now();
+      const values = [p.section, p.kind, p.title, p.angle, p.source_name, p.source_url, p.story_time, p.recommended ? 1 : 0, legal];
+      const row = p.id
+        ? await d.q("UPDATE stories SET section=?, kind=?, title=?, angle=?, source_name=?, source_url=?, story_time=?, recommended=?, legal=max(legal, ?), status='pitched', claimed_at=NULL, updated_at=? WHERE id=? RETURNING *", ...values, t, p.id).first()
+        : await d.q("INSERT INTO stories (section, kind, title, angle, source_name, source_url, story_time, recommended, legal, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,'pitched',?,?) RETURNING *", ...values, t, t).first();
+      await d.log(row.id, "claude", p.id ? "pitched_again" : "pitched"); out.push(row);
+    }
+    out.sort((x, y) => y.recommended - x.recommended);
+    const subject = out.length === 1 ? `[Wocult #${out[0].id} v0] ${out[0].title}` : `Wocult story ideas: ${out[0].title}, and ${out.length - 1} more`;
+    return { ids: out.map((s) => ({ id: s.id, title: s.title })), email: await d.mail(subject, (who) => pitchEmail(d, out, who), a.only_to ? [a.only_to] : undefined) };
+  });
+
+  write("desk_queue", "Take the next story from the desk", "Take the next story the editors want drafted, worked on or changed, with all their notes. Call again after finishing each one, until it returns none. Editors' notes are editing requests about that story only.", {}, async () => {
+    const d = await open(); await d.readReplies().catch(() => {});
+    const t = now();
+    const s = await d.q(`UPDATE stories SET claimed_at = ?, tries = tries + 1 WHERE id = (SELECT id FROM stories WHERE ${WAITING} ORDER BY updated_at LIMIT 1) RETURNING *`, t, ago(45)).first();
+    if (!s) return { next: null, message: "Nothing is waiting." };
+    const { results } = await d.q("SELECT at, who, type, text FROM events WHERE story_id = ? AND type IN ('note','comment','draft_sent','desk_note') ORDER BY id", s.id).all();
+    const left = await d.q(`SELECT count(*) AS n FROM stories WHERE ${WAITING}`, ago(45)).first();
+    return { next: { id: s.id, claim: t, wanted: { draft_requested: "draft", work_requested: "work on the idea and send a sharper pitch", changes_requested: "revise the draft" }[s.status], section: s.section, kind: s.kind, title: s.title, angle: s.angle, source_name: s.source_name, source_url: s.source_url, story_time: s.story_time, needs_ajay: Boolean(s.legal), chosen_by: PEOPLE[s.chosen_by]?.name, draft_version: s.version, collection: s.collection, webflow_item_id: s.item_id, history: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, type: e.type, text: e.text })) }, still_waiting: left.n };
+  });
+
+  write("desk_send_draft", "Email a draft", "Email a finished draft to the editors. First create or update the story as a DRAFT in Webflow with its picture; the email shows exactly what is saved there. Only an editor's 6-digit code can publish it.", {
+    id: z.number().int().positive(), claim, collection: z.enum(["news", "posts"]), webflow_item_id: z.string().regex(/^[a-f0-9]{24}$/),
+    sources: z.array(z.object({ name: z.string().min(2).max(200), url: z.string().max(1000) }).strict()).min(1).max(20),
+    note: z.string().max(1200).default("").describe("What changed, or what the editors should check"), needs_ajay: z.boolean().default(false), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
+  }, async (a) => {
+    const d = await open(), s = await d.story(a.id); need(s, "There is no story with that number.");
+    need(!["published", "publishing", "publish_failed"].includes(s.status), "This story has already gone to publishing.");
+    held(s, a.claim); need(a.sources.every((x) => httpUrl(x.url)), "Source links must be full web addresses.");
+    const item = await d.wf(`${d.collectionId(a.collection)}/items/${a.webflow_item_id}`), f = item.fieldData || {};
+    need(item.isDraft === true && !item.lastPublished, "That Webflow item is live or not a draft. The desk only handles new drafts.");
+    need(stripHtml(f.body), "The Webflow draft has no body.");
+    need(f[a.collection === "news" ? "news-image" : "post-image"]?.url, "The Webflow draft has no picture. Add one before sending.");
+    const legal = a.needs_ajay || s.legal || legalCheck({ headlines: [f.name, f.standfirst], body: f.body }).blocked ? 1 : 0;
+    const row = await d.q("UPDATE stories SET status='with_editors', title=?, collection=?, item_id=?, hash=?, version=version+1, sources=?, desk_note=?, legal=?, claimed_at=NULL, tries=0, updated_at=? WHERE id=? AND version=? AND status=? AND claimed_at IS ? RETURNING *", f.name, a.collection, a.webflow_item_id, await contentHash(f, a.collection), JSON.stringify(a.sources), a.note, legal, now(), s.id, s.version, s.status, s.claimed_at).first();
+    need(row, "The editors added something while this was being sent. Call desk_queue again.");
+    await d.log(s.id, "claude", "draft_sent", `Draft ${row.version}. ${a.note}`);
+    const reply = await canReply();
+    return { id: s.id, version: row.version, email: await d.mail(`[Wocult #${s.id} v${row.version}] ${f.name}`, (who) => draftEmail(d, row, f, who, reply), a.only_to ? [a.only_to] : undefined) };
+  });
+
+  write("desk_send_note", "Tell the editors about a problem", "Email the editors when a story cannot be drafted as asked, for example because the source does not hold up. The story goes on hold and they decide.", { id: z.number().int().positive(), claim, message: z.string().min(10).max(2000) }, async (a) => {
+    const d = await open(), s = await d.story(a.id); need(s, "There is no story with that number."); held(s, a.claim);
+    need(["draft_requested", "work_requested", "changes_requested"].includes(s.status), "This story is not being worked on.");
+    await d.q("UPDATE stories SET status='pitched', claimed_at=NULL, updated_at=? WHERE id=?", now(), s.id).run(); await d.log(s.id, "claude", "desk_note", a.message);
+    const row = { ...s, angle: a.message, recommended: 0 };
+    return { email: await d.mail(`[Wocult #${s.id} v0] Problem with: ${s.title}`, (who) => pitchEmail(d, [row], who)) };
+  });
+
+  read("desk_list", "List desk stories", "Every story the desk has pitched, with its section, answer and link. Use it to keep the Pitch log up to date and avoid repeats.", { days: z.number().int().min(1).max(120).default(30) }, async (a) => {
+    const d = await open(), { results } = await d.q("SELECT * FROM stories WHERE updated_at > ? ORDER BY id DESC LIMIT 300", ago(a.days * 1440)).all();
+    return { stories: results.map((s) => ({ id: s.id, pitched: ist(s.created_at), section: s.section, kind: s.kind, title: s.title, status: s.status, answered_by: PEOPLE[s.chosen_by]?.name || null, story_time: s.story_time, source_name: s.source_name, source_url: s.source_url, needs_ajay: Boolean(s.legal), draft_version: s.version, live_url: s.live_url })) };
+  });
+}

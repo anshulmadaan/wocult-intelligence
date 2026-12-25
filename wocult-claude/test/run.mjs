@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 const PASSWORD = "test-password-that-is-long-enough";
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
 const docs = new Map(), wfItems = [], outside = [];
+const sent = [], fires = [], deskItems = new Map(); let inbox = { ok: true, messages: [] }, publishWorks = true;
 let clock = 1, webflowMode = "ok", trackerRows = 0;
 const S = (v) => v === null ? { nullValue: null } : typeof v === "string" ? { stringValue: v } : typeof v === "number" ? { integerValue: String(v) } : typeof v === "boolean" ? { booleanValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(S) } } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, S(x)])) } };
 const U = (v) => "mapValue" in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, U(x)])) : "arrayValue" in v ? (v.arrayValue.values || []).map(U) : "integerValue" in v ? Number(v.integerValue) : Object.values(v)[0];
@@ -22,6 +23,18 @@ async function outbound(req) {
     const now = new Date(Date.now() + 330 * 60000);
     const items = Array.from({ length: trackerRows || 3 }, (_, i) => { const d = new Date(now - i * 60000); return { dateFound: `${d.toISOString().slice(0, 10)} ${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, "0")}`, source: "x.com", headline: i === 1 ? "Repeat story" : i === 2 ? "Repeat  Story!" : `Story ${i} with "}," inside`, link: "https://x.com", theme: "AI at Work", priority: "P1 today", status: "New", whyItMatters: "y".repeat(100) }; });
     return json({ ok: true, items });
+  }
+  if (url.host === "mail.test") {
+    if (url.pathname === "/send") { const m = await req.json(); sent.push(m); return json({ ok: true }); }
+    if (url.pathname === "/inbox") return json(inbox);
+    return json({ ok: true, can_send: true, can_read: true });
+  }
+  if (url.host === "api.anthropic.com") { fires.push({ body: await req.json(), beta: req.headers.get("anthropic-beta") }); return json({}, 200); }
+  if (url.host === "api.webflow.com" && deskItems.size) {
+    const id = url.pathname.split("/")[5];
+    if (id === "publish") { const { itemIds } = await req.json(); for (const i of itemIds) deskItems.get(i).lastPublished = "now"; return json({ publishedItemIds: publishWorks ? itemIds : [] }, 202); }
+    if (deskItems.has(id)) { const i = deskItems.get(id); if (req.method === "PATCH") { const b = await req.json(); i.isDraft = b.isDraft; Object.assign(i.fieldData, b.fieldData); } return json(i); }
+    if (req.method === "GET" && !url.searchParams.get("slug")) return json({ items: [] });
   }
   if (url.host === "api.webflow.com") {
     if (req.method === "GET") return json({ items: wfItems.filter((i) => i.fieldData.slug === url.searchParams.get("slug")) });
@@ -55,8 +68,14 @@ async function outbound(req) {
   return d ? json({ name: p, ...d }) : json({ error: { status: "NOT_FOUND" } }, 404);
 }
 
-const mf = new Miniflare({ modules: [{ type: "ESModule", path: "index.js", contents: readFileSync("dist/index.js", "utf8") }], compatibilityDate: "2026-04-26", kvNamespaces: ["OAUTH_KV"], ratelimits: { LOGIN_LIMITER: { namespace_id: "7301", simple: { limit: 5, period: 60 } } }, outboundService: outbound,
-  bindings: { FIREBASE_PROJECT_ID: "wocult-tasks", FIREBASE_CLIENT_EMAIL: "a@b.c", FIREBASE_PRIVATE_KEY: privateKey.replace(/\n/g, "\\n"), WEBFLOW_TOKEN: "w", ACCESS_PASSWORD: PASSWORD, WEBFLOW_NEWS_COLLECTION_ID: "news", WEBFLOW_POSTS_COLLECTION_ID: "posts", NEWS_TRACKER_API: "https://script.google.com/x" } });
+const CODE = "735194";
+const mailStub = `import { WorkerEntrypoint } from "cloudflare:workers";
+const go = async (p, b) => (await fetch("https://mail.test/" + p, { method: "POST", body: JSON.stringify(b ?? {}) })).json();
+export class DeskMail extends WorkerEntrypoint { send(m) { return go("send", m); } inbox(s) { return go("inbox", s); } status() { return go("status"); } }
+export default { fetch: () => new Response("x") };`;
+const mf = new Miniflare({ workers: [{ name: "wocult-claude", d1Databases: { DESK_DB: "desk" }, serviceBindings: { DESK_MAIL: { name: "mail", entrypoint: "DeskMail" } }, modules: [{ type: "ESModule", path: "index.js", contents: readFileSync("dist/index.js", "utf8") }], compatibilityDate: "2026-04-26", kvNamespaces: ["OAUTH_KV"], ratelimits: { LOGIN_LIMITER: { namespace_id: "7301", simple: { limit: 5, period: 60 } } }, outboundService: outbound,
+  bindings: { FIREBASE_PROJECT_ID: "wocult-tasks", FIREBASE_CLIENT_EMAIL: "a@b.c", FIREBASE_PRIVATE_KEY: privateKey.replace(/\n/g, "\\n"), WEBFLOW_TOKEN: "w", ACCESS_PASSWORD: PASSWORD, WEBFLOW_NEWS_COLLECTION_ID: "news", WEBFLOW_POSTS_COLLECTION_ID: "posts", NEWS_TRACKER_API: "https://script.google.com/x", DESK_LINK_KEY: "k".repeat(40), DESK_CODE: CODE, DESK_FIRE_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire", DESK_FIRE_TOKEN: "tok" } },
+  { name: "mail", compatibilityDate: "2026-04-26", modules: [{ type: "ESModule", path: "m.js", contents: mailStub }], outboundService: outbound }] });
 const BASE = "https://wocult-claude.anmadaan.workers.dev";
 const hit = (path, init = {}) => mf.dispatchFetch(BASE + path, { redirect: "manual", ...init });
 let passed = 0;
@@ -116,5 +135,36 @@ await test("path tricks and extra arguments are refused", async () => { assert.m
 await test("interview hides the guest's email", async () => { put("interview_sessions/INT-1", { interviewTitle: "T", guestEmail: "g@x.y", guestLink: "l", questions: [{ id: "q1", question: "Why?" }], updatedAt: "2026-12-24T00:00:00Z" }); const r = await call("get_interview", { interview_id: "INT-1" }); assert.equal(r.questions[0].question, "Why?"); assert.ok(!r.guestEmail && !r.guestLink); });
 await test("every remaining list tool answers", async () => { for (const [n, a] of [["get_editorial_brief", {}], ["list_briefs", {}], ["list_stories", {}], ["list_interviews", {}], ["list_unsent", {}], ["get_brief", { brief_id: "b1" }]]) { const r = await call(n, a); assert.ok(!r.error, n + ": " + r.error); } });
 await test("never contacted a publish address or your existing Worker", () => { assert.ok(!outside.some((u) => /publish|\/live|news-proxy|staff_access/.test(u))); assert.ok(wfItems.every((i) => i.isDraft)); });
+// The editorial desk
+const links = (html, part) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]).filter((u) => u.includes(part)).map((u) => new URL(u).pathname);
+const post = (path, fields = {}) => hit(path, { method: "POST", body: new URLSearchParams(fields) });
+const tick = async () => { const w = await mf.getWorker("wocult-claude"); await w.scheduled({ cron: "* * * * *" }); };
+const ITEM = "a".repeat(24), ITEM2 = "b".repeat(24);
+const wfDraft = (id, name = "US rule may cut a tax refund") => deskItems.set(id, { id, isDraft: true, lastPublished: null, fieldData: { name, slug: "us-rule", standfirst: "What it means for families.", body: "<p>Body text here.</p>", "news-image": { fileId: "f", url: "https://cdn.x/i.jpg", alt: "A form" }, "published-date": "2026-01-01T00:00:00.000Z" } });
+const pitch = (o = {}) => ({ section: "News brief", kind: "brief", title: "US rule may cut a tax refund", angle: "A new rule changes who can receive part of four tax credits next year.", source_name: "Federal Register", source_url: "https://example.org/rule", story_time: "23 Dec, 8 pm", ...o });
+const reply = (story, version, text, o = {}) => { inbox = { ok: true, last: new Date().toISOString(), complete: true, messages: [{ id: "m" + Math.random(), from: "ash@wocult.com", story, version, trusted: true, text, ...o }] }; };
+const statusOf = async (id) => (await call("desk_list")).stories.find((x) => x.id === id).status;
+let P1, draftLink, before;
+await test("desk: ideas reach both editors, repeats are refused", async () => { const r = await call("desk_send_pitches", { pitches: [pitch(), pitch({ title: "Second idea for the desk", source_url: "https://example.org/two" })] }); assert.equal(r.ids?.length, 2, JSON.stringify(r)); P1 = r.ids.find((x) => x.title.startsWith("US")).id; assert.deepEqual(sent.map((m) => m.to), ["ash@wocult.com", "divya@wocult.com"]); assert.match((await call("desk_send_pitches", { pitches: [pitch()] })).error, /Already pitched/); });
+await test("desk: opening a link alone changes nothing; the page's own post does, once", async () => { const l = links(sent[0].html, `/pick/${P1}/draft`)[0]; const g = await hit(l); assert.match(await g.text(), /submit\(\)/); assert.equal(await statusOf(P1), "pitched"); assert.match(await (await post(l)).text(), /Drafting starts now/); assert.equal(await statusOf(P1), "draft_requested"); assert.equal(fires.length, 1); assert.equal(fires[0].body.text, "queue"); assert.match(await (await post(links(sent[1].html, `/pick/${P1}/pass`)[0])).text(), /Anshul asked for a draft/); assert.equal(await statusOf(P1), "draft_requested"); });
+await test("desk: altered links are refused", async () => { const l = links(sent[0].html, `/pick/${P1}/draft`)[0]; assert.equal((await post(l.replace("/draft/", "/pass/"))).status, 404); assert.equal((await post(l.slice(0, -1))).status, 404); });
+await test("desk: queue hands a story to one run only", async () => { const a = await call("desk_queue"), b = await call("desk_queue"); assert.equal(a.next.id, P1); assert.equal(b.next, null); before = a.next.claim; assert.match((await call("desk_send_draft", { id: P1, collection: "news", webflow_item_id: ITEM, sources: [{ name: "FR", url: "https://e.org" }] })).error, /desk_queue/); });
+const sendDraft = (claim, o = {}) => call("desk_send_draft", { id: P1, claim, collection: "news", webflow_item_id: ITEM, sources: [{ name: "Federal Register", url: "https://example.org/rule" }], ...o });
+await test("desk: draft email shows the Webflow copy, picture and sources, never the code", async () => { wfDraft(ITEM); sent.length = 0; const r = await sendDraft(before); assert.equal(r.version, 1, JSON.stringify(r)); assert.match(sent[0].subject, /^\[Wocult #\d+ v1\]/); for (const t of ["Body text here", "cdn.x/i.jpg", "Federal Register", "reply with your 6-digit code"]) assert.ok(sent[0].html.includes(t), t); assert.ok(!sent[0].html.includes(CODE)); draftLink = links(sent[0].html, "/desk/draft/")[0]; });
+await test("desk: comments by reply start a revision, handled once", async () => { reply(P1, 1, "Please shorten the second paragraph."); await tick(); await tick(); assert.equal(await statusOf(P1), "changes_requested"); const n = await call("desk_queue"); assert.equal(n.next.history.filter((h) => h.type === "comment").length, 1); assert.match(n.next.history.at(-1).text, /shorten/); reply(P1, 1, "One more thing."); await tick(); assert.match((await sendDraft(n.next.claim)).error, /desk_queue/); inbox = { ok: true, messages: [] }; const m = await call("desk_queue"); assert.equal((await sendDraft(m.next.claim)).version, 2); });
+await test("desk: old drafts, forged senders and wrong codes do not publish", async () => { assert.match(await (await post(draftLink, { code: CODE })).text(), /newer draft/); reply(P1, 1, CODE); await tick(); reply(P1, 2, CODE, { trusted: false }); await tick(); reply(P1, 2, "111111"); await tick(); assert.equal(await statusOf(P1), "with_editors"); assert.ok(!deskItems.get(ITEM).lastPublished); });
+await test("desk: code plus a change request holds publication and hides the code", async () => { reply(P1, 2, CODE + "\nBut change the headline first"); await tick(); assert.equal(await statusOf(P1), "changes_requested"); const n = await call("desk_queue"); assert.ok(!JSON.stringify(n).includes(CODE)); assert.equal((await sendDraft(n.next.claim)).version, 3); });
+await test("desk: an edit in Webflow after the email blocks publishing", async () => { deskItems.get(ITEM).fieldData.name = "Changed"; reply(P1, 3, CODE); await tick(); assert.equal(await statusOf(P1), "with_editors"); assert.ok(!deskItems.get(ITEM).lastPublished); wfDraft(ITEM); });
+await test("desk: the right code publishes that one item with today's date", async () => { sent.length = 0; reply(P1, 3, "Approved, " + CODE + "\n\nAnshul Madan\nCo-founder, Wocult"); await tick(); inbox = { ok: true, messages: [] }; assert.equal(await statusOf(P1), "published"); const i = deskItems.get(ITEM); assert.ok(i.lastPublished && i.isDraft === false); assert.ok(Date.now() - Date.parse(i.fieldData["published-iso"]) < 60000); assert.equal(i.fieldData["published-iso"], i.fieldData["published-date"]); assert.match(sent.at(-1).subject, /^Live/); assert.match((await sendDraft()).error, /already gone/); });
+await test("desk: legal stories need Ajay's clearance; five wrong codes lock a story", async () => {
+  const r = await call("desk_send_pitches", { pitches: [pitch({ section: "Legally Yours", kind: "editorial", title: "What your office laptop can see", source_url: "https://example.org/3" }), pitch({ title: "Lock test idea here", source_url: "https://example.org/4" })] });
+  const [x, y] = ["What", "Lock"].map((t) => r.ids.find((i) => i.title.startsWith(t)).id); wfDraft(ITEM2, "What your office laptop can see"); sent.length = 0;
+  assert.equal((await call("desk_send_draft", { id: x, collection: "news", webflow_item_id: ITEM2, sources: [{ name: "a source", url: "https://e.org" }] })).version, 1);
+  const l = links(sent[0].html, "/desk/draft/")[0]; assert.match(await (await post(l, { code: CODE })).text(), /Ajay has cleared/); assert.ok(!deskItems.get(ITEM2).lastPublished);
+  assert.match(await (await post(l, { code: CODE, ajay: "yes" })).text(), /It is live/);
+  wfDraft("c".repeat(24), "Lock test idea here"); await call("desk_send_draft", { id: y, collection: "news", webflow_item_id: "c".repeat(24), sources: [{ name: "a source", url: "https://e.org" }] });
+  const k = links(sent.at(-1).html, "/desk/draft/")[0]; for (let i = 0; i < 5; i++) await post(k, { code: "000000" }); assert.match(await (await post(k, { code: CODE })).text(), /locked/);
+});
+await test("desk: status is clear and shows no secrets", async () => { const r = await call("desk_status"); assert.equal(r.publish_code_ready, true); assert.equal(r.mail_read, true); assert.ok(!JSON.stringify(r).includes(CODE) && !JSON.stringify(r).includes("tok")); });
 await test("sixth sign-in attempt in a minute is blocked", async () => { let last; for (let i = 0; i < 7; i++) last = await hit(authUrl, { method: "POST", body: new URLSearchParams({ password: "no" }) }); assert.equal(last.status, 429); });
 console.log(`\n${passed} passed`); await mf.dispose();

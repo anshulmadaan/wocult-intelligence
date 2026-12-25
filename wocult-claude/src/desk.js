@@ -1,0 +1,260 @@
+// The editorial desk: ideas and drafts go out by email, and the two editors decide.
+// Claude's tools can pitch, draft and revise. They cannot publish. Publishing happens only in
+// publish() below, after an editor gives the 6-digit code, and only for the exact version they saw.
+import { ToolError, need, hmac, sameSecret, escapeHtml, words } from "./lib.js";
+
+export const PEOPLE = { ash: { name: "Anshul", email: "ash@wocult.com" }, divya: { name: "Divya", email: "divya@wocult.com" } };
+export const SECTIONS = ["News brief", "Affairs (Long View)", "Signals", "Worklife Playbook", "Work Culture", "Unwind", "Legally Yours"];
+export const BASE = "https://wocult-claude.anmadaan.workers.dev";
+const MAX_WRONG = 5;
+const now = () => new Date().toISOString();
+const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+const whoIs = (email) => Object.keys(PEOPLE).find((k) => PEOPLE[k].email === email);
+
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS stories (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, section TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, angle TEXT NOT NULL, source_name TEXT, source_url TEXT, story_time TEXT, recommended INTEGER DEFAULT 0, legal INTEGER DEFAULT 0, status TEXT NOT NULL, chosen_by TEXT, chosen_at TEXT, claimed_at TEXT, tries INTEGER DEFAULT 0, collection TEXT, item_id TEXT, hash TEXT, version INTEGER DEFAULT 0, sources TEXT, desk_note TEXT, wrong_codes INTEGER DEFAULT 0, live_url TEXT, published_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, story_id INTEGER, at TEXT NOT NULL, who TEXT, type TEXT NOT NULL, text TEXT, message_id TEXT UNIQUE)`,
+  `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`
+];
+// Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
+const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
+
+export function desk(env) {
+  const db = env.DESK_DB;
+  need(db, "The desk database is not connected.");
+  const q = (sql, ...args) => db.prepare(sql).bind(...args);
+  const story = (id) => q("SELECT * FROM stories WHERE id = ?", id).first();
+  const meta = async (key) => (await q("SELECT value FROM meta WHERE key = ?", key).first())?.value;
+  const setMeta = (key, value) => q("INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2", key, String(value)).run();
+  const log = (id, who, type, text = "", messageId = null) => q("INSERT INTO events (story_id, at, who, type, text, message_id) VALUES (?, ?, ?, ?, ?, ?)", id, now(), who, type, String(text).slice(0, 8000), messageId).run();
+  const setup = () => db.batch(SCHEMA.map((s) => db.prepare(s)));
+  const sign = (...parts) => { need(String(env.DESK_LINK_KEY || "").length >= 32, "The desk link key is missing."); return hmac(env.DESK_LINK_KEY, parts.join("|")); };
+
+  async function mail(subject, render, people = Object.keys(PEOPLE)) {
+    const results = {};
+    for (const who of people) {
+      const r = await env.DESK_MAIL.send({ to: PEOPLE[who].email, subject, html: layout(await render(who)) });
+      results[PEOPLE[who].name] = r.ok ? "sent" : `not sent: ${r.error}`;
+    }
+    return results;
+  }
+
+  // Starts Claude straight away. Clicks close together share one run, which works through the queue.
+  async function wake(minGap = 2) {
+    if (!env.DESK_FIRE_URL || !env.DESK_FIRE_TOKEN) return "not_set_up";
+    need(/^https:\/\/api\.anthropic\.com\/v1\/claude_code\/routines\/[A-Za-z0-9_-]+\/fire$/.test(env.DESK_FIRE_URL.trim()), "The Claude start address is not valid.");
+    const take = await q("INSERT INTO meta (key, value) VALUES ('last_wake', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1 WHERE value < ?2", now(), ago(minGap)).run();
+    if (!take.meta.changes) return "already_started";
+    const r = await fetch(env.DESK_FIRE_URL.trim(), { method: "POST", redirect: "manual", headers: { Authorization: `Bearer ${env.DESK_FIRE_TOKEN.trim()}`, "anthropic-version": "2023-06-01", "anthropic-beta": "experimental-cc-routine-2026-04-01", "Content-Type": "application/json" }, body: JSON.stringify({ text: "queue" }) });
+    await setMeta("last_wake_status", r.status);
+    return r.ok ? "started" : `refused_${r.status}`;
+  }
+
+  async function choose(id, who, action) {
+    const status = { draft: "draft_requested", work: "work_requested", pass: "passed" }[action];
+    const r = await q("UPDATE stories SET status = ?, chosen_by = ?, chosen_at = ?, updated_at = ?, claimed_at = NULL, tries = 0 WHERE id = ? AND status IN ('pitched','passed') AND status != ?", status, who, now(), now(), id, status).run();
+    if (!r.meta.changes) return { changed: false, story: await story(id) };
+    await log(id, who, `chose_${action}`);
+    const started = action === "pass" ? "" : await wake().catch(() => "failed");
+    return { changed: true, started, story: await story(id) };
+  }
+
+  async function addNote(id, who, text) {
+    await log(id, who, "note", text);
+    await q("UPDATE stories SET updated_at = ? WHERE id = ?", now(), id).run();
+  }
+
+  async function comment(id, version, who, text) {
+    const r = await q("UPDATE stories SET status = 'changes_requested', claimed_at = NULL, tries = 0, updated_at = ? WHERE id = ? AND version = ? AND status IN ('with_editors','changes_requested')", now(), id, version).run();
+    if (!r.meta.changes) return false;
+    await log(id, who, "comment", text);
+    await wake().catch(() => {});
+    return true;
+  }
+
+  const wf = async (path, init = {}) => {
+    need(env.WEBFLOW_TOKEN, "The Webflow token is missing.");
+    const r = await fetch(`https://api.webflow.com/v2/collections/${path}`, { ...init, headers: { Authorization: `Bearer ${env.WEBFLOW_TOKEN}`, "Content-Type": "application/json", accept: "application/json" } });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new ToolError(`Webflow refused the request (${r.status}): ${JSON.stringify(d.details || d.message || "").slice(0, 300)}`);
+    return d;
+  };
+  const collectionId = (c) => (c === "news" ? env.WEBFLOW_NEWS_COLLECTION_ID : env.WEBFLOW_POSTS_COLLECTION_ID);
+  const DATES = { news: ["published-date", "published-iso"], posts: ["publish-date"] };
+
+  // The code is compared here and never stored, logged or shown to Claude.
+  async function publish(id, version, who, code, ajayCleared) {
+    const s = await story(id);
+    if (!s || s.status !== "with_editors" || s.version !== version) return { ok: false, reason: s?.status === "published" ? `This story is already live: ${s.live_url}` : "This is not the latest draft. Use the newest email for this story." };
+    if (!/^\d{6}$/.test(String(env.DESK_CODE || "").trim())) return { ok: false, reason: "The 6-digit code has not been set up yet." };
+    if (s.wrong_codes >= MAX_WRONG) return { ok: false, reason: "Too many wrong codes. This story is locked. Ask for it in the Claude chat." };
+    if (!(await sameSecret(String(code).trim(), env.DESK_CODE.trim()))) {
+      await q("UPDATE stories SET wrong_codes = wrong_codes + 1 WHERE id = ?", id).run();
+      await log(id, who, "wrong_code");
+      return { ok: false, reason: "That code is not right. Nothing was published." };
+    }
+    if (s.legal && !ajayCleared) return { ok: false, reason: "This is a legal story. Confirm that Ajay has cleared it, then give the code again." };
+    const lock = await q("UPDATE stories SET status = 'publishing', updated_at = ? WHERE id = ? AND status = 'with_editors' AND version = ?", now(), id, version).run();
+    if (!lock.meta.changes) return { ok: false, reason: "This story is already being published." };
+    const back = (status = "with_editors") => q("UPDATE stories SET status = ?, updated_at = ? WHERE id = ?", status, now(), id).run();
+    try {
+      const col = collectionId(s.collection), item = await wf(`${col}/items/${s.item_id}`);
+      if (item.lastPublished) { await back(); return { ok: false, reason: "This story is already live in Webflow, so the desk left it alone." }; }
+      if (await contentHash(item.fieldData, s.collection) !== s.hash) { await back(); return { ok: false, reason: "The story was edited in Webflow after this draft was emailed. Reply asking for a fresh copy, then approve that one." }; }
+      const at = now();
+      await wf(`${col}/items/${s.item_id}`, { method: "PATCH", body: JSON.stringify({ isDraft: false, isArchived: false, fieldData: Object.fromEntries(DATES[s.collection].map((f) => [f, at])) }) });
+      const done = await wf(`${col}/items/publish`, { method: "POST", body: JSON.stringify({ itemIds: [s.item_id] }) });
+      need((done.publishedItemIds || []).includes(s.item_id), "Webflow did not confirm that the story is live.");
+      const url = `https://www.wocult.com/${s.collection === "news" ? "news" : "posts"}/${item.fieldData.slug}`;
+      await q("UPDATE stories SET status = 'published', live_url = ?, published_at = ?, updated_at = ? WHERE id = ?", url, at, at, id).run();
+      await log(id, who, "published", url);
+      await mail(`Live: ${s.title}`, () => `<h1>${escapeHtml(s.title)}</h1><p>${escapeHtml(PEOPLE[who].name)} approved this and it is now live.</p>${button(url, "Read it on wocult.com", true)}`).catch(() => {});
+      return { ok: true, url };
+    } catch (e) {
+      // It may or may not be live, so it is not offered for approval again until someone has looked.
+      await back("publish_failed");
+      await log(id, who, "publish_failed", e.message);
+      return { ok: false, reason: `Publishing did not finish. ${e instanceof ToolError ? e.message : "Something went wrong."} Check the story in Webflow before trying again.` };
+    }
+  }
+
+  // Reads new replies to the desk's own emails. Each message is handled once.
+  async function readReplies() {
+    const since = (await meta("inbox_since")) || ago(60);
+    const box = await env.DESK_MAIL.inbox(since);
+    if (!box.ok) { await setMeta("inbox_error", box.error); return { ok: false, error: box.error }; }
+    let handled = 0;
+    for (const m of box.messages) {
+      const who = whoIs(m.from);
+      if (!who || (await q("SELECT 1 FROM events WHERE message_id = ?", m.id).first())) continue;
+      const s = await story(m.story);
+      if (!s) continue;
+      try { await log(m.story, who, m.trusted ? "reply" : "reply_not_trusted", "", m.id); } catch { continue; }
+      handled++;
+      if (!m.trusted) continue;
+      const answer = (html) => mail(`[Wocult #${s.id} v${m.version}] ${s.title}`, () => html, [who]).catch(() => {});
+      const r = readReply(m.text, env.DESK_CODE);
+      if (r.type === "empty") continue;
+      if (m.version === 0) {
+        if (["pitched", "passed"].includes(s.status) && r.choice) await choose(s.id, who, r.choice);
+        if (r.text && !(r.choice && r.bare)) await addNote(s.id, who, r.text);
+        continue;
+      }
+      if (r.type === "code") {
+        const p = await publish(s.id, m.version, who, r.code, r.ajay);
+        if (!p.ok) await answer(`<h1>Not published</h1><p>${escapeHtml(p.reason)}</p>`);
+      } else if (!(await comment(s.id, m.version, who, r.text))) {
+        await answer(`<h1>That was an older draft</h1><p>Your comments were not used, because this story has moved on. Please reply to the newest email for it.</p>`);
+      } else if (r.held) await answer(`<h1>Not published yet</h1><p>Your reply had the code and some changes, so we are making the changes first. A new draft will follow for you to approve.</p>`);
+    }
+    // Step back two minutes, because mail can arrive slightly out of order. Repeats are skipped above.
+    if (box.last) await setMeta("inbox_since", new Date(Math.max(Date.parse(since), Date.parse(box.last) - 120000)).toISOString());
+    await setMeta("inbox_error", "");
+    return { ok: true, handled };
+  }
+
+  async function tick() {
+    await setup();
+    await readReplies().catch((e) => setMeta("inbox_error", String(e.message).slice(0, 200)));
+    const stale = await q(`SELECT 1 FROM stories WHERE ${WAITING} AND updated_at < ? AND updated_at > ? LIMIT 1`, ago(45), ago(2), ago(180)).first();
+    if (stale) await wake(5).catch(() => {});
+  }
+
+  return { db, q, story, meta, log, setup, sign, mail, wake, choose, addNote, comment, publish, readReplies, tick, wf, collectionId };
+}
+
+const DATE_FIELDS = new Set(["published-date", "published-iso", "publish-date"]);
+export async function contentHash(fieldData, collection) {
+  const tidy = (v) => Array.isArray(v) ? v.map(tidy) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, tidy(v[k])])) : v;
+  const data = Object.fromEntries(Object.entries(fieldData || {}).filter(([k, v]) => !DATE_FIELDS.has(k) && v !== null && v !== undefined));
+  return hmac("wocult-desk-content", collection + JSON.stringify(tidy(data)));
+}
+
+const FILLER = /\b(approved?|publish(ed)?|go|live|ok(ay)?|yes|please|thanks?|thank you|code|is|it|the|this|looks?|good|great|done|ahead|now|hi|hello|ajay|has|cleared|clear|and|here|you|from|legal)\b/gi;
+const CHANGE = /\b(but|change|fix|replace|remove|add|instead|before|after|edit|correct|rewrite|shorten|cut|swap|once|not|don'?t|wait|hold|unless|if)\b/i;
+export function readReply(raw, secret) {
+  const text = String(raw || "").replace(/\r/g, "").replace(/\u00a0/g, " ").trim();
+  if (!text) return { type: "empty" };
+  const code = String(secret || "").trim(), first = text.split("\n").find((l) => l.trim())?.trim() || "";
+  const choice = /^draft( it)?\b/i.test(first) ? "draft" : /^work( on it)?\b/i.test(first) ? "work" : /^pass( it)?\b/i.test(first) ? "pass" : null;
+  const lines = text.split("\n"), at = /^\d{6}$/.test(code) ? lines.findIndex((l) => new RegExp(`(^|\\D)${code}(\\D|$)`).test(l)) : -1;
+  if (at >= 0) {
+    // Everything up to the code must be plain approval. A signature may follow it, a change request may not.
+    const head = lines.slice(0, at + 1).join(" ").split(code).join(" "), tail = lines.slice(at + 1).join(" ");
+    const extra = head.replace(FILLER, " ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const clean = text.split(code).join("").trim();
+    if (extra.split(" ").filter(Boolean).length <= 3 && !CHANGE.test(head) && !CHANGE.test(tail)) return { type: "code", code, ajay: /ajay\s+(has\s+)?clear(ed)?/i.test(text) && !/not\s+(yet\s+)?clear/i.test(text) };
+    return { type: "comment", text: clean, held: true };
+  }
+  if (/^\d{6}$/.test(first)) return { type: "code", code: first, ajay: false };
+  return { type: "comment", text, choice, bare: text.split("\n").filter((l) => l.trim()).length === 1 && text.length < 14 };
+}
+
+const button = (href, label, main = false) => `<a href="${escapeHtml(href)}" style="display:inline-block;margin:6px 8px 6px 0;padding:11px 18px;border-radius:4px;font:600 15px Arial,sans-serif;text-decoration:none;color:#2E2E30;border:1px solid ${main ? "#FFC500" : "#2E2E30"};background:${main ? "#FFC500" : "#FFFFFF"}">${escapeHtml(label)}</a>`;
+const layout = (inner) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>h1{font:700 26px/1.3 Merriweather,Georgia,serif;margin:0 0 14px}h2{font:700 20px/1.35 Merriweather,Georgia,serif;margin:0 0 8px}p,li,td,th{font:16px/1.6 Arial,sans-serif}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #DDD6CA;padding:8px;text-align:left;vertical-align:top}a{color:#2E2E30}.m{color:#6B665F;font-size:14px}</style></head><body style="margin:0;background:#FAF7F2;color:#2E2E30"><div style="max-width:640px;margin:0 auto;padding:28px 20px"><div style="font:700 15px Merriweather,Georgia,serif;letter-spacing:1px;margin-bottom:22px">WOCULT DESK</div>${inner}</div></body></html>`;
+
+export async function pitchEmail(d, stories, who) {
+  let html = `<h1>${stories.length === 1 ? "One story idea" : `${stories.length} story ideas`}</h1><p>Hi ${escapeHtml(PEOPLE[who].name)}, one click is enough. The first answer from either of you counts.</p>`;
+  for (const s of stories) {
+    const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
+    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2><p style="margin:0 0 8px">${escapeHtml(s.angle)}</p><p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Work on it")}${button(await link("pass"), "Pass")}</div>`;
+  }
+  return html;
+}
+
+const SHOW = { news: [["standfirst", "Standfirst"], ["seo-description", "SEO description"]], posts: [["sub-title-heading", "Subtitle"], ["story-intro", "Opening paragraph"], ["seo-description", "SEO description"], ["excerpt", "Excerpt"], ["excerpt-2", "Excerpt 2"], ["40-word-intro", "Short intro"], ["four-line-intro", "Short brief"], ["takeaway", "Takeaway"], ["stat-figure", "Stat figure"], ["stat-unit", "Stat unit"], ["stat-line", "Stat line"], ["stat-source", "Stat source"], ["best-with", "Best with"], ["writer", "Writer"]] };
+export async function draftEmail(d, s, f, who, canReply) {
+  const image = f[s.collection === "news" ? "news-image" : "post-image"], page = `${BASE}/desk/draft/${s.id}/${s.version}/${who}/${await d.sign("draft", s.id, s.version, who)}`;
+  const rows = SHOW[s.collection].filter(([k]) => f[k]).map(([k, label]) => `<tr><td class="m" style="width:130px">${label}</td><td>${escapeHtml(f[k])}</td></tr>`).join("");
+  const how = `<p>${canReply ? "<b>Changes:</b> reply to this email.<br><b>Publish:</b> reply with your 6-digit code. It goes live straight away." : "Use the button to send changes, or to publish with your 6-digit code. It goes live straight away."}${s.legal ? "<br><b>Legal story:</b> it needs Ajay's check first. When he has cleared it, write \"Ajay cleared\" with the code." : ""}</p>${button(page, canReply ? "Or answer on a page" : "Send changes or publish", true)}`;
+  return `<p class="m">#${s.id} · ${escapeHtml(s.section)} · Draft ${s.version}</p>${how}${s.desk_note ? `<p><b>Note from the desk:</b> ${escapeHtml(s.desk_note)}</p>` : ""}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:22px"><h1>${escapeHtml(f.name)}</h1>${s.collection === "news" && f.standfirst ? `<p style="font-size:18px">${escapeHtml(f.standfirst)}</p>` : ""}${s.collection === "posts" && f["story-intro"] ? `<p>${escapeHtml(f["story-intro"])}</p>` : ""}${image?.url ? `<img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt || "")}" width="600"><p class="m">${escapeHtml(f["image-attribution"] || image.alt || "")}</p>` : "<p><b>No picture yet.</b></p>"}${f.body || ""}</div><div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p class="m">${words(f.body)} words · Headline ${String(f.name).length} characters · wocult.com/${s.collection === "news" ? "news" : "posts"}/${escapeHtml(f.slug)}</p><table>${rows}</table><p><b>Sources</b></p><ul>${JSON.parse(s.sources || "[]").map((x) => `<li><a href="${escapeHtml(x.url)}">${escapeHtml(x.name)}</a></li>`).join("")}</ul></div>`;
+}
+
+const nonce = () => crypto.randomUUID().replace(/-/g, "");
+function page(body, status = 200, script = "") {
+  const n = nonce();
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Wocult desk</title><style>body{font:16px/1.55 Arial,sans-serif;background:#FAF7F2;color:#2E2E30;margin:0}main{max-width:520px;margin:0 auto;padding:40px 20px}h1{font:700 26px/1.3 Merriweather,Georgia,serif}label{display:block;font-weight:700;margin:22px 0 6px}textarea,input[type=password]{width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid #6B665F;border-radius:4px;background:#fff}textarea{min-height:130px}button{margin-top:12px;padding:12px 20px;font:inherit;font-weight:700;background:#FFC500;color:#2E2E30;border:0;border-radius:4px;cursor:pointer}form+form{border-top:1px solid #CFC7BA;margin-top:32px}.check{font-weight:400}</style><main>${body}</main>${script ? `<script nonce="${n}">${script}</script>` : ""}</html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex", "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${n}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` } });
+}
+const gone = () => page("<h1>This link does not work</h1><p>Use the buttons in the newest desk email.</p>", 404);
+
+export async function deskSite(request, env) {
+  const parts = new URL(request.url).pathname.split("/").slice(2);
+  if (!["GET", "POST"].includes(request.method)) return new Response("Method not allowed", { status: 405 });
+  const d = desk(env), form = request.method === "POST" ? await request.formData().catch(() => null) : null;
+  if (parts[0] === "pick" && parts.length === 5) {
+    const [, id, action, who, sig] = parts;
+    if (!/^\d+$/.test(id) || !["draft", "work", "pass"].includes(action) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("pick", Number(id), action, who)))) return gone();
+    const s = await d.story(Number(id)); if (!s) return gone();
+    // Mail scanners open links on their own. The page saves the click itself, so a scanner that only reads the link changes nothing.
+    if (!form) return page(`<h1>Saving your answer</h1><p>${escapeHtml(s.title)}</p><form method="post" id="f"><noscript><button>Save</button></noscript></form>`, 200, "document.getElementById('f').submit()");
+    const note = String(form.get("note") || "").trim().slice(0, 5000);
+    if (note) { await d.addNote(s.id, who, note); return page("<h1>Note saved</h1><p>You can close this tab.</p>"); }
+    const r = await d.choose(s.id, who, action), c = r.story;
+    const chose = { draft_requested: "a draft", work_requested: "more work on it", passed: "a pass" }[c.status];
+    if (!r.changed) return page(`<h1>Already answered</h1><p>${escapeHtml(PEOPLE[c.chosen_by]?.name || "Someone")} ${chose ? `asked for ${chose}.` : "has already moved this story on."}</p>`);
+    const said = { draft: ["We are on it", r.started === "started" || r.started === "already_started" ? "Drafting starts now. The draft will come by email." : "Saved. The draft will come by email."], work: ["We will dig further", "A sharper version of this idea will come by email."], pass: ["Passed", "We will not bring this one back."] }[action];
+    return page(`<h1>${said[0]}</h1><p>${escapeHtml(s.title)}</p><p>${said[1]} You can close this tab.</p>${action === "pass" ? "" : `<form method="post"><label for="n">Add a note (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Save note</button></form>`}`);
+  }
+  if (parts[0] === "draft" && parts.length === 5) {
+    const [, id, version, who, sig] = parts;
+    if (!/^\d+$/.test(id) || !/^\d+$/.test(version) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("draft", Number(id), Number(version), who)))) return gone();
+    const s = await d.story(Number(id)); if (!s) return gone();
+    const v = Number(version);
+    const show = (error = "", status = 200) => page(`<h1>${escapeHtml(s.title)}</h1><p>Draft ${v}</p>${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}<form method="post"><label for="t">What should change?</label><textarea id="t" name="comment" maxlength="8000" required></textarea><button>Send changes</button></form><form method="post"><label for="c">6-digit code</label><input id="c" name="code" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required>${s.legal ? `<label class="check"><input type="checkbox" name="ajay" value="yes" required> Ajay has cleared this story</label>` : ""}<button>Publish on wocult.com</button></form>`, status);
+    if (s.status === "published") return page(`<h1>Already live</h1><p><a href="${escapeHtml(s.live_url)}">${escapeHtml(s.title)}</a></p>`);
+    if (s.version !== v) return page("<h1>There is a newer draft</h1><p>Please use the newest email for this story.</p>");
+    if (!form) return show();
+    const text = String(form.get("comment") || "").trim().slice(0, 8000);
+    if (text) {
+      // If the code is typed in the wrong box, it must not reach the story's history.
+      const code = String(env.DESK_CODE || "").trim(), clean = code ? text.split(code).join("") .trim() : text;
+      if (!clean) return show("To publish, put the code in the second box.", 400);
+      return (await d.comment(s.id, v, who, clean)) ? page("<h1>Changes received</h1><p>A new draft will come by email. You can close this tab.</p>") : page("<h1>This story has moved on</h1><p>Please use the newest email for it.</p>");
+    }
+    const r = await d.publish(s.id, v, who, String(form.get("code") || ""), form.get("ajay") === "yes");
+    return r.ok ? page(`<h1>It is live</h1><p><a href="${escapeHtml(r.url)}">${escapeHtml(s.title)}</a></p>`) : show(r.reason, 400);
+  }
+  return gone();
+}
+
+export { WAITING, ago };
