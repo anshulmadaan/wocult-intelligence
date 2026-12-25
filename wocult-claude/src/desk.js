@@ -144,7 +144,7 @@ export function desk(env) {
   }
 
   // Says a story is live and offers the LinkedIn post.
-  const sendLive = (s, by, problem) => mail(problem ? `LinkedIn posts not made yet: ${s.title}` : `Live: ${s.title}`, async (who) => `<h1>${escapeHtml(s.title)}</h1>${problem ? richText(problem) : ""}<p>${by ? `${escapeHtml(PEOPLE[by].name)} approved this and it is now live.` : "This story is live."}</p>${button(s.live_url, "Read it on wocult.com")}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Share it on LinkedIn</h2><p>One click, and you will get three ready posts by email, each with its own artwork. Nothing is posted for you.</p>${button(`${BASE}/desk/social/${s.id}/${who}/${await sign("social", s.id, who)}`, "Make the LinkedIn post", true)}</div>`);
+  const sendLive = (s, by, problem, people) => mail(problem ? `LinkedIn posts not made yet: ${s.title}` : `Live: ${s.title}`, async (who) => `<h1>${escapeHtml(s.title)}</h1>${problem ? richText(problem) : ""}<p>${by ? `${escapeHtml(PEOPLE[by].name)} approved this and it is now live.` : "This story is live."}</p>${button(s.live_url, "Read it on wocult.com")}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Share it on LinkedIn</h2><p>One click, and you will get three ready posts by email, each with its own artwork. Nothing is posted for you.</p>${button(`${BASE}/desk/social/${s.id}/${who}/${await sign("social", s.id, who)}`, "Make the LinkedIn post", true)}</div>`, people);
 
   // The code is compared here and never stored, logged or shown to Claude.
   async function publish(id, version, who, code, ajayCleared) {
@@ -222,6 +222,13 @@ export function desk(env) {
     await setup();
     // If a picture change was cut off, reopen the draft. Publishing still checks that it matches.
     await q("UPDATE stories SET status = 'with_editors' WHERE status = 'changing_picture' AND updated_at < ?", ago(5)).run();
+    // Sends a live story's email again, for stories that went live before the LinkedIn button existed. Value: "story:person".
+    const [again, person] = String((await meta("resend_live")) || "").split(":");
+    if (again) {
+      await q("DELETE FROM meta WHERE key = 'resend_live'").run();
+      const s = await story(Number(again));
+      if (s?.status === "published") await sendLive(s, null, null, PEOPLE[person] ? [person] : undefined).catch(() => {});
+    }
     await readReplies().catch((e) => setMeta("inbox_error", String(e.message).slice(0, 200)));
     // Once an hour, note which mail permissions Microsoft reports. Names only, never the token.
     if (((await meta("mail_checked")) || "") < ago(60)) {
