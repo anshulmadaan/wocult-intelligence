@@ -29,7 +29,7 @@ Ideas and drafts are emailed from studio@wocult.com to the two editors, through 
 | `DESK_CODE` | the 6-digit publish code, known only to the editors |
 | `DESK_FIRE_URL`, `DESK_FIRE_TOKEN` | from the scheduled task's API trigger, so a click starts Claude at once |
 
-Reading replies needs the Microsoft Graph application permission `Mail.Read`, limited to studio@wocult.com. To stop the desk, delete `DESK_CODE` (no publishing) or `DESK_LINK_KEY` (no links).
+Each draft email offers three pictures. Editors answer with the buttons in the email. Reading email replies is switched off; it would need `DESK_READ_REPLIES` set to `on` and the Microsoft permission `Mail.Read`, limited to studio@wocult.com. To stop the desk, delete `DESK_CODE` (no publishing) or `DESK_LINK_KEY` (no links).
 
 ## Turn it off
 

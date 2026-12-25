@@ -82,6 +82,45 @@ export function desk(env) {
   const collectionId = (c) => (c === "news" ? env.WEBFLOW_NEWS_COLLECTION_ID : env.WEBFLOW_POSTS_COLLECTION_ID);
   const DATES = { news: ["published-date", "published-iso"], posts: ["publish-date"] };
 
+  // Three picture options are kept for each draft version. The first is the one saved with the draft.
+  const pictures = async (id, version) => JSON.parse((await meta(`pictures:${id}:${version}`)) || "[]");
+  const savePictures = (id, version, list) => setMeta(`pictures:${id}:${version}`, JSON.stringify(list));
+
+  async function checkPicture(pic, collection) {
+    need(/^https:\/\//.test(pic.url), "Picture links must start with https.");
+    const r = await fetch(pic.url, { headers: { accept: "image/*" } }).catch(() => null);
+    need(r?.ok && /^image\/(jpeg|png|webp|avif)/.test(r.headers.get("content-type") || ""), `This picture could not be opened as an image: ${pic.url}`);
+    const size = (await r.arrayBuffer()).byteLength, max = collection === "news" ? 110 : 4000;
+    need(size <= max * 1024, `This picture is ${Math.round(size / 1024)} KB and the limit is ${max} KB: ${pic.url}. Use a smaller or more compressed version.`);
+  }
+
+  // Puts the chosen picture and its credit on the Webflow draft, then records that exact version for publishing.
+  async function usePicture(id, version, who, n) {
+    const s = await story(id), list = await pictures(id, version), pic = list[n];
+    if (!s || !pic || s.version !== version || s.status !== "with_editors") return { ok: false, reason: s?.status === "published" ? "This story is already live, so its picture can no longer be changed here." : "This is not the latest draft. Use the newest email for this story." };
+    const chosen = Number((await meta(`picture:${id}:${version}`)) || 0);
+    if (chosen === n) return { ok: true, pic, n, same: true };
+    const lock = await q("UPDATE stories SET status = 'changing_picture', updated_at = ? WHERE id = ? AND version = ? AND status = 'with_editors'", now(), id, version).run();
+    if (!lock.meta.changes) return { ok: false, reason: "Something else is happening with this story. Try again in a moment." };
+    let hash = s.hash, result;
+    try {
+      const path = `${collectionId(s.collection)}/items/${s.item_id}`, before = await wf(path), old = list[chosen];
+      if (before.lastPublished || await contentHash(before.fieldData, s.collection) !== s.hash) result = { ok: false, reason: "The story was changed in Webflow after this draft was emailed. Ask for a fresh draft first." };
+      else {
+        const fieldData = s.collection === "news"
+          ? { "news-image": { url: pic.url, alt: pic.alt }, "image-attribution": pic.credit, "image-source": /unsplash\.com/.test(pic.source_url) ? "unsplash" : "upload", "image-photographer-link": pic.photographer_url || pic.source_url, "image-source-link": pic.source_url }
+          : { "post-image": { url: pic.url, alt: pic.alt }, ...(old?.credit && String(before.fieldData.body).includes(escapeHtml(old.credit)) && { body: before.fieldData.body.split(escapeHtml(old.credit)).join(escapeHtml(pic.credit)) }) };
+        await wf(path, { method: "PATCH", body: JSON.stringify({ isDraft: true, isArchived: false, fieldData }) });
+        hash = await contentHash((await wf(path)).fieldData, s.collection);
+        await setMeta(`picture:${id}:${version}`, n);
+        await log(id, who, "picture", `Chose picture ${n + 1}: ${pic.credit}`);
+        result = { ok: true, pic, n };
+      }
+    } catch (e) { result = { ok: false, reason: `The picture was not changed. ${e instanceof ToolError ? e.message : "Something went wrong."}` }; }
+    await q("UPDATE stories SET status = 'with_editors', hash = ?, updated_at = ? WHERE id = ?", hash, now(), id).run();
+    return result;
+  }
+
   // The code is compared here and never stored, logged or shown to Claude.
   async function publish(id, version, who, code, ajayCleared) {
     const s = await story(id);
@@ -120,6 +159,7 @@ export function desk(env) {
 
   // Reads new replies to the desk's own emails. Each message is handled once.
   async function readReplies() {
+    if (env.DESK_READ_REPLIES !== "on") return { ok: true, handled: 0 };
     const since = (await meta("inbox_since")) || ago(60);
     const box = await env.DESK_MAIL.inbox(since);
     if (!box.ok) { await setMeta("inbox_error", box.error); return { ok: false, error: box.error }; }
@@ -155,6 +195,8 @@ export function desk(env) {
 
   async function tick() {
     await setup();
+    // If a picture change was cut off, reopen the draft. Publishing still checks that it matches.
+    await q("UPDATE stories SET status = 'with_editors' WHERE status = 'changing_picture' AND updated_at < ?", ago(5)).run();
     await readReplies().catch((e) => setMeta("inbox_error", String(e.message).slice(0, 200)));
     // Once an hour, note which mail permissions Microsoft reports. Names only, never the token.
     if (((await meta("mail_checked")) || "") < ago(60)) {
@@ -166,7 +208,7 @@ export function desk(env) {
     if (stale) await wake(5).catch(() => {});
   }
 
-  return { db, q, story, meta, log, setup, sign, mail, wake, choose, addNote, comment, publish, readReplies, tick, wf, collectionId };
+  return { db, q, story, meta, pictures, savePictures, checkPicture, usePicture, log, setup, sign, mail, wake, choose, addNote, comment, publish, readReplies, tick, wf, collectionId };
 }
 
 const DATE_FIELDS = new Set(["published-date", "published-iso", "publish-date"]);
@@ -235,17 +277,20 @@ export async function noteEmail(d, s, message, who) {
 }
 
 const SHOW = { news: [["standfirst", "Standfirst"], ["seo-description", "SEO description"]], posts: [["sub-title-heading", "Subtitle"], ["story-intro", "Opening paragraph"], ["seo-description", "SEO description"], ["excerpt", "Excerpt"], ["excerpt-2", "Excerpt 2"], ["40-word-intro", "Short intro"], ["four-line-intro", "Short brief"], ["takeaway", "Takeaway"], ["stat-figure", "Stat figure"], ["stat-unit", "Stat unit"], ["stat-line", "Stat line"], ["stat-source", "Stat source"], ["best-with", "Best with"], ["writer", "Writer"]] };
-export async function draftEmail(d, s, f, who, canReply) {
+export async function draftEmail(d, s, f, who, canReply, options = []) {
   const image = f[s.collection === "news" ? "news-image" : "post-image"], page = `${BASE}/desk/draft/${s.id}/${s.version}/${who}/${await d.sign("draft", s.id, s.version, who)}`;
   const rows = SHOW[s.collection].filter(([k]) => f[k]).map(([k, label]) => `<tr><td class="m" style="width:130px">${label}</td><td>${escapeHtml(f[k])}</td></tr>`).join("");
+  let choose = "";
+  for (const [n, o] of options.entries()) choose += `<div style="margin:0 0 22px"><img src="${escapeHtml(o.url)}" alt="${escapeHtml(o.alt)}" width="600" style="width:100%;height:auto;display:block"><p class="m" style="margin:6px 0 4px"><b>Picture ${n + 1}${n === 0 ? " (in the draft now)" : ""}</b> · ${escapeHtml(o.credit)}</p>${button(`${BASE}/desk/picture/${s.id}/${s.version}/${n}/${who}/${await d.sign("picture", s.id, s.version, n, who)}`, `Use picture ${n + 1}`)}</div>`;
+  if (choose) choose = `<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Choose a picture</h2><p>Picture 1 is used unless you pick another. Choose before you publish.</p>${choose}</div>`;
   const how = `<p>${canReply ? "<b>Changes:</b> reply to this email.<br><b>Publish:</b> reply with your 6-digit code. It goes live straight away." : "Use the button to send changes, or to publish with your 6-digit code. It goes live straight away."}${s.legal ? "<br><b>Legal story:</b> it needs Ajay's check first. When he has cleared it, write \"Ajay cleared\" with the code." : ""}</p>${button(page, canReply ? "Or answer on a page" : "Send changes or publish", true)}`;
-  return `<p class="m">#${s.id} · ${escapeHtml(s.section)} · Draft ${s.version}</p>${how}${s.desk_note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(s.desk_note)}</div>` : ""}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:22px"><h1>${escapeHtml(f.name)}</h1>${s.collection === "news" && f.standfirst ? `<p style="font-size:18px">${escapeHtml(f.standfirst)}</p>` : ""}${s.collection === "posts" && f["story-intro"] ? `<p>${escapeHtml(f["story-intro"])}</p>` : ""}${image?.url ? `<img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt || "")}" width="600"><p class="m">${escapeHtml(f["image-attribution"] || image.alt || "")}</p>` : "<p><b>No picture yet.</b></p>"}${f.body || ""}</div><div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p class="m">${words(f.body)} words · Headline ${String(f.name).length} characters · wocult.com/${s.collection === "news" ? "news" : "posts"}/${escapeHtml(f.slug)}</p><table>${rows}</table><p><b>Sources</b></p><ul>${JSON.parse(s.sources || "[]").map((x) => `<li><a href="${escapeHtml(x.url)}">${escapeHtml(x.name)}</a></li>`).join("")}</ul></div>`;
+  return `<p class="m">#${s.id} · ${escapeHtml(s.section)} · Draft ${s.version}</p>${how}${s.desk_note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(s.desk_note)}</div>` : ""}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:22px"><h1>${escapeHtml(f.name)}</h1>${s.collection === "news" && f.standfirst ? `<p style="font-size:18px">${escapeHtml(f.standfirst)}</p>` : ""}${s.collection === "posts" && f["story-intro"] ? `<p>${escapeHtml(f["story-intro"])}</p>` : ""}${image?.url ? `<img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt || "")}" width="600"><p class="m">${escapeHtml(f["image-attribution"] || image.alt || "")}</p>` : "<p><b>No picture yet.</b></p>"}${f.body || ""}</div>${choose}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p class="m">${words(f.body)} words · Headline ${String(f.name).length} characters · wocult.com/${s.collection === "news" ? "news" : "posts"}/${escapeHtml(f.slug)}</p><table>${rows}</table><p><b>Sources</b></p><ul>${JSON.parse(s.sources || "[]").map((x) => `<li><a href="${escapeHtml(x.url)}">${escapeHtml(x.name)}</a></li>`).join("")}</ul></div>`;
 }
 
 const nonce = () => crypto.randomUUID().replace(/-/g, "");
 function page(body, status = 200, script = "") {
   const n = nonce();
-  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Wocult desk</title><style>body{font:16px/1.55 Arial,sans-serif;background:#FAF7F2;color:#2E2E30;margin:0}main{max-width:520px;margin:0 auto;padding:40px 20px}h1{font:700 26px/1.3 Merriweather,Georgia,serif}label{display:block;font-weight:700;margin:22px 0 6px}textarea,input[type=password]{width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid #6B665F;border-radius:4px;background:#fff}textarea{min-height:130px}button{margin-top:12px;padding:12px 20px;font:inherit;font-weight:700;background:#FFC500;color:#2E2E30;border:0;border-radius:4px;cursor:pointer}form+form{border-top:1px solid #CFC7BA;margin-top:32px}.check{font-weight:400}</style><main>${body}</main>${script ? `<script nonce="${n}">${script}</script>` : ""}</html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex", "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${n}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` } });
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Wocult desk</title><style>body{font:16px/1.55 Arial,sans-serif;background:#FAF7F2;color:#2E2E30;margin:0}main{max-width:520px;margin:0 auto;padding:40px 20px}h1{font:700 26px/1.3 Merriweather,Georgia,serif}label{display:block;font-weight:700;margin:22px 0 6px}textarea,input[type=password]{width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid #6B665F;border-radius:4px;background:#fff}textarea{min-height:130px}img{max-width:100%;height:auto;display:block;border-radius:4px}a.go{display:inline-block;margin-top:14px;padding:12px 20px;font-weight:700;background:#FFC500;color:#2E2E30;border-radius:4px;text-decoration:none}button{margin-top:12px;padding:12px 20px;font:inherit;font-weight:700;background:#FFC500;color:#2E2E30;border:0;border-radius:4px;cursor:pointer}form+form{border-top:1px solid #CFC7BA;margin-top:32px}.check{font-weight:400}</style><main>${body}</main>${script ? `<script nonce="${n}">${script}</script>` : ""}</html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex", "Content-Security-Policy": `default-src 'none'; img-src https:; style-src 'unsafe-inline'; script-src 'nonce-${n}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` } });
 }
 const gone = () => page("<h1>This link does not work</h1><p>Use the buttons in the newest desk email.</p>", 404);
 
@@ -267,12 +312,21 @@ export async function deskSite(request, env) {
     const said = { draft: ["We are on it", r.started === "started" || r.started === "already_started" ? "Drafting starts now. The draft will come by email." : "Saved. The draft will come by email."], work: ["We will dig further", "A sharper version of this idea will come by email."], pass: ["Passed", "We will not bring this one back."] }[action];
     return page(`<h1>${said[0]}</h1><p>${escapeHtml(s.title)}</p><p>${said[1]} You can close this tab.</p>${action === "pass" ? "" : `<form method="post"><label for="n">Add a note (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Save note</button></form>`}`);
   }
+  if (parts[0] === "picture" && parts.length === 6) {
+    const [, id, version, n, who, sig] = parts;
+    if (![id, version, n].every((x) => /^\d+$/.test(x)) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("picture", Number(id), Number(version), Number(n), who)))) return gone();
+    if (!form) return page('<h1>Changing the picture</h1><p>This takes a few seconds.</p><form method="post" id="f"><noscript><button>Use this picture</button></noscript></form>', 200, "document.getElementById('f').submit()");
+    const r = await d.usePicture(Number(id), Number(version), who, Number(n));
+    if (!r.ok) return page(`<h1>Picture not changed</h1><p>${escapeHtml(r.reason)}</p>`, 409);
+    return page(`<h1>Picture ${r.n + 1} is ${r.same ? "already" : "now"} in the draft</h1><img src="${escapeHtml(r.pic.url)}" alt="${escapeHtml(r.pic.alt)}"><p>${escapeHtml(r.pic.credit)}</p><a class="go" href="/desk/draft/${id}/${version}/${who}/${await d.sign("draft", Number(id), Number(version), who)}">Send changes or publish</a>`);
+  }
   if (parts[0] === "draft" && parts.length === 5) {
     const [, id, version, who, sig] = parts;
     if (!/^\d+$/.test(id) || !/^\d+$/.test(version) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("draft", Number(id), Number(version), who)))) return gone();
     const s = await d.story(Number(id)); if (!s) return gone();
     const v = Number(version);
-    const show = (error = "", status = 200) => page(`<h1>${escapeHtml(s.title)}</h1><p>Draft ${v}</p>${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}<form method="post"><label for="t">What should change?</label><textarea id="t" name="comment" maxlength="8000" required></textarea><button>Send changes</button></form><form method="post"><label for="c">6-digit code</label><input id="c" name="code" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required>${s.legal ? `<label class="check"><input type="checkbox" name="ajay" value="yes" required> Ajay has cleared this story</label>` : ""}<button>Publish on wocult.com</button></form>`, status);
+    const list = await d.pictures(s.id, v), now = list[Number((await d.meta(`picture:${s.id}:${v}`)) || 0)];
+    const show = (error = "", status = 200) => page(`<h1>${escapeHtml(s.title)}</h1><p>Draft ${v}</p>${now ? `<img src="${escapeHtml(now.url)}" alt="${escapeHtml(now.alt)}"><p>This picture will be published. To change it, use the buttons in the draft email.</p>` : ""}${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}<form method="post"><label for="t">What should change?</label><textarea id="t" name="comment" maxlength="8000" required></textarea><button>Send changes</button></form><form method="post"><label for="c">6-digit code</label><input id="c" name="code" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required>${s.legal ? `<label class="check"><input type="checkbox" name="ajay" value="yes" required> Ajay has cleared this story</label>` : ""}<button>Publish on wocult.com</button></form>`, status);
     if (s.status === "published") return page(`<h1>Already live</h1><p><a href="${escapeHtml(s.live_url)}">${escapeHtml(s.title)}</a></p>`);
     if (s.version !== v) return page("<h1>There is a newer draft</h1><p>Please use the newest email for this story.</p>");
     if (!form) return show();
