@@ -1,5 +1,5 @@
 name = "wocult-news-proxy"
-main = "src/index.js"
+main = "src/entry.js"
 compatibility_date = "2026-04-26"
 
 [vars]
