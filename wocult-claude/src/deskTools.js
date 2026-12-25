@@ -14,6 +14,16 @@ export function deskTools(env, read, write) {
   // A story that is being worked on can be finished only by the run that claimed its latest request.
   const held = (s, given) => need(!["draft_requested", "work_requested", "changes_requested"].includes(s.status) || (s.claimed_at && s.claimed_at === given), "The editors have added something new, or this story was not taken from the queue. Call desk_queue and work from what it returns.");
 
+  // A note can arrive just after a run has taken the story. Hand it over before anything is sent.
+  const lateNotes = async (d, s) => {
+    if (!s.claimed_at) return;
+    const { results } = await d.q("SELECT who, text FROM events WHERE story_id = ? AND type IN ('note','comment') AND at > ? ORDER BY id", s.id, s.claimed_at).all();
+    if (!results.length) return;
+    const t = now(), r = await d.q("UPDATE stories SET claimed_at = ? WHERE id = ? AND claimed_at = ?", t, s.id, s.claimed_at).run();
+    need(r.meta.changes, "The editors have added something new. Call desk_queue again.");
+    need(false, `Nothing was sent yet. The editors added this while you were working: ${results.map((e) => `${PEOPLE[e.who]?.name || e.who}: "${e.text}"`).join(" / ")}. Do what it asks, then call this tool again with claim "${t}".`);
+  };
+
   read("desk_status", "Check the desk", "Whether the desk can send mail, read replies, start Claude, reach Webflow and take the 6-digit code. Never shows secrets.", {}, async () => {
     const d = await open(), m = await env.DESK_MAIL.status();
     const webflow = await d.wf(`${env.WEBFLOW_NEWS_COLLECTION_ID}/items?limit=1`).then(() => "ok", (e) => e.message);
@@ -35,7 +45,7 @@ export function deskTools(env, read, write) {
     }
     for (const p of a.pitches) {
       need(httpUrl(p.source_url), `The source link for "${p.title}" must be a full web address.`);
-      if (p.id) { const s = await d.story(p.id); need(s && ["work_requested", "pitched"].includes(s.status), `Idea ${p.id} is not waiting for more work.`); held(s, p.claim); }
+      if (p.id) { const s = await d.story(p.id); need(s && ["work_requested", "pitched"].includes(s.status), `Idea ${p.id} is not waiting for more work.`); held(s, p.claim); await lateNotes(d, s); }
       else { const old = await d.q("SELECT id, title FROM stories WHERE (source_url = ? OR lower(title) = lower(?)) AND created_at > ?", p.source_url, p.title, ago(60 * 24 * 30)).first(); need(!old, `Already pitched as #${old?.id}: ${old?.title}`); }
     }
     for (const p of a.pitches) {
@@ -68,7 +78,7 @@ export function deskTools(env, read, write) {
   }, async (a) => {
     const d = await open(), s = await d.story(a.id); need(s, "There is no story with that number.");
     need(!["published", "publishing", "publish_failed"].includes(s.status), "This story has already gone to publishing.");
-    held(s, a.claim); need(a.sources.every((x) => httpUrl(x.url)), "Source links must be full web addresses.");
+    held(s, a.claim); await lateNotes(d, s); need(a.sources.every((x) => httpUrl(x.url)), "Source links must be full web addresses.");
     const item = await d.wf(`${d.collectionId(a.collection)}/items/${a.webflow_item_id}`), f = item.fieldData || {};
     need(item.isDraft === true && !item.lastPublished, "That Webflow item is live or not a draft. The desk only handles new drafts.");
     need(stripHtml(f.body), "The Webflow draft has no body.");
@@ -82,7 +92,7 @@ export function deskTools(env, read, write) {
   });
 
   write("desk_send_note", "Tell the editors about a problem", "Email the editors when a story cannot be drafted as asked, for example because the source does not hold up. The story goes on hold and they decide.", { id: z.number().int().positive(), claim, message: z.string().min(10).max(2000).describe("Plain English for a busy editor. First line: the problem in one sentence. Then short paragraphs separated by blank lines, and lists with each item on its own line starting with - or 1. End with what they can do.") }, async (a) => {
-    const d = await open(), s = await d.story(a.id); need(s, "There is no story with that number."); held(s, a.claim);
+    const d = await open(), s = await d.story(a.id); need(s, "There is no story with that number."); held(s, a.claim); await lateNotes(d, s);
     need(["draft_requested", "work_requested", "changes_requested"].includes(s.status), "This story is not being worked on.");
     await d.q("UPDATE stories SET status='pitched', claimed_at=NULL, updated_at=? WHERE id=?", now(), s.id).run(); await d.log(s.id, "claude", "desk_note", a.message);
     return { email: await d.mail(`[Wocult #${s.id} v0] Not drafted yet: ${s.title}`, (who) => noteEmail(d, s, a.message, who)) };

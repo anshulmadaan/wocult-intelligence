@@ -166,6 +166,12 @@ await test("desk: legal stories need Ajay's clearance; five wrong codes lock a s
   wfDraft("c".repeat(24), "Lock test idea here"); await call("desk_send_draft", { id: y, collection: "news", webflow_item_id: "c".repeat(24), sources: [{ name: "a source", url: "https://e.org" }] });
   const k = links(sent.at(-1).html, "/desk/draft/")[0]; for (let i = 0; i < 5; i++) await post(k, { code: "000000" }); assert.match(await (await post(k, { code: CODE })).text(), /locked/);
 });
+await test("desk: a note added while a draft is being written is not missed", async () => {
+  await anHourLater(); const r = await call("desk_send_pitches", { pitches: [pitch({ title: "Late note test idea", source_url: "https://example.org/6" })] }), id = r.ids[0].id, l = links(sent.at(-1).html, `/pick/${id}/draft`)[0];
+  await post(l); const n = await call("desk_queue"); await post(l, { note: "Explain a revised return" }); wfDraft("d".repeat(24), "Late note test idea");
+  const go = (claim) => call("desk_send_draft", { id, claim, collection: "news", webflow_item_id: "d".repeat(24), sources: [{ name: "a source", url: "https://e.org" }] });
+  sent.length = 0; const first = await go(n.next.claim); assert.match(first.error, /Explain a revised return/); assert.equal(sent.length, 0); const c = first.error.match(/claim "([^"]+)"/)[1]; assert.equal((await go(c)).version, 1);
+});
 await test("desk: notes arrive as readable paragraphs and lists, and cannot add HTML", async () => {
   await anHourLater(); const r = await call("desk_send_pitches", { pitches: [pitch({ title: "Readable note test idea", source_url: "https://example.org/5" })] }); const id = r.ids[0].id; await post(links(sent.at(-1).html, `/pick/${id}/draft`)[0]); const n = await call("desk_queue"); assert.equal(n.next.id, id); sent.length = 0;
   await call("desk_send_note", { id, claim: n.next.claim, message: "The paper would not open.\n\nWhat we know:\n- It came out on 24 December.\n- Nothing is <script>binding</script>.\n\n1. Try **again**\n2. See https://example.org/a?b=1." });
