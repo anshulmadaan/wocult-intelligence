@@ -11526,7 +11526,7 @@ News brief structure:
 
 - STANDFIRST RULES: Write 140 to 200 characters. Carry a distinct angle not already expressed by the headline. When supported by the evidence, relate the angle to careers, hiring, skills, pay, management, workplace culture, job security, policy, labour markets or power at work. Do not repeat, expand or paraphrase the headline. Do not use a generic explanation that the story matters to working professionals. Include the company, number or place only when needed to make the angle clear. Do not repeat these details merely because they appear in the headline. Do not begin with a generic phrase such as "The development comes as". Do not use promotional language. Do not speculate beyond the available evidence. Hand off cleanly to the body without duplicating the opening paragraph. Use sentence case while preserving proper nouns and acronyms exactly. Choose an angle that is relevant to Wocult's audience without explicitly naming the audience unless it is natural and necessary.
 
-- Body should be 200-350 words.
+- Body should be 300-500 words. Words beyond 300 must earn their place by explaining a term, showing who is affected or saying what to do next. Never pad: a story complete at 300 words stays at 300. Never go over 500.
 - Body must NOT repeat the title.
 - Body must NOT repeat the standfirst.
 - Body must NOT start by restating the headline in different words.
@@ -11558,7 +11558,7 @@ Important: The body field must contain only the article body. It must not includ
     body:JSON.stringify({
       briefType:'news_brief',
       model:'claude-sonnet-4-6',
-      max_tokens:1400,
+      max_tokens:2400,
       tools:[{"type":"web_search_20250305","name":"web_search"}],
       messages:[{role:'user',content:prompt}]
     })
@@ -11962,7 +11962,7 @@ function renderNewsBriefInstructionScreen(card) {
   var sectionTitle = document.querySelector('#step1 .wf-section div[style*="font-size:var(--text-card-title)"]');
   if (sectionTitle) sectionTitle.textContent = 'News brief instructions';
   var sectionSub = document.querySelector('#step1 .wf-section div[style*="font-size:var(--text-small)"]');
-  if (sectionSub) sectionSub.textContent = 'Add your angle before Wocult AI prepares the 200-350 word news brief.';
+  if (sectionSub) sectionSub.textContent = 'Add your angle before Wocult AI prepares the 300-500 word news brief.';
   var actions = document.querySelector('#step1 .wf-actions');
   if (actions) {
     actions.innerHTML = '<button class="btn-lg" onclick="closeWorkflow()" style="background:var(--gray);border:1px solid var(--g2);cursor:pointer;color:var(--blk)">Cancel</button><button class="btn-lg btn-y" onclick="startNewsBriefGenerationFromInstructions()">Generate news brief</button>';

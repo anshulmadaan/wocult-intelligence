@@ -20,7 +20,7 @@ const paragraphs={
 test('interactive request preserves configuration, interpolation and defaults',()=>{
  const r=request({link:'https://publisher.example/story',title:'Example headline',src:'Starting publication'},{headlineAngle:'Hiring',editorNotes:'Verify the filing'});
  assert.equal(r.url,'https://worker.example.test/generate');
- assert.equal(r.briefType,'news_brief');assert.equal(r.model,'claude-sonnet-4-6');assert.equal(r.max_tokens,1400);
+ assert.equal(r.briefType,'news_brief');assert.equal(r.model,'claude-sonnet-4-6');assert.equal(r.max_tokens,2400);
  assert.deepEqual(r.tools,[{type:'web_search_20250305',name:'web_search'}]);
  const p=r.messages[0].content;
  assert(p.includes('Starting article URL:\nhttps://publisher.example/story'));
@@ -52,7 +52,7 @@ test('interactive sourcing distinguishes discovery, primary sources and original
 test('full audience and standfirst paragraphs survive exactly once without interactive examples',()=>{
  const p=request().messages[0].content;
  for(const [label,paragraph] of Object.entries(paragraphs)){assert(p.includes(paragraph),label);assert.equal(p.split(label+':').length-1,1);}
- for(const rule of ['Explain why this matters to working professionals.','Use British English.','Body should be 200-350 words.','Body must be valid HTML paragraphs only.'])assert(p.includes(rule));
+ for(const rule of ['Explain why this matters to working professionals.','Use British English.','Body should be 300-500 words.','Body must be valid HTML paragraphs only.'])assert(p.includes(rule));
  assert.doesNotMatch(p,/JPMorgan|Positive standfirst example|Negative standfirst example/);
  const schema=JSON.parse(p.split('Return JSON only:\n')[1].split('\n\nImportant:')[0]);
  assert.deepEqual(Object.keys(schema),['title','slug','standfirst','body','seoDescription','sourceName','sourceUrl','beat','publishedDate']);
