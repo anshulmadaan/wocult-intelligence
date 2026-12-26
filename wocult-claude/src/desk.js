@@ -4,6 +4,7 @@
 import { ToolError, need, hmac, sameSecret, escapeHtml, words } from "./lib.js";
 import { serveArt, makeArt, slideImages } from "./art.js";
 import { SPOTS, usual, place, canPick, offered } from "./places.js";
+import { progress, liveScript, LIVE_STYLE } from "./progress.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
 
 export const PEOPLE = { ash: { name: "Anshul", email: "ash@wocult.com" }, divya: { name: "Divya", email: "divya@wocult.com" } };
@@ -521,16 +522,23 @@ export function creditBody(body, old, pic) {
 }
 
 // What an editor sees when the other one got to a story first.
-function taken(s, who) {
+async function taken(d, s, who) {
   const mine = s.chosen_by === who, name = PEOPLE[s.chosen_by]?.name || "Someone", title = `<p>${escapeHtml(s.title)}</p>`;
   if (s.status === "published") return page(`<h1>This story is already live</h1><p><a href="${escapeHtml(s.live_url)}">${escapeHtml(s.title)}</a></p>`);
   if (s.status === "passed") return page(mine ? `<h1>You have already passed this story</h1>${title}` : `<h1>${name} has passed this story</h1>${title}<p>You can't work on it any more.</p>`);
-  const next = { draft_requested: "The draft will come to both of you by email.", work_requested: "The new version of the idea will come to both of you by email.", changes_requested: "A new draft will come to both of you by email." }[s.status] || "The draft is already in your email.";
-  return page(`<h1>${mine ? "You have already picked this story" : `${name} is already working on this story`}</h1>${title}<p>${next}</p>`);
+  return livePage(d, s, who, `<h1>${mine ? "You have already picked this story" : `${name} is already working on this story`}</h1>${title}`);
 }
 
+// The live status box, and the script that keeps it up to date.
+const statusOf = async (d, s, who) => progress(d, s, async () => `/desk/draft/${s.id}/${s.version}/${who}/${await d.sign("draft", s.id, s.version, who)}`);
+async function livePage(d, s, who, before, after = "") {
+  const first = await statusOf(d, s, who), url = `/desk/status/${s.id}/${who}/${await d.sign("status", s.id, who)}`;
+  return page(`${LIVE_STYLE}${before}<div id="live">${first.html}</div><p id="say" role="status" style="position:absolute;clip-path:inset(50%);height:1px;overflow:hidden"></p><div id="add">${after}</div>`, 200, liveScript(url, first));
+}
+const BACK = (label) => `You can close this tab. To see this page again, click ${label} in the same email.`;
+
 // Every confirmation says what happens next, in what form and to whom.
-const next = (text) => `<p style="margin-bottom:0"><b>What happens next</b></p><p style="margin-top:4px">${text}</p><p>You can close this tab.</p>`;
+const next = (text, close = "You can close this tab.") => `<p style="margin-bottom:0"><b>What happens next</b></p><p style="margin-top:4px">${text}</p><p>${close}</p>`;
 const NEXT = {
   draft: "We write the full story now. The draft comes to you and the other editor by email, usually within 10 minutes. From that email you can change it or publish it. Nothing goes live without the code.",
   work: "We rework the idea now. The new version comes to you and the other editor by email, usually within 10 minutes. It is only the idea, not a draft. If you like it, click Draft it in that email and we will write the story.",
@@ -558,19 +566,26 @@ export async function deskSite(request, env) {
     // Mail scanners open links on their own. The page saves the click itself, so a scanner that only reads the link changes nothing.
     if (!form) return page(`<h1>Saving your answer</h1><p>${escapeHtml(s.title)}</p><form method="post" id="f"><noscript><button>Save</button></noscript></form>`, 200, "document.getElementById('f').submit()");
     const note = String(form.get("note") || "").trim().slice(0, 5000);
-    if (note && (s.chosen_by !== who || ["passed", "published"].includes(s.status))) return taken(s, who);
+    if (note && (s.chosen_by !== who || ["passed", "published"].includes(s.status))) return taken(d, s, who);
     if (note) {
       const kind = { draft_requested: "draft", work_requested: "work" }[s.status];
       // The work was finished before the note was sent, so nobody would read it. Say so and give the words back.
       if (!kind) return page(`<h1>Your note came a little late</h1><p>${escapeHtml(s.title)}</p><p>${s.status === "pitched" ? "The new version of this idea is already in your email. To add your note, click Change the idea in that email." : "The draft is already in your email. To add your note, use the Send changes button in that email."}</p><label for="k">What you wrote, to copy</label><textarea id="k" readonly>${escapeHtml(note)}</textarea>`);
       await d.addNote(s.id, who, note);
-      return page(`<h1>We have your note</h1><p>${escapeHtml(s.title)}</p><p>${kind === "draft" ? "We will use it in the draft." : "We will use it to rework the idea."}</p>${next(NEXT[kind])}`);
+      return livePage(d, s, who, `<h1>We have your note</h1><p>${escapeHtml(s.title)}</p><p>${kind === "draft" ? "We will use it in the draft." : "We will use it to rework the idea."}</p>`, next(NEXT[kind], BACK(kind === "draft" ? "Draft it" : "Change the idea")));
     }
     const r = await d.choose(s.id, who, action), c = r.story;
-    if (!r.changed) return taken(c, who);
-    const said = { draft: "We are writing the draft", work: "Tell us what to change", pass: "You have passed this idea" }[action];
+    if (!r.changed) return taken(d, c, who);
+    const said = { draft: "Draft requested", work: "Change requested", pass: "You have passed this idea" }[action];
     const label = action === "work" ? "What should change?" : "Anything we should know? (optional)";
-    return page(`<h1>${said}</h1><p>${escapeHtml(s.title)}</p>${action === "pass" ? next(NEXT.pass) : `<form method="post"><label for="n">${label}</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Send note</button></form><div style="border-top:1px solid #CFC7BA;margin-top:32px;padding-top:12px">${next(NEXT[action])}</div>`}`);
+    if (action === "pass") return page(`<h1>${said}</h1><p>${escapeHtml(s.title)}</p>${next(NEXT.pass)}`);
+    return livePage(d, c, who, `<h1>${said}</h1><p>${escapeHtml(s.title)}</p>`, `<form method="post"><label for="n">${label}</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Send note</button></form><div style="border-top:1px solid #CFC7BA;margin-top:32px;padding-top:12px">${next(NEXT[action], BACK(action === "draft" ? "Draft it" : "Change the idea"))}</div>`);
+  }
+  if (parts[0] === "status" && parts.length === 4) {
+    const [, id, who, sig] = parts;
+    if (!/^\d+$/.test(id) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("status", Number(id), who)))) return gone();
+    const s = await d.story(Number(id)); if (!s) return gone();
+    return Response.json(await statusOf(d, s, who), { headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex" } });
   }
   if (parts[0] === "art" && [2, 3].includes(parts.length)) return serveArt(env, parts[1], parts[2]);
   const net = Object.keys(NETWORKS).find((k) => [NETWORKS[k].ask, NETWORKS[k].post].includes(parts[0])), { name, one, ask, post: postPath } = NETWORKS[net] || {};
