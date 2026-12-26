@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
-import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, pitchEmail, draftEmail, noteEmail, socialEmail, NETWORKS } from "./desk.js";
+import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, pitchEmail, draftEmail, noteEmail, socialEmail, storyDate, NETWORKS } from "./desk.js";
 import { makeArt, slideImages } from "./art.js";
 import { bufferReady, wocultPage } from "./buffer.js";
 
@@ -148,7 +148,7 @@ export function deskTools(env, read, write) {
       for (const x of p.slides || []) need(x.paragraphs?.length || x.rows?.length, `The slide "${x.title}" is empty.`);
     }
     for (const u of new Set(a.posts.filter((p) => p.format !== "number").map((p) => p.photo_url))) await d.checkPicture({ url: u }, "posts");
-    const date = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" }).format(new Date(s.published_at)), posts = [];
+    const date = storyDate(s), posts = [];
     for (const p of a.posts) posts.push({ angle: p.angle, recommended: p.recommended, headline: p.headline, text: p.text, alt: p.alt, format: p.format, slides: (p.slides?.length || 0) + 1, given: p, ...(await makeArt(env, s.section, date, p, network)) });
     if (a.preview) return { sent: false, look_at: posts.map((p, n) => ({ post: n + 1, picture: artUrl(p.preview || p.file) })), next: "Open and look at each picture. When all three are right, call this tool again with preview set to false." };
     if (insta) for (const p of posts) p.files = p.format === "carousel" ? await slideImages(env, s.section, date, p.given) : [p.file];
