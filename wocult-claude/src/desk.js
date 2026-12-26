@@ -59,12 +59,26 @@ export function desk(env) {
 
   async function choose(id, who, action) {
     const status = { draft: "draft_requested", work: "work_requested", pass: "passed" }[action];
-    const r = await q("UPDATE stories SET status = ?, chosen_by = ?, chosen_at = ?, updated_at = ?, claimed_at = NULL, tries = 0 WHERE id = ? AND status IN ('pitched','passed') AND status != ?", status, who, now(), now(), id, status).run();
+    const r = await q("UPDATE stories SET status = ?, chosen_by = ?, chosen_at = ?, updated_at = ?, claimed_at = NULL, tries = 0 WHERE id = ? AND (status = 'pitched' OR (status = 'passed' AND chosen_by = ?)) AND status != ?", status, who, now(), now(), id, who, status).run();
     if (!r.meta.changes) return { changed: false, story: await story(id) };
     await log(id, who, `chose_${action}`);
     const started = action === "pass" ? "" : await wake().catch(() => "failed");
+    if (action !== "pass") { await setMeta(`pick_due:${id}`, `${who}:${action}:0`); await tellOther(id).catch(() => {}); }
     return { changed: true, started, story: await story(id) };
   }
+
+  // Tells the other editor that a story has been picked. If the email fails, the next checks try again.
+  async function tellOther(id) {
+    const key = `pick_due:${id}`, value = await meta(key);
+    if (!value) return;
+    const take = await q("DELETE FROM meta WHERE key = ? AND value = ?", key, value).run();
+    if (!take.meta.changes) return;
+    const [who, action, tries] = value.split(":"), s = await story(id), other = Object.keys(PEOPLE).filter((w) => w !== who), name = PEOPLE[who].name;
+    const sent = await mail(`${name} has picked: ${s.title}`, () => `<p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)}</p><h1>${escapeHtml(s.title)}</h1><p>${name} is working on this story and has asked for ${action === "draft" ? "a draft" : "a change to the idea"}. You do not need to do anything. ${action === "draft" ? "The draft" : "The new version of the idea"} will come to both of you.</p>`, other).catch(() => ({}));
+    if (other.some((w) => sent[PEOPLE[w].name] !== "sent") && Number(tries) < 60) await setMeta(key, `${who}:${action}:${Number(tries) + 1}`);
+  }
+  // Who asked for the changes now being made to a draft.
+  const changer = async (id) => (await q("SELECT who FROM events WHERE story_id = ? AND type = 'comment' ORDER BY id DESC LIMIT 1", id).first())?.who;
 
   async function addNote(id, who, text) {
     await log(id, who, "note", text);
@@ -327,6 +341,7 @@ export function desk(env) {
       if (s?.status === "published") await sendLive(s, null, null, PEOPLE[person] ? [person] : undefined).catch(() => {});
     }
     for (const m of (await q("SELECT key FROM meta WHERE key LIKE 'live_due:%' LIMIT 5").all()).results) await sendDue(Number(m.key.split(":")[1])).catch(() => {});
+    for (const m of (await q("SELECT key FROM meta WHERE key LIKE 'pick_due:%' LIMIT 5").all()).results) await tellOther(Number(m.key.split(":")[1])).catch(() => {});
     await clearSpots().catch(() => {});
     await checkPosts().catch(() => {});
     await readReplies().catch((e) => setMeta("inbox_error", String(e.message).slice(0, 200)));
@@ -342,7 +357,7 @@ export function desk(env) {
     if (stale || slow) await wake(5).catch(() => {});
   }
 
-  return { db, q, story, social, socialNote, askSocial, changeSocial, postSocial, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, addNote, comment, publish, readReplies, tick, wf, collectionId };
+  return { db, q, story, social, socialNote, askSocial, changeSocial, postSocial, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
 }
 
 const DATE_FIELDS = new Set(["published-date", "published-iso", "publish-date"]);
@@ -443,6 +458,15 @@ export function creditBody(body, old, pic) {
   return html + line;
 }
 
+// What an editor sees when the other one got to a story first.
+function taken(s, who) {
+  const mine = s.chosen_by === who, name = PEOPLE[s.chosen_by]?.name || "Someone", title = `<p>${escapeHtml(s.title)}</p>`;
+  if (s.status === "published") return page(`<h1>This story is already live</h1><p><a href="${escapeHtml(s.live_url)}">${escapeHtml(s.title)}</a></p>`);
+  if (s.status === "passed") return page(mine ? `<h1>You have already passed this story</h1>${title}` : `<h1>${name} has passed this story</h1>${title}<p>You can't work on it any more.</p>`);
+  const next = { draft_requested: "The draft will come to both of you by email.", work_requested: "The new version of the idea will come to both of you by email.", changes_requested: "A new draft will come to both of you by email." }[s.status] || "The draft is already in your email.";
+  return page(`<h1>${mine ? "You have already picked this story" : `${name} is already working on this story`}</h1>${title}<p>${next}</p>`);
+}
+
 const nonce = () => crypto.randomUUID().replace(/-/g, "");
 function page(body, status = 200, script = "") {
   const n = nonce();
@@ -461,10 +485,10 @@ export async function deskSite(request, env) {
     // Mail scanners open links on their own. The page saves the click itself, so a scanner that only reads the link changes nothing.
     if (!form) return page(`<h1>Saving your answer</h1><p>${escapeHtml(s.title)}</p><form method="post" id="f"><noscript><button>Save</button></noscript></form>`, 200, "document.getElementById('f').submit()");
     const note = String(form.get("note") || "").trim().slice(0, 5000);
+    if (note && s.chosen_by !== who) return taken(s, who);
     if (note) { await d.addNote(s.id, who, note); return page("<h1>Note saved</h1><p>You can close this tab.</p>"); }
     const r = await d.choose(s.id, who, action), c = r.story;
-    const chose = { draft_requested: "a draft", work_requested: "a change to the idea", passed: "a pass" }[c.status];
-    if (!r.changed) return page(`<h1>Already answered</h1><p>${escapeHtml(PEOPLE[c.chosen_by]?.name || "Someone")} ${chose ? `asked for ${chose}.` : "has already moved this story on."}</p>`);
+    if (!r.changed) return taken(c, who);
     const said = { draft: ["We are on it", r.started === "started" || r.started === "already_started" ? "Drafting starts now. The draft will come by email." : "Saved. The draft will come by email."], work: ["Tell us what to change", "The reworked idea will come by email."], pass: ["Passed", "We will not bring this one back."] }[action];
     return page(`<h1>${said[0]}</h1><p>${escapeHtml(s.title)}</p><p>${said[1]} You can close this tab.</p>${action === "pass" ? "" : `<form method="post"><label for="n">Add a note (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Save note</button></form>`}`);
   }
@@ -526,6 +550,9 @@ export async function deskSite(request, env) {
     const show = (error = "", status = 200) => page(`<h1>${escapeHtml(s.title)}</h1><p>Draft ${v}</p>${now ? `<img src="${escapeHtml(now.url)}" alt="${escapeHtml(now.alt)}"><p>This picture will be published. To change it, use the buttons in the draft email.</p>` : ""}${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}<form method="post"><label for="t">What should change?</label><textarea id="t" name="comment" maxlength="8000" required></textarea><button>Send changes</button></form><form method="post"><h2 class="part">Publish it</h2>${choices}<label for="c">6-digit code</label><input id="c" name="code" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required>${s.legal ? `<label class="check"><input type="checkbox" name="ajay" value="yes" required> Ajay has cleared this story</label>` : ""}<button>Publish on wocult.com</button></form>`, status);
     if (s.status === "published") return page(`<h1>Already live</h1><p><a href="${escapeHtml(s.live_url)}">${escapeHtml(s.title)}</a></p>`);
     if (s.version !== v) return page("<h1>There is a newer draft</h1><p>Please use the newest email for this story.</p>");
+    // One person changes a draft at a time. When the new draft is sent, it is open to both again.
+    const by = s.status === "changes_requested" ? await d.changer(s.id) : null, typed = String(form?.get("comment") || "").trim();
+    if (by && by !== who) return page(`<h1>${PEOPLE[by]?.name || "Someone"} is already working on this draft</h1><p>${escapeHtml(s.title)}</p><p>Changes have been asked for, and a new draft will come to both of you by email. You can add yours then.</p>${typed ? `<label for="k">What you wrote, to copy</label><textarea id="k" readonly>${escapeHtml(typed)}</textarea>` : ""}`);
     if (!form) return show();
     const text = String(form.get("comment") || "").trim().slice(0, 8000);
     if (text) {
