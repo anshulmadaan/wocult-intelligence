@@ -29,7 +29,7 @@ Ideas and drafts are emailed from studio@wocult.com to the two editors, through 
 | `DESK_CODE` | the 6-digit publish code, known only to the editors |
 | `DESK_FIRE_URL`, `DESK_FIRE_TOKEN` | from the scheduled task's API trigger, so a click starts Claude at once |
 
-Each draft email offers three pictures and three headlines, and says where the story will appear. The editors choose the headline and the place on the publish page. The named places and the Webflow switches behind them are in `src/places.js`; the big-story spots and What's Hot are offered only when the D1 `meta` row `leads_ready` is `1`, which needs the page order that uses the Section lead switch to be live on wocult.com. Editors answer with the buttons in the email. Reading email replies is switched off; it would need `DESK_READ_REPLIES` set to `on` and the Microsoft permission `Mail.Read`, limited to studio@wocult.com. To stop the desk, delete `DESK_CODE` (no publishing) or `DESK_LINK_KEY` (no links).
+Each draft email offers three pictures and three headlines, and says where the story will appear. The editors choose the headline and the place on the publish page. The named places and the Webflow switches behind them are in `src/places.js`; the Featured spots and What's Hot are offered only when the D1 `meta` row `leads_ready` is `1`, which needs the page order that uses the Section lead switch to be live on wocult.com. Editors answer with the buttons in the email. Reading email replies is switched off; it would need `DESK_READ_REPLIES` set to `on` and the Microsoft permission `Mail.Read`, limited to studio@wocult.com. To stop the desk, delete `DESK_CODE` (no publishing) or `DESK_LINK_KEY` (no links).
 
 ## Turn it off
 

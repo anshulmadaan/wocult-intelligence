@@ -7,17 +7,17 @@ const SHELF = { ac8180d46d8ed3f2fdbac115000ceb22: "5 minutes", "7646ba6daeb6d676
 // Spots that hold one story at a time. `is` finds the story there now; `off` takes it out.
 export const SPOTS = {
   hot: { name: "What's Hot, the lead story on the front page", is: (f) => f.hot === true, off: { hot: false } },
-  "Work Culture": { name: "Work Culture on the front page, the big story", is: (f) => f["section-lead"] === true && f["affairs-page-section"] === PART.culture, off: { "section-lead": false } },
-  "Worklife Playbook": { name: "The Working Life Playbook on the front page, the big story", is: (f) => f["section-lead"] === true && f.category === CAT.playbook, off: { "section-lead": false } },
-  Unwind: { name: "This week's story, the big story on the Unwind page", is: (f) => f["section-lead"] === true && f.category === CAT.unwind, off: { "section-lead": false } },
-  "Affairs (Long View)": { name: "Top story on the Affairs page", is: (f) => f["featured-on-affairs"] === true, off: { "featured-on-affairs": false } }
+  "Work Culture": { name: "Featured in Work Culture, the large story in that block on the front page", is: (f) => f["section-lead"] === true && f["affairs-page-section"] === PART.culture, off: { "section-lead": false } },
+  "Worklife Playbook": { name: "Featured in Playbook, the large story in that block on the front page", is: (f) => f["section-lead"] === true && f.category === CAT.playbook, off: { "section-lead": false } },
+  Unwind: { name: "Featured in Unwind, This week's story on the Unwind page", is: (f) => f["section-lead"] === true && f.category === CAT.unwind, off: { "section-lead": false } },
+  "Affairs (Long View)": { name: "Featured in Affairs, the top story on the Affairs page", is: (f) => f["featured-on-affairs"] === true, off: { "featured-on-affairs": false } }
 };
 
 // The usual spot for a story, and the switches that put it there.
 export function usual(section, f = {}, ready = true) {
   if (section === "News brief") return { name: "Latest News on the front page, and the News and Affairs pages. The newest brief is on top", set: {} };
-  if (section === "Work Culture") return { name: `Work Culture on the front page, ${ready ? "one of the two smaller stories" : "the big story until a newer one arrives"}`, set: { trending: true, "affairs-page-section": PART.culture, "section-lead": false } };
-  if (section === "Worklife Playbook") return { name: `The Working Life Playbook on the front page, ${ready ? "one of the two smaller stories" : "the big story until a newer one arrives"}`, set: { "section-lead": false } };
+  if (section === "Work Culture") return { name: `Work Culture on the front page, ${ready ? "one of the two smaller stories" : "the large story until a newer one arrives"}`, set: { trending: true, "affairs-page-section": PART.culture, "section-lead": false } };
+  if (section === "Worklife Playbook") return { name: `The Working Life Playbook on the front page, ${ready ? "one of the two smaller stories" : "the large story until a newer one arrives"}`, set: { "section-lead": false } };
   if (section === "Signals") return { name: "Signals on the front page, with the three newest", set: {} };
   if (section === "Legally Yours") return { name: "Legally Yours on the front page, with the three newest", set: { "show-on-front-page": true } };
   if (section === "Unwind") return { name: `The Unwind page, on the shelf called ${SHELF[f["unwind-time"]] || "The weekend"}`, set: { "section-lead": false, ...(!SHELF[f["unwind-time"]] && { "unwind-time": "5c61173a885a75cd0a9ec10c604c75c7" }) } };
@@ -33,7 +33,7 @@ export function place(section, f, { spot, front } = {}, ready = true) {
   if (!news && section !== "Unwind" && front === "pick") { set["editor-pick"] = true; names.push("Editor's Pick on the front page"); }
   return { set, takes, names };
 }
-// The three big-story spots and What's Hot need the page order that uses the Section lead switch.
+// The three Featured spots and What's Hot need the page order that uses the Section lead switch.
 // Until that page design is live, only the Affairs top story and Editor's Pick are offered.
 export const offered = (key, ready) => ready || key === "Affairs (Long View)";
 export const canPick = (section) => !["News brief", "Unwind"].includes(section);
