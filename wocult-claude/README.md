@@ -41,3 +41,6 @@ Remove the connector in Claude to stop using it. To cut off access at once, dele
 
 ## LinkedIn posts
 When a story goes live, the email has a "Make the LinkedIn post" button. Claude writes three angles and calls `desk_send_social`. `src/art.js` holds the one fixed template (photo, big number, carousel) and the colour for each section. Cloudflare's browser (`BROWSER`) draws the artwork, and it is kept in the R2 bucket `wocult-desk-art` (`DESK_ART`). An editor posts an angle on Wocult's LinkedIn page with the 6-digit code, through Buffer (`src/buffer.js`, secret `BUFFER_API_KEY`), or downloads the artwork and posts by hand. Set `BUFFER_FIRST_COMMENT` to `on` only with a paid Buffer plan.
+
+## Instagram posts
+The same flow, with its own button, its own table (`instagram`) and the same code. The editors get single images and a carousel and choose one. A carousel is sent to Buffer as an ordinary post with one picture for each slide (`slideImages` in `src/art.js`). `NETWORKS` in `src/desk.js` holds what differs between the two. The Wocult Instagram account must be connected in Buffer.

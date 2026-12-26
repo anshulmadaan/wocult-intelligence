@@ -1,4 +1,4 @@
-// Posts an approved LinkedIn post to Wocult's page through Buffer. Called only after an editor's 6-digit code.
+// Posts an approved post to Wocult's LinkedIn page or Instagram account through Buffer. Called only after an editor's 6-digit code.
 import { ToolError, need } from "./lib.js";
 
 const auth = (env) => ({ Authorization: `Bearer ${String(env.BUFFER_API_KEY).trim()}`, "Content-Type": "application/json" });
@@ -12,14 +12,15 @@ async function gql(env, query, variables = {}) {
   return d.data;
 }
 
-// Only a LinkedIn company page with Wocult in its name is ever used.
-export async function wocultPage(env) {
+// Only a LinkedIn company page, or an Instagram account, with Wocult in its name is ever used.
+export async function wocultPage(env, network = "linkedin") {
+  const insta = network === "instagram", what = insta ? "Instagram account" : "LinkedIn page";
   need(bufferReady(env), "Buffer is not connected yet.");
   const orgs = (await gql(env, "query { account { organizations { id } } }")).account.organizations, found = [];
   for (const o of orgs) for (const c of (await gql(env, "query($input: ChannelsInput!) { channels(input: $input) { id name displayName service type isDisconnected } }", { input: { organizationId: o.id } })).channels)
-    if (c.service === "linkedin" && c.type === "page" && /wocult/i.test(`${c.name} ${c.displayName}`)) found.push({ ...c, organizationId: o.id });
-  need(found.length === 1, found.length ? "Buffer has more than one Wocult LinkedIn page, so nothing was posted." : "Buffer has no LinkedIn page called Wocult. Connect the company page, not a personal profile.");
-  need(!found[0].isDisconnected, "Buffer has lost its connection to the Wocult LinkedIn page. Reconnect it in Buffer, then try again.");
+    if (c.service === network && (insta || c.type === "page") && /wocult/i.test(`${c.name} ${c.displayName}`)) found.push({ ...c, organizationId: o.id });
+  need(found.length === 1, found.length ? `Buffer has more than one Wocult ${what}, so nothing was posted.` : insta ? "Instagram is not connected in Buffer yet. Connect the Wocult Instagram account there, then try again." : "Buffer has no LinkedIn page called Wocult. Connect the company page, not a personal profile.");
+  need(!found[0].isDisconnected, `Buffer has lost its connection to the Wocult ${what}. Reconnect it in Buffer, then try again.`);
   return found[0];
 }
 
@@ -38,9 +39,12 @@ async function upload(env, page, url, filename) {
 }
 
 // Everything before "sending" can fail safely. After it, the post may be out, so the caller must not retry by itself.
-export async function sendToLinkedIn(env, { text, url, format, title, firstComment }, sending) {
-  const page = await wocultPage(env), pdf = format === "carousel", id = await upload(env, page, url, pdf ? "wocult.pdf" : "wocult.jpg");
-  const input = { channelId: page.id, schedulingType: "automatic", mode: "shareNow", text, assets: [pdf ? { document: { id, title } } : { image: { id } }], ...(env.BUFFER_FIRST_COMMENT === "on" && { metadata: { linkedin: { firstComment } } }) };
+export async function sendPost(env, network, { text, urls, format, title, alt, firstComment }, sending) {
+  const insta = network === "instagram", page = await wocultPage(env, network), pdf = !insta && format === "carousel", ids = await Promise.all(urls.map((u, n) => upload(env, page, u, pdf ? "wocult.pdf" : `wocult-${n + 1}.jpg`)));
+  // On Instagram a carousel is an ordinary post with several pictures, in order.
+  const assets = insta ? ids.map((id, n) => ({ image: { id, metadata: { altText: ids.length > 1 ? `Slide ${n + 1} of ${ids.length}. ${alt}` : alt } } })) : [pdf ? { document: { id: ids[0], title } } : { image: { id: ids[0] } }];
+  const metadata = insta ? { instagram: { type: "post", shouldShareToFeed: true } } : env.BUFFER_FIRST_COMMENT === "on" ? { linkedin: { firstComment } } : null;
+  const input = { channelId: page.id, schedulingType: "automatic", mode: "shareNow", text, assets, ...(metadata && { metadata }) };
   await sending();
   const r = (await gql(env, "mutation($input: CreatePostInput!) { createPost(input: $input) { __typename ... on PostActionSuccess { post { id } } ... on MutationError { message } } }", { input })).createPost;
   if (r.__typename !== "PostActionSuccess") throw Object.assign(new ToolError(`Buffer did not accept the post: ${r.message || "no reason given"}`), { refused: r.__typename !== "UnexpectedError" });

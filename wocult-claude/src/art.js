@@ -1,4 +1,4 @@
-// The fixed LinkedIn template. Claude supplies words and a photo; the look never changes from here.
+// The fixed template for LinkedIn and Instagram artwork. Claude supplies words and a photo; the look never changes from here.
 // Drawn by Cloudflare's browser, kept in the DESK_ART bucket, and served from unguessable addresses.
 import { ToolError, need, hmac, escapeHtml } from "./lib.js";
 import { serif, sans, sansBold, speck, markDark, markLight } from "./artAssets.js";
@@ -62,11 +62,19 @@ async function draw(env, kind, html, viewport) {
   return key;
 }
 
-// One image for a single post. For a carousel, the PDF to upload and one picture showing every slide.
-export async function makeArt(env, section, date, a) {
+// Instagram takes a carousel as separate pictures, one for each slide, two drawn at a time.
+export async function slideImages(env, section, date, a) {
+  const list = slides(section, date, a), files = [];
+  for (let i = 0; i < list.length; i += 2) files.push(...(await Promise.all(list.slice(i, i + 2).map((x) => draw(env, "image", artHtml([x]), { width: 1080, height: 1350 })))));
+  return files;
+}
+
+// One image for a single post. For a carousel, one picture showing every slide and, for LinkedIn, the PDF to upload.
+export async function makeArt(env, section, date, a, network = "linkedin") {
   const list = slides(section, date, a);
   if (a.format !== "carousel") return { file: await draw(env, "image", artHtml(list), { width: 1080, height: 1350 }) };
-  return { preview: await draw(env, "sheet", artHtml(list, true), { width: 1668, height: 675 }), file: await draw(env, "pdf", artHtml(list), { width: 1080, height: 1350 }) };
+  const preview = await draw(env, "sheet", artHtml(list, true), { width: 1668, height: 675 });
+  return network === "instagram" ? { preview } : { preview, file: await draw(env, "pdf", artHtml(list), { width: 1080, height: 1350 }) };
 }
 
 export async function serveArt(env, key, name) {
