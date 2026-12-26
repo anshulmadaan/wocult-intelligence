@@ -10,7 +10,7 @@ const emailTime = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolka
 const claim = z.string().max(60).optional().describe("The claim value desk_queue returned for this story");
 
 const HOW_SOCIAL = "The editors want LinkedIn posts for this live story. Read the 'LinkedIn posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three posts with clearly different angles, using only facts in the live story, and send them with desk_send_social (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong, then call it again with preview set to false. If it cannot be done, call desk_send_note with the claim and explain why. Do not change the story, Webflow or the Pitch log.";
-const HOW_INSTAGRAM = "The editors want Instagram posts for this live story, and will choose between one image and a carousel. Read the 'Instagram posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three options, usually two single images and one carousel, using only facts in the live story, and send them with desk_send_social, with network set to instagram (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong, then call it again with preview set to false. If it cannot be done, call desk_send_note with the claim and explain why. Do not change the story, Webflow or the Pitch log.";
+const HOW_INSTAGRAM = "The editors want Instagram posts for this live story, and will choose between one image and a carousel. Read the 'Instagram posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three options, usually two single images and one carousel, using only facts in the live story, and send them with desk_send_social (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong, then call it again with preview set to false. If it cannot be done, call desk_send_note with the claim and explain why. Do not change the story, Webflow or the Pitch log.";
 const line = (min, max) => z.string().min(min).max(max);
 const artwork = {
   title: line(8, 80).optional().describe("photo and carousel: the headline on the picture. Say plainly what the news is"),
@@ -122,11 +122,15 @@ export function deskTools(env, read, write) {
   });
 
   write("desk_send_social", "Email LinkedIn or Instagram posts", "Email three LinkedIn or Instagram posts, each with artwork, for a story that is already live. The desk draws the artwork from its fixed template; you supply the words and a photo. Nothing is posted by this tool. Use preview first to see the artwork without sending.", {
-    id: z.number().int().positive(), claim, network: z.enum(["linkedin", "instagram"]).default("linkedin").describe("The network desk_queue named"), preview: z.boolean().describe("true draws the artwork and returns the addresses to look at. false emails the editors"),
+    id: z.number().int().positive(), claim, network: z.enum(["linkedin", "instagram"]).optional().describe("Not needed: the desk knows it from the claim"), preview: z.boolean().describe("true draws the artwork and returns the addresses to look at. false emails the editors"),
     posts: z.array(z.object({ angle: line(5, 70).describe("What this angle is, in a few plain words"), recommended: z.boolean().default(false), headline: line(10, 110).describe("The first line of the post. The desk makes it bold on LinkedIn"), text: line(80, 1600).describe("The rest of the post in short paragraphs separated by blank lines. No links and no hashtags"), alt: line(10, 300).describe("What the artwork shows, for people who cannot see it"), format: z.enum(["photo", "number", "carousel"]), ...artwork }).strict()).length(3),
     note: z.string().max(800).default("").describe("Only what the editors need to know"), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
-    const d = await open(), s = await d.story(a.id), net = NETWORKS[a.network], insta = a.network === "instagram", j = await d.social(a.id, a.network); need(s?.status === "published" && j, `Nobody has asked for ${net.name} posts for this story.`);
+    const d = await open(), s = await d.story(a.id), rows = {};
+    for (const k of Object.keys(NETWORKS)) rows[k] = await d.social(a.id, k);
+    // The claim belongs to one network, so the posts can never go to the other.
+    const network = Object.keys(rows).find((k) => a.claim && rows[k]?.claimed_at === a.claim) || a.network || "linkedin", net = NETWORKS[network], insta = network === "instagram", j = rows[network];
+    need(!a.network || a.network === network, `This claim is for ${net.name} posts.`); need(s?.status === "published" && j, `Nobody has asked for ${net.name} posts for this story.`);
     need(["requested", "changes_requested"].includes(j.status) && j.claimed_at && j.claimed_at === a.claim, "The editors have added something new, or this was not taken from the queue. Call desk_queue and work from what it returns.");
     const { results: late } = await d.q("SELECT who, text FROM events WHERE story_id = ? AND type = ? AND at > ? ORDER BY id", s.id, `${net.log}_note`, j.claimed_at).all();
     if (late.length) { const t = now(); await d.q(`UPDATE ${net.table} SET claimed_at = ? WHERE story_id = ? AND claimed_at = ?`, t, s.id, j.claimed_at).run(); need(false, `Nothing was sent yet. The editors added this while you were working: ${late.map((e) => `${PEOPLE[e.who]?.name || e.who}: "${e.text}"`).join(" / ")}. Do what it asks, then call this tool again with claim "${t}".`); }
@@ -143,13 +147,13 @@ export function deskTools(env, read, write) {
     }
     for (const u of new Set(a.posts.filter((p) => p.format !== "number").map((p) => p.photo_url))) await d.checkPicture({ url: u }, "posts");
     const date = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" }).format(new Date(s.published_at)), posts = [];
-    for (const p of a.posts) posts.push({ angle: p.angle, recommended: p.recommended, headline: p.headline, text: p.text, alt: p.alt, format: p.format, slides: (p.slides?.length || 0) + 1, given: p, ...(await makeArt(env, s.section, date, p, a.network)) });
+    for (const p of a.posts) posts.push({ angle: p.angle, recommended: p.recommended, headline: p.headline, text: p.text, alt: p.alt, format: p.format, slides: (p.slides?.length || 0) + 1, given: p, ...(await makeArt(env, s.section, date, p, network)) });
     if (a.preview) return { sent: false, look_at: posts.map((p, n) => ({ post: n + 1, picture: artUrl(p.preview || p.file) })), next: "Open and look at each picture. When all three are right, call this tool again with preview set to false." };
     if (insta) for (const p of posts) p.files = p.format === "carousel" ? await slideImages(env, s.section, date, p.given) : [p.file];
     const row = await d.q(`UPDATE ${net.table} SET status = 'with_editors', version = version + 1, posts = ?, claimed_at = NULL, tries = 0, updated_at = ? WHERE story_id = ? AND claimed_at = ? RETURNING version`, JSON.stringify(posts), now(), s.id, a.claim).first();
     need(row, "The editors added something while this was being sent. Call desk_queue again.");
     await d.log(s.id, "claude", `${net.log}_sent`, `Version ${row.version}. ${a.note}`);
-    return { id: s.id, version: row.version, email: await d.mail(`${net.name}: ${s.title}${row.version > 1 ? ` (version ${row.version})` : ""}`, (who) => socialEmail(d, s, row.version, posts, a.note, who, a.network), a.only_to ? [a.only_to] : undefined) };
+    return { id: s.id, version: row.version, email: await d.mail(`${net.name}: ${s.title}${row.version > 1 ? ` (version ${row.version})` : ""}`, (who) => socialEmail(d, s, row.version, posts, a.note, who, network), a.only_to ? [a.only_to] : undefined) };
   });
 
   write("desk_offer_social", "Email the share buttons again", "Email the editors the live link and the buttons that make the LinkedIn and Instagram posts again, for a story the desk published. Use only when an editor asks.", { id: z.number().int().positive() }, async (a) => {
