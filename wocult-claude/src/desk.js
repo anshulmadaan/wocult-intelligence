@@ -425,6 +425,8 @@ export async function contentHash(fieldData, collection) {
   return hmac("wocult-desk-content", collection + JSON.stringify(tidy(data)));
 }
 
+// "No" typed in an optional box means there is nothing to add. It must never read as an instruction to stop.
+export const noNote = (v) => /^(no|nope|none|nil|nothing|na|n\/a|no notes?|nothing to add|no comments?|no,? thanks?|-+|\.+)[.!\s]*$/i.test(String(v || "").trim());
 const FILLER = /\b(approved?|publish(ed)?|go|live|ok(ay)?|yes|please|thanks?|thank you|code|is|it|the|this|looks?|good|great|done|ahead|now|hi|hello|ajay|has|cleared|clear|and|here|you|from|legal)\b/gi;
 const CHANGE = /\b(but|change|fix|replace|remove|add|instead|before|after|edit|correct|rewrite|shorten|cut|swap|once|not|don'?t|wait|hold|unless|if)\b/i;
 export function readReply(raw, secret) {
@@ -566,6 +568,7 @@ async function storyWindow(d, s, who) {
 async function windowNote(d, env, s, who, raw) {
   const code = String(env.DESK_CODE || "").trim(), typed = String(raw || "").trim().slice(0, 5000), note = code ? typed.split(code).join("").trim() : typed;
   if (!note) return { ok: false, message: "Please write something first. To publish, put your code in the code box, not here." };
+  if (noNote(note)) return { ok: true, message: "Noted, nothing to add." };
   const by = await working(d, s);
   if (by) {
     if (by !== who) return { ok: false, message: `${PEOPLE[by]?.name || "Someone"} is working on this one. You can add your changes when it is ready.` };
@@ -601,7 +604,8 @@ export async function deskSite(request, env) {
     const s = await d.story(Number(id)); if (!s) return gone();
     // Mail scanners open links on their own. The page saves the click itself, so a scanner that only reads the link changes nothing.
     if (!form) return page(`<h1>Saving your answer</h1><p>${escapeHtml(s.title)}</p><form method="post" id="f"><noscript><button>Save</button></noscript></form>`, 200, "document.getElementById('f').submit()");
-    const note = String(form.get("note") || "").trim().slice(0, 5000);
+    const said = String(form.get("note") || "").trim().slice(0, 5000), note = noNote(said) ? "" : said;
+    if (said && !note) return storyWindow(d, s, who);
     if (note && (s.chosen_by !== who || ["passed", "published"].includes(s.status))) return taken(d, s, who);
     if (note) {
       const kind = { draft_requested: "draft", work_requested: "work" }[s.status];
@@ -630,13 +634,15 @@ export async function deskSite(request, env) {
     const s = await d.story(Number(id)); if (!s || s.status !== "published") return gone();
     if (!form) return page(`<h1>Saving your answer</h1><form method="post" id="f"><noscript><button>Work on socials</button></noscript></form>`, 200, "document.getElementById('f').submit()");
     await d.setup();
-    const note = String(form.get("note") || "").trim().slice(0, 5000), box = '<form method="post"><label for="n">Anything we should know? (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Send note</button></form>';
+    const said = String(form.get("note") || "").trim().slice(0, 5000), note = noNote(said) ? "" : said, box = '<form method="post"><label for="n">Anything we should know? (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Send note</button></form>';
     if (note) {
       const row = await d.social(s.id, net);
       if (row?.status === "with_editors") return page("<h1>The posts have already been emailed</h1><p>To change them, open one in that email and use the box there.</p>");
-      await d.socialNote(s.id, who, note, net); return page(`<h1>We have your note</h1><p>${escapeHtml(s.title)}</p><p>We will use it in the ${name} posts.</p>${next(NEXT[net])}`);
+      await d.socialNote(s.id, who, note, net); return storyWindow(d, s, who);
     }
     const r = await d.askSocial(s.id, who, net);
+    // From an email the story window opens. Inside the window this short page stays hidden.
+    if (request.headers.get("Sec-Fetch-Dest") !== "iframe") return storyWindow(d, s, who);
     if (!r.changed) return page(["posting", "posted", "post_unsure"].includes(r.row?.status) ? `<h1>Already sent to ${name}</h1><p>A post for this story has already gone out.</p>` : r.row?.status === "with_editors" ? "<h1>These are ready</h1><p>The posts are already in your email. To change them, open one there and use the box.</p>" : `<h1>Already on it</h1><p>${escapeHtml(PEOPLE[r.row?.asked_by]?.name || "Someone")} asked for this. The posts will come by email.</p>`);
     return page(`<h1>We are on it</h1><p>${escapeHtml(s.title)}</p>${next(NEXT[net])}${box}`);
   }

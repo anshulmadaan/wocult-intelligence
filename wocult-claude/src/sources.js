@@ -56,9 +56,9 @@ export async function checkSource(db, s) {
   } catch (e) { await db.prepare("UPDATE sources SET fails = fails + 1, problem = ? WHERE id = ?").bind(String(e.message || e).slice(0, 200), s.id).run(); return null; }
 }
 
-// Called every minute. Two pages at a time is enough to read 60 sources every half hour.
+// Called every minute. Four pages at a time is enough to read 120 sources every half hour.
 export async function checkSources(db) {
   await db.batch(SOURCE_SCHEMA.map((x) => db.prepare(x)));
-  const { results } = await db.prepare("SELECT * FROM sources WHERE active = 1 AND (checked_at IS NULL OR checked_at < ?) ORDER BY checked_at LIMIT 2").bind(new Date(Date.now() - EVERY * 60000).toISOString()).all();
+  const { results } = await db.prepare("SELECT * FROM sources WHERE active = 1 AND (checked_at IS NULL OR checked_at < ?) ORDER BY checked_at LIMIT 4").bind(new Date(Date.now() - EVERY * 60000).toISOString()).all();
   await Promise.all(results.map((s) => checkSource(db, s)));
 }
