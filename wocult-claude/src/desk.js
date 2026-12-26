@@ -4,7 +4,7 @@
 import { ToolError, need, hmac, sameSecret, escapeHtml, words } from "./lib.js";
 import { serveArt, makeArt, slideImages } from "./art.js";
 import { SPOTS, usual, place, canPick, offered } from "./places.js";
-import { progress, liveScript, LIVE_STYLE } from "./progress.js";
+import { storyState, windowBody, windowScript } from "./progress.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
 
 export const PEOPLE = { ash: { name: "Anshul", email: "ash@wocult.com" }, divya: { name: "Divya", email: "divya@wocult.com" } };
@@ -282,7 +282,7 @@ export function desk(env) {
   }
 
   // Says a story is live and offers one button for socials: LinkedIn first, then the same post for Instagram.
-  const sendLive = (s, by, problem, people, net) => mail(problem ? `${NETWORKS[net || "linkedin"].name} posts not made yet: ${s.title}` : `Live: ${s.title}`, async (who) => `<h1>${escapeHtml(s.title)}</h1>${problem ? richText(problem) : ""}<p>${by ? `${escapeHtml(PEOPLE[by].name)} approved this and it is now live.` : "This story is live."}</p>${s.placed ? `<p><b>Where it is:</b></p><ul>${s.placed.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${button(s.live_url, "Read it on wocult.com")}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Share it</h2><p>One click, and three LinkedIn posts come to you by email with their artwork, usually within 10 minutes. Once you post one, you can get the same post for Instagram. Nothing goes on LinkedIn without your code.</p>${net === "instagram" ? button(`${BASE}/desk/instagram/${s.id}/${who}/${await sign("instagram", s.id, who)}`, "Try Instagram again", true) : button(`${BASE}/desk/social/${s.id}/${who}/${await sign("social", s.id, who)}`, "Work on socials", true)}</div>`, people);
+  const sendLive = (s, by, problem, people, net) => mail(problem ? `${NETWORKS[net || "linkedin"].name} posts not made yet: ${s.title}` : `Live: ${s.title}`, async (who) => `<h1>${escapeHtml(s.title)}</h1>${problem ? richText(problem) : ""}<p>${by ? `${escapeHtml(PEOPLE[by].name)} approved this and it is now live.` : "This story is live."}</p>${s.placed ? `<p><b>Where it is:</b></p><ul>${s.placed.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${button(s.live_url, "Read it on wocult.com")}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Share it</h2><p>One click, and three LinkedIn posts come to you by email with their artwork, usually within 10 minutes. Once you post one, you can get the same post for Instagram. Nothing goes on LinkedIn without your code.</p>${net === "instagram" ? button(`${BASE}/desk/instagram/${s.id}/${who}/${await sign("instagram", s.id, who)}`, "Try Instagram again", true) : button(`${BASE}/desk/social/${s.id}/${who}/${await sign("social", s.id, who)}`, "Work on socials", true)}${button(`${BASE}/desk/story/${s.id}/${who}/${await sign("status", s.id, who)}`, "Open the story window")}</div>`, people);
 
   // Sends a live email that is due, once. If any copy fails, that person's copy is tried again a minute later, for up to an hour.
   async function sendDue(id) {
@@ -499,8 +499,16 @@ export async function draftEmail(d, s, f, who, canReply, options = [], titles = 
   if (choose) choose = `<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Choose a picture</h2><p>Picture 1 is used unless you pick another. Choose before you publish.</p>${choose}</div>`;
   const where = usual(s.section, f, ready), more = [...(SPOTS[s.section] && offered(s.section, ready) ? [`feature it in ${s.section === "Affairs (Long View)" ? "Affairs" : s.section === "Worklife Playbook" ? "Playbook" : s.section}`] : []), ...(ready ? ["make it What's Hot, the lead on the front page"] : []), ...(canPick(s.section) ? ["add it to Editor's Pick"] : [])], heads = titles.length > 1 ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Three headlines</b></p><ol style="margin:0 0 10px;padding-left:22px">${titles.map((t, n) => `<li style="margin:0 0 6px">${escapeHtml(t)}${n === 0 ? " <b>(our pick)</b>" : ""}</li>`).join("")}</ol><p class="m" style="margin:0">${canReply ? "Publishing by reply uses number 1 and the usual spot below. To choose, use the page." : "Number 1 is used unless you pick another on the publish page."}</p></div>` : "";
   const spot = `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Where it will appear</b></p><p style="margin:0 0 6px">${escapeHtml(where.name)}.</p>${s.section === "News brief" || !more.length ? "" : `<p class="m" style="margin:0">On the publish page you can also ${more.length > 1 ? `${more.slice(0, -1).join(", ")} or ${more.at(-1)}` : more[0]}.</p>`}</div>`;
-  const how = `<p>${canReply ? "<b>Changes:</b> reply to this email.<br><b>Publish:</b> reply with your 6-digit code. It goes live straight away." : "Use the button to send changes, or to publish with your 6-digit code. It goes live straight away."}${s.legal ? "<br><b>Legal story:</b> it needs Ajay's check first. When he has cleared it, write \"Ajay cleared\" with the code." : ""}</p>${button(page, canReply ? "Or answer on a page" : "Send changes or publish", true)}`;
+  const how = `<p>${canReply ? "<b>Changes:</b> reply to this email.<br><b>Publish:</b> reply with your 6-digit code. It goes live straight away." : "Use the button to send changes, or to publish with your 6-digit code. It goes live straight away."}${s.legal ? "<br><b>Legal story:</b> it needs Ajay's check first. When he has cleared it, write \"Ajay cleared\" with the code." : ""}</p>${button(page, canReply ? "Or answer on a page" : "Send changes or publish", true)}${button(BASE + await windowLink(d, s.id, who), "Open the story window")}`;
   return `<p class="m">#${s.id} · ${escapeHtml(s.section)} · Draft ${s.version}</p>${how}${s.desk_note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(s.desk_note)}</div>` : ""}${heads}${spot}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:22px"><h1>${escapeHtml(f.name)}</h1>${s.collection === "news" && f.standfirst ? `<p style="font-size:18px">${escapeHtml(f.standfirst)}</p>` : ""}${s.collection === "posts" && f["story-intro"] ? `<p>${escapeHtml(f["story-intro"])}</p>` : ""}${image?.url ? `<img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt || "")}" width="600"><p class="m">${escapeHtml(f["image-attribution"] || image.alt || "")}</p>` : "<p><b>No picture yet.</b></p>"}${f.body || ""}</div>${choose}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p class="m">${words(f.body)} words · Headline ${String(f.name).length} characters · wocult.com/${s.collection === "news" ? "news" : "posts"}/${escapeHtml(f.slug)}</p><table>${rows}</table><p><b>Sources</b></p><ul>${JSON.parse(s.sources || "[]").map((x) => `<li><a href="${escapeHtml(x.url)}">${escapeHtml(x.name)}</a></li>`).join("")}</ul></div>`;
+}
+
+// The full draft, as the window shows it: note, story, pictures to choose from and sources.
+async function draftInWindow(d, s, f, who, list, now) {
+  const image = f[s.collection === "news" ? "news-image" : "post-image"], line = "border-top:1px solid #CFC7BA;margin-top:26px;padding-top:6px";
+  let pick = "";
+  for (const [n, o] of list.entries()) pick += `<div style="margin:0 0 20px"><img src="${escapeHtml(o.url)}" alt="${escapeHtml(o.alt)}" loading="lazy"><p style="margin:6px 0 0;font-size:14px">${escapeHtml(o.credit)}</p>${o === now ? `<p style="margin:4px 0 0"><b>In the draft now</b></p>` : `<a class="go" href="/desk/picture/${s.id}/${s.version}/${n}/${who}/${await d.sign("picture", s.id, s.version, n, who)}">Use picture ${n + 1}</a>`}</div>`;
+  return `<style>article table{border-collapse:collapse;width:100%;display:block;overflow-x:auto}article td,article th{border-bottom:1px solid #DDD6CA;padding:8px;text-align:left;vertical-align:top}article figure{margin:0}</style>${s.desk_note ? `<div style="background:#fff;border:1px solid #CFC7BA;border-radius:4px;padding:4px 18px"><p><b>Note from the desk</b></p>${richText(s.desk_note)}</div>` : ""}<article><h1>${escapeHtml(f.name)}</h1>${f.standfirst || f["story-intro"] ? `<p style="font-size:18px">${escapeHtml(f.standfirst || f["story-intro"])}</p>` : ""}${image?.url ? `<img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt || "")}"><p style="font-size:14px;color:#6B665F">${escapeHtml(f["image-attribution"] || image.alt || "")}</p>` : ""}${f.body || ""}</article><details style="${line}"><summary style="padding:10px 0"><b>Sources, and ${words(f.body)} words</b></summary><ul>${JSON.parse(s.sources || "[]").map((x) => `<li><a href="${escapeHtml(x.url)}">${escapeHtml(x.name)}</a></li>`).join("")}</ul></details><details style="${line}"><summary style="padding:10px 0"><b>Choose a different picture</b></summary>${pick}</details>`;
 }
 
 // LinkedIn has no bold button, so the first line uses bold letters from Unicode. Used once per post.
@@ -512,7 +520,7 @@ const artUrl = (key, name) => `${BASE}/desk/art/${key}${name ? `/${name}` : ""}`
 const kind = (p, net) => (net === "instagram" ? (p.format === "carousel" ? `Carousel of ${p.slides} images` : "One image") : p.format === "carousel" ? `Carousel (PDF), ${p.slides} slides` : "Single image");
 export async function socialEmail(d, s, version, posts, note, who, net = "linkedin") {
   const { name, one, post } = NETWORKS[net], insta = net === "instagram";
-  let html = `<p class="m">#${s.id} · ${escapeHtml(s.section)} · ${name}${version > 1 ? ` · Version ${version}` : ""}</p><h1>${escapeHtml(s.title)}</h1><p>${insta ? "Choose one image or a carousel. <b>Open the one you like on your phone</b>, because music can be added only in the Instagram app." : "Three angles, each with its own artwork. Open the one you like to post it."}</p>${note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(note)}</div>` : ""}`;
+  let html = `<p class="m">#${s.id} · ${escapeHtml(s.section)} · ${name}${version > 1 ? ` · Version ${version}` : ""}</p><h1>${escapeHtml(s.title)}</h1><p>${insta ? "Choose one image or a carousel. <b>Open the one you like on your phone</b>, because music can be added only in the Instagram app." : "Three angles, each with its own artwork. Open the one you like to post it."}</p>${button(BASE + await windowLink(d, s.id, who), "See them all in the story window")}${note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(note)}</div>` : ""}`;
   for (const [n, p] of posts.entries()) html += `<div style="border-top:1px solid #CFC7BA;margin-top:22px;padding-top:20px"><h2>${one} ${n + 1}: ${escapeHtml(insta ? kind(p, net) : p.angle)}</h2><p class="m">${escapeHtml(insta ? p.angle : kind(p, net))}${p.recommended ? " · <b>Our pick</b>" : ""}</p><img src="${artUrl(p.preview || p.file)}" alt="${escapeHtml(p.alt)}" width="600" style="width:100%;height:auto;display:block;margin:0 0 14px"><p><b>${escapeHtml(p.headline)}</b></p>${richText(p.text)}${button(`${BASE}/desk/${post}/${s.id}/${version}/${n}/${who}/${await d.sign(post, s.id, version, n, who)}`, `Use ${one.toLowerCase()} ${n + 1}`, true)}</div>`;
   return html;
 }
@@ -533,24 +541,41 @@ export function creditBody(body, old, pic) {
 // What an editor sees when the other one got to a story first.
 async function taken(d, s, who) {
   const mine = s.chosen_by === who, name = PEOPLE[s.chosen_by]?.name || "Someone", title = `<p>${escapeHtml(s.title)}</p>`;
-  if (s.status === "published") return page(`<h1>This story is already live</h1><p><a href="${escapeHtml(s.live_url)}">${escapeHtml(s.title)}</a></p>`);
   if (s.status === "passed") return page(mine ? `<h1>You have already passed this story</h1>${title}` : `<h1>${name} has passed this story</h1>${title}<p>You can't work on it any more.</p>`);
-  return livePage(d, s, who, `<h1>${mine ? "You have already picked this story" : `${name} is already working on this story`}</h1>${title}`);
+  return storyWindow(d, s, who);
 }
 
-// The live status box, and the script that keeps it up to date.
-const statusOf = async (d, s, who) => progress(d, s, async () => `/desk/draft/${s.id}/${s.version}/${who}/${await d.sign("draft", s.id, s.version, who)}`);
-async function livePage(d, s, who, before, after = "") {
-  const first = await statusOf(d, s, who), url = `/desk/status/${s.id}/${who}/${await d.sign("status", s.id, who)}`;
-  return page(`${LIVE_STYLE}${before}<div id="live">${first.html}</div><p id="say" role="status" style="position:absolute;clip-path:inset(50%);height:1px;overflow:hidden"></p><div id="add">${after}</div>`, 200, liveScript(url, first));
+// The story window. Its address works for as long as the story does, and is signed for one editor.
+export const windowLink = async (d, id, who) => `/desk/story/${id}/${who}/${await d.sign("status", id, who)}`;
+// Who may add a note while the desk is working: the person who asked for that work.
+const working = async (d, s) => (["draft_requested", "work_requested"].includes(s.status) ? s.chosen_by : s.status === "changes_requested" ? d.changer(s.id) : null);
+async function stateFor(d, s, who) {
+  const link = async (kind, ...parts) => `/desk/${kind}/${parts.join("/")}/${await d.sign(kind, ...parts)}`, names = Object.fromEntries(Object.entries(PEOPLE).map(([k, p]) => [k, p.name]));
+  const x = await storyState(d, s, who, { link, names, richText, idea: `<p><b>${escapeHtml(s.title)}</b></p>${richText(s.angle)}${coverageHtml(s.coverage, s.updated_at)}` }), by = await working(d, s), theirs = by && by !== who;
+  if (theirs && x.html) x.html += `<p>${escapeHtml(names[by] || "Someone")} is already working on this story, so please wait for the result before you add anything.</p>`;
+  return { ...x, mine: !theirs, name: s.title };
 }
-const BACK = (label) => `You can close this tab. To see this page again, click ${label} in the same email.`;
+async function storyWindow(d, s, who) {
+  await d.setup();
+  const first = await stateFor(d, s, who), url = await windowLink(d, s.id, who);
+  return page(windowBody(s, first), 200, windowScript(url.replace("/story/", "/status/"), url, first));
+}
+// A note typed in the window. It goes to whichever piece of work is being done now.
+async function windowNote(d, env, s, who, raw) {
+  const code = String(env.DESK_CODE || "").trim(), typed = String(raw || "").trim().slice(0, 5000), note = code ? typed.split(code).join("").trim() : typed;
+  if (!note) return { ok: false, message: "Please write something first. To publish, put your code in the code box, not here." };
+  const by = await working(d, s);
+  if (by) {
+    if (by !== who) return { ok: false, message: `${PEOPLE[by]?.name || "Someone"} is working on this one. You can add your changes when it is ready.` };
+    await d.addNote(s.id, who, note); return { ok: true, message: "We have your note and will use it." };
+  }
+  for (const net of s.status === "published" ? Object.keys(NETWORKS) : []) if (["requested", "changes_requested"].includes((await d.social(s.id, net))?.status)) { await d.socialNote(s.id, who, note, net); return { ok: true, message: "We have your note and will use it." }; }
+  return { ok: false, message: "The work is already finished, so this was not sent. Use the box for changes instead." };
+}
 
 // Every confirmation says what happens next, in what form and to whom.
-const next = (text, close = "You can close this tab.") => `<p style="margin-bottom:0"><b>What happens next</b></p><p style="margin-top:4px">${text}</p><p>${close}</p>`;
+const next = (text) => `<p style="margin-bottom:0"><b>What happens next</b></p><p style="margin-top:4px">${text}</p><p>You can close this tab.</p>`;
 const NEXT = {
-  draft: "We write the full story now. The draft comes to you and the other editor by email, usually within 10 minutes. From that email you can change it or publish it. Nothing goes live without the code.",
-  work: "We rework the idea now. The new version comes to you and the other editor by email, usually within 10 minutes. It is only the idea, not a draft. If you like it, click Draft it in that email and we will write the story.",
   pass: "Nothing. This idea is closed, and we will not suggest it again.",
   linkedin: "Three LinkedIn posts, each with its artwork, come to you and the other editor by email, usually within 10 minutes. Open the one you like and post it with the code. After that, the page offers the same post for Instagram.",
   instagram: "The Instagram options, one image or a carousel, come to you and the other editor by email, usually within 10 minutes. Open the one you like on your phone. From there you save the pictures, add music in Instagram and share the post yourself."
@@ -560,7 +585,7 @@ const CLOSE = `document.getElementById("close").onclick=()=>{window.close();setT
 const nonce = () => crypto.randomUUID().replace(/-/g, "");
 function page(body, status = 200, script = "") {
   const n = nonce();
-  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Wocult desk</title><style>body{font:16px/1.55 Arial,sans-serif;background:#FAF7F2;color:#2E2E30;margin:0}main{max-width:520px;margin:0 auto;padding:40px 20px}h1{font:700 26px/1.3 Merriweather,Georgia,serif}label{display:block;font-weight:700;margin:22px 0 6px}textarea,input[type=password]{width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid #6B665F;border-radius:4px;background:#fff}textarea{min-height:130px}img{max-width:100%;height:auto;display:block;border-radius:4px}a.go{display:inline-block;margin-top:14px;padding:12px 20px;font-weight:700;background:#FFC500;color:#2E2E30;border-radius:4px;text-decoration:none}button{margin-top:12px;padding:12px 20px;font:inherit;font-weight:700;background:#FFC500;color:#2E2E30;border:0;border-radius:4px;cursor:pointer}form+form{border-top:1px solid #CFC7BA;margin-top:32px}.check{font-weight:400}fieldset{border:0;padding:0;margin:26px 0 0}legend{font-weight:700;padding:0;margin-bottom:8px}.pick{display:flex;gap:12px;align-items:flex-start;font-weight:400;margin:0 0 8px;padding:12px;background:#fff;border:1px solid #CFC7BA;border-radius:4px;cursor:pointer}.pick:has(:checked){border-color:#2E2E30;box-shadow:inset 0 0 0 1px #2E2E30}.pick input{margin:4px 0 0;flex:none;accent-color:#2E2E30}.pick small{display:block;color:#6B665F;margin-top:3px}h2.part{font:700 20px/1.35 Merriweather,Georgia,serif;margin:28px 0 0}</style><main>${body}</main><script nonce="${n}">document.addEventListener("submit",e=>{const b=e.target.querySelector("button:not([type=button])");if(b)setTimeout(()=>{b.disabled=true;b.textContent="One moment..."})});addEventListener("pageshow",e=>{if(e.persisted)location.reload()});${script}</script></html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex", "Content-Security-Policy": `default-src 'none'; img-src https:; connect-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-${n}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` } });
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Wocult desk</title><style>body{font:16px/1.55 Arial,sans-serif;background:#FAF7F2;color:#2E2E30;margin:0}main{max-width:520px;margin:0 auto;padding:40px 20px}h1{font:700 26px/1.3 Merriweather,Georgia,serif}label{display:block;font-weight:700;margin:22px 0 6px}textarea,input[type=password]{width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid #6B665F;border-radius:4px;background:#fff}textarea{min-height:130px}img{max-width:100%;height:auto;display:block;border-radius:4px}a.go{display:inline-block;margin-top:14px;padding:12px 20px;font-weight:700;background:#FFC500;color:#2E2E30;border-radius:4px;text-decoration:none}button{margin-top:12px;padding:12px 20px;font:inherit;font-weight:700;background:#FFC500;color:#2E2E30;border:0;border-radius:4px;cursor:pointer}form+form{border-top:1px solid #CFC7BA;margin-top:32px}.check{font-weight:400}fieldset{border:0;padding:0;margin:26px 0 0}legend{font-weight:700;padding:0;margin-bottom:8px}.pick{display:flex;gap:12px;align-items:flex-start;font-weight:400;margin:0 0 8px;padding:12px;background:#fff;border:1px solid #CFC7BA;border-radius:4px;cursor:pointer}.pick:has(:checked){border-color:#2E2E30;box-shadow:inset 0 0 0 1px #2E2E30}.pick input{margin:4px 0 0;flex:none;accent-color:#2E2E30}.pick small{display:block;color:#6B665F;margin-top:3px}h2.part{font:700 20px/1.35 Merriweather,Georgia,serif;margin:28px 0 0}</style><main>${body}</main><script nonce="${n}">document.addEventListener("submit",e=>{const b=e.target.querySelector("button:not([type=button])");if(b)setTimeout(()=>{b.disabled=true;b.textContent="One moment..."})});addEventListener("pageshow",e=>{if(e.persisted)location.reload()});${script}</script></html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex", "Content-Security-Policy": `default-src 'none'; img-src https:; connect-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-${n}'; form-action 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'` } });
 }
 const gone = () => page("<h1>This link does not work</h1><p>Use the buttons in the newest desk email.</p>", 404);
 
@@ -581,20 +606,19 @@ export async function deskSite(request, env) {
       // The work was finished before the note was sent, so nobody would read it. Say so and give the words back.
       if (!kind) return page(`<h1>Your note came a little late</h1><p>${escapeHtml(s.title)}</p><p>${s.status === "pitched" ? "The new version of this idea is already in your email. To add your note, click Change the idea in that email." : "The draft is already in your email. To add your note, use the Send changes button in that email."}</p><label for="k">What you wrote, to copy</label><textarea id="k" readonly>${escapeHtml(note)}</textarea>`);
       await d.addNote(s.id, who, note);
-      return livePage(d, s, who, `<h1>We have your note</h1><p>${escapeHtml(s.title)}</p><p>${kind === "draft" ? "We will use it in the draft." : "We will use it to rework the idea."}</p>`, next(NEXT[kind], BACK(kind === "draft" ? "Draft it" : "Change the idea")));
+      return storyWindow(d, s, who);
     }
     const r = await d.choose(s.id, who, action), c = r.story;
     if (!r.changed) return taken(d, c, who);
-    const said = { draft: "Draft requested", work: "Change requested", pass: "You have passed this idea" }[action];
-    const label = action === "work" ? "What should change?" : "Anything we should know? (optional)";
-    if (action === "pass") return page(`<h1>${said}</h1><p>${escapeHtml(s.title)}</p>${next(NEXT.pass)}`);
-    return livePage(d, c, who, `<h1>${said}</h1><p>${escapeHtml(s.title)}</p>`, `<form method="post"><label for="n">${label}</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Send note</button></form><div style="border-top:1px solid #CFC7BA;margin-top:32px;padding-top:12px">${next(NEXT[action], BACK(action === "draft" ? "Draft it" : "Change the idea"))}</div>`);
+    if (action === "pass") return page(`<h1>You have passed this idea</h1><p>${escapeHtml(s.title)}</p>${next(NEXT.pass)}`);
+    return storyWindow(d, c, who);
   }
-  if (parts[0] === "status" && parts.length === 4) {
+  if (["story", "status"].includes(parts[0]) && parts.length === 4) {
     const [, id, who, sig] = parts;
     if (!/^\d+$/.test(id) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("status", Number(id), who)))) return gone();
     const s = await d.story(Number(id)); if (!s) return gone();
-    return Response.json(await statusOf(d, s, who), { headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex" } });
+    if (parts[0] === "story") return storyWindow(d, s, who);
+    return Response.json(form ? await windowNote(d, env, s, who, form.get("note")) : await stateFor(d, s, who), { headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex" } });
   }
   if (parts[0] === "art" && [2, 3].includes(parts.length)) return serveArt(env, parts[1], parts[2]);
   const net = Object.keys(NETWORKS).find((k) => [NETWORKS[k].ask, NETWORKS[k].post].includes(parts[0])), { name, one, ask, post: postPath } = NETWORKS[net] || {};
@@ -669,12 +693,13 @@ export async function deskSite(request, env) {
     const s = await d.story(Number(id)); if (!s) return gone();
     const v = Number(version);
     const list = await d.pictures(s.id, v), now = list[Number((await d.meta(`picture:${s.id}:${v}`)) || 0)];
-    const ready = (await d.meta("leads_ready")) === "1", titles = await d.headlines(s.id, v), spots = JSON.parse((await d.meta("spots")) || "{}"), saved = s.collection === "posts" && s.status === "with_editors" ? (await d.wf(`${d.collectionId("posts")}/items/${s.item_id}`).catch(() => ({}))).fieldData : {};
+    const ready = (await d.meta("leads_ready")) === "1", titles = await d.headlines(s.id, v), spots = JSON.parse((await d.meta("spots")) || "{}"), framed = request.headers.get("Sec-Fetch-Dest") === "iframe", saved = (framed || s.collection === "posts") && s.status === "with_editors" ? (await d.wf(`${d.collectionId(s.collection)}/items/${s.item_id}`).catch(() => ({}))).fieldData : {};
+    const whole = framed && saved?.name ? await draftInWindow(d, s, saved, who, list, now) : "";
     const picked = (name, fallback) => String(form?.get(name) ?? fallback);
     const radio = (name, value, label, small, fallback) => `<label class="pick"><input type="radio" name="${name}" value="${value}"${picked(name, fallback) === String(value) ? " checked" : ""}><span>${escapeHtml(label)}${small ? `<small>${escapeHtml(small)}</small>` : ""}</span></label>`;
     const replaces = (key) => (spots[key] ? `There now: ${spots[key]}` : "Empty now");
     const choices = `${titles.length > 1 ? `<fieldset><legend>Headline</legend>${titles.map((t, n) => radio("headline", n, t, n === 0 ? "Our pick" : "", 0)).join("")}</fieldset>` : ""}<fieldset><legend>Where in its section?</legend>${s.section === "News brief" ? `<p>${escapeHtml(usual(s.section).name)}.</p>` : `${radio("spot", "usual", usual(s.section, saved || {}, ready).name, "The usual spot", "usual")}${SPOTS[s.section] && offered(s.section, ready) ? radio("spot", "lead", SPOTS[s.section].name, replaces(s.section), "usual") : ""}`}</fieldset>${s.section === "News brief" || (!ready && !canPick(s.section)) ? "" : `<fieldset><legend>Also at the top of the front page?</legend>${radio("front", "none", "No", "", "none")}${ready ? radio("front", "hot", SPOTS.hot.name, replaces("hot"), "none") : ""}${canPick(s.section) ? radio("front", "pick", "Editor's Pick, the column beside it", "Newest first, ten stories", "none") : ""}</fieldset>`}`;
-    const show = (error = "", status = 200) => page(`<h1>${escapeHtml(s.title)}</h1><p>Draft ${v}</p>${now ? `<img src="${escapeHtml(now.url)}" alt="${escapeHtml(now.alt)}"><p>This picture will be published. To change it, use the buttons in the draft email.</p>` : ""}${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}<form method="post"><label for="t">What should change?</label><textarea id="t" name="comment" maxlength="8000" required></textarea><button>Send changes</button></form><form method="post"><h2 class="part">Publish it</h2>${choices}<label for="c">6-digit code</label><input id="c" name="code" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required>${s.legal ? `<label class="check"><input type="checkbox" name="ajay" value="yes" required> Ajay has cleared this story</label>` : ""}<button>Publish on wocult.com</button></form>`, status);
+    const show = (error = "", status = 200) => page(`${whole ? `${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}${whole}<h2 class="part">Change it</h2>` : `<h1>${escapeHtml(s.title)}</h1><p>Draft ${v}</p>`}${now && !whole ? `<img src="${escapeHtml(now.url)}" alt="${escapeHtml(now.alt)}"><p>This picture will be published. To change it, use the buttons in the draft email.</p>` : ""}${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}<form method="post"><label for="t">What should change?</label><textarea id="t" name="comment" maxlength="8000" required></textarea><button>Send changes</button></form><form method="post"><h2 class="part">Publish it</h2>${choices}<label for="c">6-digit code</label><input id="c" name="code" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required>${s.legal ? `<label class="check"><input type="checkbox" name="ajay" value="yes" required> Ajay has cleared this story</label>` : ""}<button>Publish on wocult.com</button></form>`, status);
     if (s.status === "published") return page(`<h1>Already live</h1><p><a href="${escapeHtml(s.live_url)}">${escapeHtml(s.title)}</a></p>`);
     if (s.version !== v) return page("<h1>There is a newer draft</h1><p>Please use the newest email for this story.</p>");
     // One person changes a draft at a time. When the new draft is sent, it is open to both again.

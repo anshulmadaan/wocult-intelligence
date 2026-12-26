@@ -1,65 +1,118 @@
-// The live status an editor sees after clicking Draft it or Change the idea.
-// It only reads times the desk has already saved. Claude is not involved.
+// The story window: one page that follows a story from the first click to the last Instagram post.
+// It reads what the desk has already saved, counts down while work is being done, and shows the
+// usual desk pages (draft, code, LinkedIn, Instagram) inside itself. Claude is not involved.
 import { escapeHtml } from "./lib.js";
 
-const MIN = 60000, USUAL = { draft: 8, work: 5 }, STUCK = 30;
+const MIN = 60000, STUCK = 30;
 const clock = (t) => new Date(t).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true }).toLowerCase();
-const KIND = { draft_requested: "draft", work_requested: "work" };
 
-// The middle time of the last eight finished jobs of the same kind, kept between 3 and 20 minutes.
+// Every kind of work that can be waited for: what starts it, what ends it, and what the window says meanwhile.
+export const JOBS = {
+  draft: { from: ["chose_draft"], to: "draft_sent", usual: 8, title: "We are writing your draft", doing: "Checking facts, writing and choosing pictures", what: "The draft", note: "Anything we should know? (optional)" },
+  work: { from: ["chose_work"], to: "pitched_again", usual: 5, title: "We are reworking the idea", doing: "Finding a stronger angle", what: "The new version of the idea", note: "What should change?" },
+  changes: { from: ["comment"], to: "draft_sent", usual: 5, title: "We are changing the draft", doing: "Making your changes and checking the draft again", what: "The new draft", note: "Anything to add to your changes? (optional)" },
+  linkedin: { from: ["social_requested", "social_note"], to: "social_sent", usual: 8, title: "We are making the LinkedIn posts", doing: "Writing three posts and drawing the artwork", what: "The LinkedIn posts", note: "Anything we should know? (optional)" },
+  instagram: { from: ["insta_requested", "insta_note"], to: "insta_sent", usual: 8, title: "We are making the Instagram posts", doing: "Writing the captions and drawing the artwork", what: "The Instagram posts", note: "Anything we should know? (optional)" }
+};
+const TYPES = [...new Set(["chose_pass", "desk_note", "social_problem", "insta_problem", ...Object.values(JOBS).flatMap((j) => [...j.from, j.to])])];
+
+// The middle time of the last eight finished jobs of the same kind, kept between 2 and 20 minutes.
 export function usualTime(events, kind) {
-  const [from, to] = kind === "draft" ? ["chose_draft", "draft_sent"] : ["chose_work", "pitched_again"], open = new Map(), took = [];
+  const job = JOBS[kind], open = new Map(), took = [];
   for (const e of events) {
-    if (/^chose_/.test(e.type)) { if (e.type === from) open.set(e.story_id, Date.parse(e.at)); else open.delete(e.story_id); }
-    else if (e.type === "desk_note") open.delete(e.story_id);
-    else if (e.type === to && open.has(e.story_id)) { took.push(Date.parse(e.at) - open.get(e.story_id)); open.delete(e.story_id); }
+    const id = e.story_id;
+    if (job.from.includes(e.type)) { if (!open.has(id) || /^chose_/.test(e.type)) open.set(id, Date.parse(e.at)); }
+    else if (e.type === job.to) { if (open.has(id)) took.push(Date.parse(e.at) - open.get(id)); open.delete(id); }
+    else if (/^chose_|desk_note|_problem$/.test(e.type)) open.delete(id);
   }
   const last = took.slice(-8).sort((a, b) => a - b);
-  if (last.length < 3) return USUAL[kind] * MIN;
+  if (last.length < 3) return job.usual * MIN;
   const mid = last.length >> 1, middle = last.length % 2 ? last[mid] : (last[mid - 1] + last[mid]) / 2;
-  return Math.min(20 * MIN, Math.max(3 * MIN, middle));
+  return Math.min(20 * MIN, Math.max(2 * MIN, middle));
 }
 
 const steps = (list) => `<ul class="steps">${list.map(([done, text]) => `<li class="${done ? "done" : "now"}"><span aria-hidden="true">${done ? "✓" : "●"}</span> ${text}</li>`).join("")}</ul>`;
-const box = (state, title, inner, more = {}) => ({ state, title, html: `<h2>${title}</h2>${inner}`, ...more });
+const box = (state, title, inner, more = {}) => ({ state, title, html: `<h2>${title}</h2>${inner}`, frames: [], ...more });
 
-// draftLink is a function, so a link to a draft is made only once there is one.
-export async function progress(d, s, draftLink, at = Date.now()) {
-  const kind = KIND[s.status];
-  if (!kind) {
-    if (s.status === "published") return box("done", "This story is live", `<a class="go" href="${escapeHtml(s.live_url)}">Read it on wocult.com</a>`);
-    if (s.status === "passed") return box("done", "This idea has been passed", "<p>Nothing more will come for it.</p>");
-    if (s.status === "changes_requested") return box("done", "Changes are being made to the draft", "<p>A new draft will come to both of you by email.</p>");
-    if (s.status === "pitched") {
-      const last = await d.q("SELECT type FROM events WHERE story_id = ? AND type IN ('desk_note','pitched_again') ORDER BY id DESC LIMIT 1", s.id).first();
-      return last?.type === "desk_note" ? box("problem", "We could not finish this one", "<p>We have emailed you both to explain why and what you can do. Open the newest desk email about this story.</p>")
-        : box("done", "The new version of the idea is ready", "<p>It is in your email. If you like it, click <b>Draft it</b> there and we will write the story.</p>");
-    }
-    return box("done", "Your draft is ready", `<p>It is in your email too. Read it there first, then change it or publish it.</p><a class="go" href="${escapeHtml(await draftLink())}">Open the draft</a>`);
+// What the window shows while the desk is working.
+async function working(d, s, kind, claimed, at) {
+  const job = JOBS[kind], marks = (n) => Array(n).fill("?").join(",");
+  let asked = s.chosen_at;
+  if (kind !== "draft" && kind !== "work") {
+    const ends = [job.to, "social_problem", "insta_problem"], last = await d.q(`SELECT max(id) AS id FROM events WHERE story_id = ? AND type IN (${marks(ends.length)})`, s.id, ...ends).first();
+    asked = (await d.q(`SELECT at FROM events WHERE story_id = ? AND id > ? AND type IN (${marks(job.from.length)}) ORDER BY id LIMIT 1`, s.id, last?.id || 0, ...job.from).first())?.at || s.updated_at;
   }
-  const asked = Date.parse(s.chosen_at), noun = kind === "draft" ? "draft" : "new version of the idea";
-  const { results } = await d.q("SELECT story_id, at, type FROM (SELECT * FROM events WHERE type IN ('chose_draft','chose_work','chose_pass','draft_sent','pitched_again','desk_note') ORDER BY id DESC LIMIT 200) ORDER BY id").all();
-  const usual = usualTime(results, kind);
-  const begun = (await d.q("SELECT at FROM events WHERE story_id = ? AND type = 'started' AND at >= ? ORDER BY id LIMIT 1", s.id, s.chosen_at).first())?.at || s.claimed_at;
-  const got = [true, `Request received, ${clock(asked)}`];
-  if (at - asked > STUCK * MIN) return box("stuck", "Something may have gone wrong", `${steps([got, ...(begun ? [[true, `Work started, ${clock(begun)}`]] : [])])}<p>This has taken over ${STUCK} minutes. The desk checks for unfinished stories every two hours from early morning to 9.40 pm, and tries again at one of the next checks. If nothing comes by then, tell Claude in the Wocult project that story #${s.id} is stuck.</p>`);
+  const { results } = await d.q(`SELECT story_id, at, type FROM (SELECT * FROM events WHERE type IN (${marks(TYPES.length)}) ORDER BY id DESC LIMIT 300) ORDER BY id`, ...TYPES).all();
+  const usual = usualTime(results, kind), from = Date.parse(asked);
+  const begun = (await d.q("SELECT at FROM events WHERE story_id = ? AND type = 'started' AND at >= ? ORDER BY id LIMIT 1", s.id, asked).first())?.at || claimed;
+  const got = [true, `Request received, ${clock(from)}`], note = job.note;
+  if (at - from > STUCK * MIN) return box("stuck", "Something may have gone wrong", `${steps([got, ...(begun ? [[true, `Work started, ${clock(begun)}`]] : [])])}<p>This has taken over ${STUCK} minutes. The desk checks for unfinished stories every two hours from early morning to 9.40 pm, and tries again at one of the next checks. If nothing comes by then, tell Claude in the Wocult project that story #${s.id} is stuck.</p>`, { note });
   if (!begun) {
-    const ahead = await d.q("SELECT 1 AS yes FROM stories WHERE id != ? AND status IN ('draft_requested','work_requested','changes_requested') AND claimed_at > ? LIMIT 1", s.id, new Date(at - 45 * MIN).toISOString()).first();
-    if (ahead) return box("waiting", "Waiting for its turn", `${steps([got, [false, "Another story is being finished first"]])}<p>The countdown starts when work on this one begins.</p>`);
+    const since = new Date(at - 45 * MIN).toISOString();
+    const ahead = await d.q("SELECT id FROM stories WHERE id != ?1 AND status IN ('draft_requested','work_requested','changes_requested') AND claimed_at > ?2 UNION SELECT story_id FROM social WHERE story_id != ?1 AND claimed_at > ?2 UNION SELECT story_id FROM instagram WHERE story_id != ?1 AND claimed_at > ?2 LIMIT 1", s.id, since).first();
+    if (ahead) return box("waiting", "Waiting for its turn", `${steps([got, [false, "Another story is being finished first"]])}<p>The countdown starts when work on this one begins.</p>`, { note });
   }
   // A slow start moves the finish back by the same amount. Two minutes is the normal time to start.
-  const due = asked + usual + Math.max(0, (begun ? Date.parse(begun) : at) - asked - 2 * MIN);
-  return box("working", kind === "draft" ? "We are writing your draft" : "We are reworking the idea",
-    `${steps([got, begun ? [true, `Work started, ${clock(begun)}`] : [false, "Starting"], ...(begun ? [[false, kind === "draft" ? "Checking facts, writing and choosing pictures" : "Finding a stronger angle"]] : [])])}<progress max="100" value="0" aria-label="Estimated progress"></progress><p><b id="left"></b><br><span id="due"></span></p>`,
-    { left: due - at, total: due - asked, due: `Expected around ${clock(due)}, going by recent ones. The ${noun} will come by email.` });
+  const due = from + usual + Math.max(0, (begun ? Date.parse(begun) : at) - from - 2 * MIN);
+  return box("working", job.title,
+    `${steps([got, begun ? [true, `Work started, ${clock(begun)}`] : [false, "Starting"], ...(begun ? [[false, job.doing]] : [])])}<progress max="100" value="0" aria-label="Estimated progress"></progress><p><b id="left"></b><br><span id="due"></span></p>`,
+    { note, left: due - at, total: due - from, due: `Expected around ${clock(due)}, going by recent ones. ${job.what} will open here, and comes by email too.` });
 }
 
-export const LIVE_STYLE = `<style>#live{background:#fff;border:1px solid #CFC7BA;border-radius:4px;padding:18px 20px;margin:22px 0}#live h2{font:700 20px/1.35 Merriweather,Georgia,serif;margin:0 0 10px}#live p{margin:10px 0 0}.steps{list-style:none;padding:0;margin:0}.steps li{margin:0 0 6px}.steps .now{font-weight:700}progress{width:100%;height:10px;margin-top:10px;accent-color:#2E2E30}</style>`;
+// Where the story is now. link(kind, ...parts) makes a signed desk address; idea is the HTML of a reworked idea.
+export async function storyState(d, s, who, { link, names, idea, richText }, at = Date.now()) {
+  const go = (href, label, main) => `<button type="button" class="${main ? "" : "plain"}" data-go="${escapeHtml(href)}">${label}</button>`;
+  const at0 = (stage, x) => ({ stage, ...x }), other = (id) => escapeHtml(names[id] || "Someone");
+  if (s.status === "draft_requested") return at0(1, await working(d, s, "draft", s.claimed_at, at));
+  if (s.status === "work_requested") return at0(0, await working(d, s, "work", s.claimed_at, at));
+  if (s.status === "changes_requested") return at0(1, await working(d, s, "changes", s.claimed_at, at));
+  if (s.status === "passed") return at0(0, box("done", `${s.chosen_by === who ? "You have" : `${other(s.chosen_by)} has`} passed this idea`, "<p>Nothing more will come for it.</p>"));
+  if (s.status === "pitched") {
+    const last = await d.q("SELECT type, text FROM events WHERE story_id = ? AND type IN ('desk_note','pitched_again') ORDER BY id DESC LIMIT 1", s.id).first(), stopped = last?.type === "desk_note";
+    const act = async (a) => link("pick", s.id, a, who), buttons = `${go(await act("draft"), stopped ? "Try the draft again" : "Draft it", true)} ${go(await act("work"), "Change the idea")} ${go(await act("pass"), "Pass")}`;
+    return at0(0, stopped ? box("problem", "We could not finish this one", `${richText(last.text)}<p>${buttons}</p>`) : box("ready", last ? "The new version of the idea is ready" : "This idea is waiting for an answer", `${idea}<p>${buttons}</p>`));
+  }
+  if (s.status === "publishing") return at0(1, box("working", "Putting the story live", "<p>This takes a few seconds.</p>"));
+  if (s.status !== "published") return at0(1, box("ready", `Draft ${s.version} is ready`, "<p>Read it below. Then choose a picture and headline, send changes, or publish it with your code.</p>", { frames: [{ label: "", url: await link("draft", s.id, s.version, who) }] }));
+  // Live. LinkedIn comes next, then Instagram.
+  const li = await d.social(s.id, "linkedin"), ig = await d.social(s.id, "instagram"), busy = (r) => ["requested", "changes_requested"].includes(r?.status), live = `<p><a href="${escapeHtml(s.live_url)}" target="_blank" rel="noopener">Read it on wocult.com</a></p>`;
+  const options = async (row, path, word) => { const out = []; for (const [n, p] of JSON.parse(row.posts || "[]").entries()) out.push({ label: `${word} ${n + 1}${p.recommended ? " (our pick)" : ""}`, url: await link(path, s.id, row.version, n, who) }); return out; };
+  if (busy(ig)) return at0(4, await working(d, s, "instagram", ig.claimed_at, at));
+  if (ig?.status === "posted") return at0(5, box("done", "All done", `<p>This story is live, and its Instagram post is out. Nothing else is needed.</p>${live}`));
+  if (busy(li)) return at0(3, await working(d, s, "linkedin", li.claimed_at, at));
+  if (ig) return at0(4, box("ready", ig.status === "with_editors" ? "Your Instagram post is ready" : "The Instagram post is going out", "<p>Save the pictures and caption, then post from your phone, because music can be added only in the Instagram app. Your emails open this window on your phone too.</p>", { frames: await options(ig, "instapost", "Option") }));
+  if (!li) {
+    const placed = JSON.parse((await d.meta(`placed:${s.id}`)) || "null"), trouble = await d.q("SELECT type, text FROM events WHERE story_id = ? AND type IN ('social_problem','social_requested') ORDER BY id DESC LIMIT 1", s.id).first();
+    return at0(2, box("ready", "Your story is live", `${trouble?.type === "social_problem" ? `<p><b>The LinkedIn posts were not made:</b></p>${richText(trouble.text)}` : ""}${placed?.length ? `<p><b>Where it is:</b></p><ul>${placed.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${live}<p>Next, we can make three LinkedIn posts with artwork. Nothing is posted without your code.</p>${go(await link("social", s.id, who), "Work on socials", true)}`));
+  }
+  if (li.status === "with_editors") return at0(3, box("ready", "Your LinkedIn posts are ready", "<p>Look at each one, then post the one you like with your code, or ask for changes.</p>", { frames: await options(li, "post", "Angle") }));
+  const n = JSON.parse((await d.meta(`social_post:${s.id}`)) || "{}").n ?? 0;
+  return at0(4, box(li.status === "posting" ? "posting" : "ready", li.status === "posted" ? "It is on LinkedIn" : li.status === "posting" ? "It is on its way to LinkedIn" : "Please check LinkedIn", "<p>You can now get the same post for Instagram, or stop here.</p>", { frames: [{ label: "", url: await link("post", s.id, li.version, n, who) }] }));
+}
 
-// Asks the desk for news every 15 seconds while the page is open and in view, and stops when there is an answer.
-export const liveScript = (url, first) => `(()=>{const url=${JSON.stringify(url)},box=document.getElementById("live"),rest=document.getElementById("add");let s=${JSON.stringify(first).replace(/</g, "\\u003c")},got=Date.now(),timer;
-const over=()=>["done","problem"].includes(s.state);
-const count=()=>{const l=document.getElementById("left");if(!l)return;const ms=s.left-(Date.now()-got),m=Math.ceil(ms/60000);l.textContent=ms<=0?"Taking a little longer than usual. We are still on it.":m<=1?"Less than a minute left":"About "+m+" minutes left";document.getElementById("due").textContent=ms<=0?"It will come by email as soon as it is ready.":s.due;box.querySelector("progress").value=Math.min(95,100*(1-ms/s.total))};
-const show=(n)=>{if(n.html!==s.html){box.innerHTML=n.html;document.getElementById("say").textContent=n.title}s=n;got=Date.now();count();document.title=s.title;if(over()&&!rest.querySelector("textarea")?.value.trim())rest.hidden=true};
-const ask=async()=>{clearTimeout(timer);if(over())return;if(!document.hidden){try{const r=await fetch(url,{cache:"no-store"});if(r.ok)show(await r.json())}catch(e){}}if(!over())timer=setTimeout(ask,s.state==="stuck"?60000:15000)};
-show(s);setInterval(count,1000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)ask()});timer=setTimeout(ask,8000)})()`;
+const PATH = ["Idea", "Draft", "Live", "LinkedIn", "Instagram"];
+export const windowBody = (s, first) => `<style>main{max-width:760px}#live{background:#fff;border:1px solid #CFC7BA;border-radius:4px;padding:18px 20px;margin:22px 0}#live h2{font:700 20px/1.35 Merriweather,Georgia,serif;margin:0 0 10px}#live p{margin:10px 0 0}#live a,#live li{overflow-wrap:anywhere}.steps{list-style:none;padding:0;margin:0}.steps li{margin:0 0 6px}.steps .now{font-weight:700}progress{width:100%;height:10px;margin-top:10px;accent-color:#2E2E30}button.plain,#tabs button{background:#fff;border:1px solid #6B665F}#tabs button{margin:0 8px 8px 0;padding:9px 14px}#tabs button[aria-pressed=true]{background:#2E2E30;color:#fff}#path{list-style:none;display:flex;gap:6px;padding:0;margin:20px 0 0}#path li{flex:1;border-top:5px solid #CFC7BA;padding-top:6px;font-size:14px;color:#6B665F}#path .done{border-color:#2E2E30;color:#2E2E30}#path .now{border-color:#FFC500;color:#2E2E30;font-weight:700}@media(max-width:430px){#path li{font-size:12px}}iframe{width:100%;border:0;display:block;min-height:200px}#moved{background:#fff;border:1px solid #2E2E30;border-radius:4px;padding:12px 16px}[hidden]{display:none!important}</style>
+<p style="color:#6B665F;margin:0">#${s.id} · ${escapeHtml(s.section)}</p><h1 id="name" style="margin-top:6px">${escapeHtml(s.title)}</h1><ol id="path">${PATH.map((p) => `<li>${p}</li>`).join("")}</ol><div id="live">${first.html}</div><p id="say" role="status" style="position:absolute;clip-path:inset(50%);height:1px;overflow:hidden"></p>
+<form id="add" hidden><label for="n"></label><textarea id="n" maxlength="5000" required style="min-height:90px"></textarea><button>Send note</button><p id="told" role="status"></p></form>
+<div id="moved" hidden><p style="margin:0">This story has moved on, but you have unsent words below. Copy them if you need them.</p><button type="button">Show the latest</button></div><div id="tabs"></div><iframe id="view" title="This step" hidden></iframe>
+<p style="border-top:1px solid #CFC7BA;margin-top:32px;padding-top:14px;color:#6B665F">Keep this window open, or close it and come back at any time. Everything also comes by email, and any button there still works.</p>`;
+
+// Asks the desk for news every 15 seconds while the window is in view, and straight after anything is sent.
+export const windowScript = (statusUrl, pageUrl, first) => `(()=>{const $=i=>document.getElementById(i),url=${JSON.stringify(statusUrl)},view=$("view"),form=$("add");history.replaceState(null,"",${JSON.stringify(pageUrl)});let s=${JSON.stringify(first).replace(/</g, "\\u003c")},got=Date.now(),timer,shown="",quiet=false;
+const doc=()=>{try{return view.contentDocument}catch(e){return null}};
+const unsent=()=>!view.hidden&&[...(doc()?.querySelectorAll("textarea:not([readonly])")||[])].some(t=>t.value.trim());
+const size=()=>{const b=doc()?.body;if(b&&!view.hidden)view.style.height=Math.ceil(b.getBoundingClientRect().height+24)+"px"};
+const count=()=>{const l=$("left");if(!l)return;const ms=s.left-(Date.now()-got),m=Math.ceil(ms/60000);l.textContent=ms<=0?"Taking a little longer than usual. We are still on it.":m<=1?"Less than a minute left":"About "+m+" minutes left";$("due").textContent=ms<=0?"It will open here as soon as it is ready.":s.due;$("live").querySelector("progress").value=Math.min(95,100*(1-ms/s.total))};
+const open=(u)=>{view.hidden=false;view.style.height="";quiet=false;view.src=u};
+const frames=(force)=>{const key=JSON.stringify(s.frames);if(key===shown&&!force)return;if(!force&&unsent()){$("moved").hidden=false;return}$("moved").hidden=true;shown=key;$("tabs").textContent="";if(!s.frames.length){view.hidden=true;view.src="about:blank";return}
+let pick=s.frames.findIndex(f=>/our pick/.test(f.label));if(s.stage===4&&pick<0)pick=s.frames.length-1;if(pick<0)pick=0;
+if(s.frames.length>1)s.frames.forEach((f,i)=>{const b=document.createElement("button");b.type="button";b.textContent=f.label;b.setAttribute("aria-pressed",i===pick);b.onclick=()=>{if(unsent()&&!confirm("You have unsent words here. Leave them?"))return;[...$("tabs").children].forEach(x=>x.setAttribute("aria-pressed",x===b));open(f.url)};$("tabs").append(b)});open(s.frames[pick].url)};
+const paint=()=>{[...$("path").children].forEach((l,i)=>{const now=i===s.stage;l.className=i<s.stage?"done":now?"now":"";now?l.setAttribute("aria-current","step"):l.removeAttribute("aria-current")});if(s.name)$("name").textContent=s.name;
+const own=s.note&&s.mine;if(own){form.querySelector("label").textContent=s.note}else if($("n").value.trim()){$("told").textContent="This was not sent, because the work is already finished. You can copy it into the box for changes."}if(own||!$("n").value.trim())form.hidden=!own;frames();count();document.title=s.title};
+const show=(n)=>{const old=s;s=n;got=Date.now();if(n.html!==old.html){$("live").innerHTML=n.html;$("say").textContent=n.title;if(n.title!==old.title)$("told").textContent=""}paint()};
+const ask=async()=>{clearTimeout(timer);if(!document.hidden){try{const r=await fetch(url,{cache:"no-store"});if(r.ok)show(await r.json())}catch(e){}}timer=setTimeout(ask,["working","waiting","posting"].includes(s.state)?15000:30000)};
+view.onload=()=>{const d=doc();if(!d?.body||d.URL==="about:blank")return;if(quiet){quiet=false;ask();return}const m=d.querySelector("main");if(m){m.style.padding="0";m.style.maxWidth="none"}d.body.style.background="transparent";d.querySelectorAll("a[href]").forEach(a=>{if(a.host!==location.host||/\\/desk\\/art\\//.test(a.pathname)){a.target="_blank";a.rel="noopener"}});new ResizeObserver(size).observe(d.body);size();ask()};
+document.addEventListener("click",e=>{const b=e.target.closest("[data-go]");if(!b)return;document.querySelectorAll("[data-go]").forEach(x=>x.disabled=true);b.textContent="One moment...";quiet=true;view.hidden=true;shown="";let n=0;const go=()=>{view.src=b.dataset.go};go();setTimeout(ask,2500);setTimeout(()=>{document.querySelectorAll("[data-go]").forEach(x=>x.disabled=false)},8000)});
+form.onsubmit=async(e)=>{e.preventDefault();const b=form.querySelector("button"),t=$("n");b.disabled=true;$("told").textContent="Sending...";try{const r=await fetch(url,{method:"POST",body:new URLSearchParams({note:t.value})}),x=await r.json();$("told").textContent=x.message;if(x.ok)t.value=""}catch(x){$("told").textContent="That did not send. Your words are still here, so please try again."}setTimeout(()=>{b.disabled=false;b.textContent="Send note"},50);ask()};
+$("moved").querySelector("button").onclick=()=>frames(true);
+paint();setInterval(count,1000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)ask()});timer=setTimeout(ask,8000)})()`;

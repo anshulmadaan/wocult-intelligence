@@ -91,6 +91,7 @@ export function deskTools(env, read, write) {
       let j, net;
       for (net of Object.keys(NETWORKS)) if ((j = await d.q(`UPDATE ${NETWORKS[net].table} SET claimed_at = ?, tries = tries + 1 WHERE story_id = (SELECT story_id FROM ${NETWORKS[net].table} WHERE ${SOCIAL_WAITING} ORDER BY updated_at LIMIT 1) RETURNING *`, t, ago(45)).first())) break;
       if (!j) return { next: null, message: "Nothing is waiting." };
+      await d.log(j.story_id, "claude", "started").catch(() => {});
       const x = await d.story(j.story_id), { results } = await d.q("SELECT at, who, type, text FROM events WHERE story_id = ? AND type = ? ORDER BY id", x.id, `${NETWORKS[net].log}_note`).all();
       return { next: { id: x.id, claim: t, network: net, wanted: `${j.version ? "change" : "make"} the ${NETWORKS[net].name} posts`, how: net === "instagram" ? HOW_INSTAGRAM : HOW_SOCIAL, section: x.section, title: x.title, live_url: x.live_url, collection: x.collection, webflow_item_id: x.item_id, sources: JSON.parse(x.sources || "[]"), last_posts: JSON.parse(j.posts || "[]").map((p) => p.given), editors_notes: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, text: e.text })) } };
     }
