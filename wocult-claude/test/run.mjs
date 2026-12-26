@@ -16,8 +16,9 @@ const put = (path, obj) => docs.set(path, { fields: Object.fromEntries(Object.en
 const get = (path) => { const d = docs.get(path); return d && Object.fromEntries(Object.entries(d.fields).map(([k, v]) => [k, U(v)])); };
 const json = (d, s = 200) => new MfResponse(JSON.stringify(d), { status: s, headers: { "content-type": "application/json" } });
 
+let sourcePage = null;
 async function outbound(req) {
-  const url = new URL(req.url); outside.push(`${req.method} ${url.host}${url.pathname}`);
+  const url = new URL(req.url); if (url.host === "source.test") return new MfResponse(sourcePage || "no", { status: sourcePage ? 200 : 403, headers: { "content-type": "text/html" } }); outside.push(`${req.method} ${url.host}${url.pathname}`);
   if (url.host === "oauth2.googleapis.com") return json({ access_token: "t", expires_in: 3600 });
   if (url.host === "script.google.com") {
     const now = new Date(Date.now() + 330 * 60000);
@@ -333,6 +334,16 @@ await test("desk: the live status page follows a story from click to draft", asy
   await db.prepare("UPDATE stories SET status = 'pitched' WHERE id = ?").bind(id).run(); await db.prepare("INSERT INTO events (story_id, at, who, type, text) VALUES (?, ?, 'claude', 'desk_note', 'The paper would not open.')").bind(id, new Date().toISOString()).run(); s = await read(); assert.equal(s.state, "problem"); assert.match(s.html, /The paper would not open.*Try the draft again/s);
   await db.prepare("UPDATE stories SET status = 'published', live_url = 'https://www.wocult.com/news/x' WHERE id = ?").bind(id).run(); s = await read(); assert.equal(s.stage, 2); assert.match(s.html, /Work on socials/); await post(s.html.match(/data-go="([^"]+)"/)[1]); s = await read(); assert.equal(s.stage, 3); assert.equal(s.title, "We are making the LinkedIn posts"); assert.ok(s.left > 60000);
   await db.prepare("DELETE FROM social WHERE story_id = ?").bind(id).run();
+});
+await test("desk: original sources are read by plain code; only what appears later is new", async () => {
+  sourcePage = '<nav><a href="/x">Menu</a></nav><a href="/r1.pdf">An old report on H-1B visas and employers</a>'; const add = await call("desk_save_source", { name: "Test Foundation", url: "https://source.test/research", what: "Reports on work visas" }); assert.equal(add.read_automatically, true, JSON.stringify(add)); assert.deepEqual(add.examples, ["An old report on H-1B visas and employers"]);
+  assert.equal((await call("desk_sources")).new_items.length, 0); sourcePage = '<a href="/r2.pdf?utm_source=x"><b>New brief:</b> registrations fall &amp; approvals rise <script>1</script></a>' + sourcePage;
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"); await db.prepare("UPDATE sources SET checked_at = ?").bind(new Date(Date.now() - 3600000).toISOString()).run(); await tick(); const x = await call("desk_sources"); assert.equal(x.new_items.length, 1, JSON.stringify(x)); assert.equal(x.new_items[0].title, "New brief: registrations fall & approvals rise"); assert.equal(x.new_items[0].url, "https://source.test/r2.pdf");
+  sourcePage = '<rss><channel><item><title><![CDATA[Feed item]]></title><link>https://source.test/f1</link><pubDate>Sat, 26 Dec 2026 08:00:00 GMT</pubDate></item></channel></rss>'; const feed = await call("desk_save_source", { name: "Feed", url: "https://source.test/feed", what: "A feed of news" }); assert.deepEqual(feed.examples, ["Feed item"]);
+  sourcePage = null; const bad = await call("desk_save_source", { name: "Blocked", url: "https://source.test/no", what: "A blocked page" }); assert.equal(bad.read_automatically, false); assert.equal((await call("desk_sources")).open_these_yourself[0].name, "Blocked"); assert.ok((await call("desk_save_source", { name: "Bad", url: "javascript:1", what: "Not a page" })).error);
+  await call("desk_save_source", { name: "Blocked", url: "https://source.test/no", what: "A blocked page", active: false }); assert.equal((await call("desk_sources")).open_these_yourself.length, 0);
+  await anHourLater(); const m = sent.length, sp = await call("desk_send_pitches", { pitches: [pitch({ title: "First idea with a sources link", source_url: "https://example.org/src-a" }), pitch({ title: "Second idea with a sources link", source_url: "https://example.org/src-b" })] }); assert.ok(sp.ids, JSON.stringify(sp));
+  const l = links(sent[m].html, "/desk/sources/")[0], h = await (await hit(l)).text(); assert.match(h, /Test Foundation.*1 new in 7 days/s); assert.equal((await hit(l.slice(0, -1))).status, 404);
 });
 await test("desk: status is clear and shows no secrets", async () => { const r = await call("desk_status"); assert.equal(r.publish_code_ready, true); assert.equal(r.replies_by_email, true); assert.ok(!JSON.stringify(r).includes(CODE) && !JSON.stringify(r).includes("tok")); });
 await test("sixth sign-in attempt in a minute is blocked", async () => { let last; for (let i = 0; i < 7; i++) last = await hit(authUrl, { method: "POST", body: new URLSearchParams({ password: "no" }) }); assert.equal(last.status, 429); });

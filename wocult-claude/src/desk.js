@@ -5,6 +5,7 @@ import { ToolError, need, hmac, sameSecret, escapeHtml, words } from "./lib.js";
 import { serveArt, makeArt, slideImages } from "./art.js";
 import { SPOTS, usual, place, canPick, offered } from "./places.js";
 import { storyState, windowBody, windowScript } from "./progress.js";
+import { checkSources } from "./sources.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
 
 export const PEOPLE = { ash: { name: "Anshul", email: "ash@wocult.com" }, divya: { name: "Divya", email: "divya@wocult.com" } };
@@ -373,6 +374,7 @@ export function desk(env) {
 
   async function tick() {
     await setup();
+    await checkSources(db).catch(() => {});
     // If a picture change was cut off, reopen the draft. Publishing still checks that it matches.
     await q("UPDATE stories SET status = 'with_editors' WHERE status = 'changing_picture' AND updated_at < ?", ago(5)).run();
     // Sends a live story's email again, for stories that went live before the LinkedIn button existed. Value: "story:person".
@@ -481,7 +483,7 @@ export async function pitchEmail(d, stories, who) {
     const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
     html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}</div>`;
   }
-  return html;
+  return html + (stories.length > 1 ? `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${BASE}/desk/sources/${who}/${await d.sign("sources", who)}">Original sources we watch</a></p>` : "");
 }
 
 // Sent when a story could not be drafted as asked. Says so first, then why, then what they can do.
@@ -715,6 +717,15 @@ export async function deskSite(request, env) {
     }
     const r = await d.publish(s.id, v, who, String(form.get("code") || ""), form.get("ajay") === "yes", { headline: form.get("headline"), spot: form.get("spot"), front: form.get("front") });
     return r.ok ? page(`<h1>It is live</h1><p><a href="${escapeHtml(r.url)}">${escapeHtml((await d.story(s.id)).title)}</a></p><p><b>Where it is:</b></p><ul>${(r.names || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>`) : show(r.reason, 400);
+  }
+  if (parts[0] === "sources" && parts.length === 3) {
+    const [, who, sig] = parts;
+    if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("sources", who)))) return gone();
+    await checkSources(env.DESK_DB).catch(() => {});
+    const { results } = await d.q("SELECT s.*, (SELECT count(*) FROM source_items i WHERE i.source_id = s.id AND i.first = 0 AND i.found_at > ?) AS fresh, (SELECT title FROM source_items i WHERE i.source_id = s.id AND i.first = 0 ORDER BY found_at DESC LIMIT 1) AS latest FROM sources s WHERE active = 1 ORDER BY name COLLATE NOCASE", ago(60 * 24 * 7)).all();
+    const when = (t) => new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
+    const row = (s) => `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><a href="${escapeHtml(s.url)}"><b>${escapeHtml(s.name)}</b></a><br>${escapeHtml(s.what || "")}<br><small style="color:#6B665F">${s.fails > 2 || !s.ok_at ? "Our automatic check cannot read this page, so Claude opens it during a scan." : `Last read ${when(s.ok_at)} · ${s.fresh} new in 7 days${s.latest ? ` · Latest: ${escapeHtml(s.latest)}` : ""}`}</small></li>`;
+    return page(`<h1>Original sources we watch</h1><p>${results.length} sources. Pages we can read automatically are checked about every half hour. To add or remove one, tell Claude in the Wocult project.</p><ul style="list-style:none;padding:0">${results.map(row).join("")}</ul>`);
   }
   return gone();
 }
