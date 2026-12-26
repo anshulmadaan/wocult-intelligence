@@ -11,7 +11,7 @@ const claim = z.string().max(60).optional().describe("The claim value desk_queue
 
 // A chat that started before a field was added sends a list as text.
 const listed = (v) => { if (typeof v !== "string") return v; try { return JSON.parse(v); } catch { return v; } };
-const HOW_SOCIAL = "The editors want LinkedIn posts for this live story. Read the 'LinkedIn posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three posts with clearly different angles, using only facts in the live story, and send them with desk_send_social (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong, then call it again with preview set to false. If it cannot be done, call desk_send_note with the claim and explain why. Do not change the story, Webflow or the Pitch log.";
+const HOW_SOCIAL = "The editors want LinkedIn posts for this live story. Read the 'LinkedIn posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three posts with clearly different angles, at least one a single image and at least one a carousel, because the one they pick can also go on Instagram. Use only facts in the live story, and send them with desk_send_social (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong, then call it again with preview set to false. If it cannot be done, call desk_send_note with the claim and explain why. Do not change the story, Webflow or the Pitch log.";
 const HOW_INSTAGRAM = "The editors want Instagram posts for this live story, and will choose between one image and a carousel. Read the 'Instagram posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three options, usually two single images and one carousel, using only facts in the live story, and send them with desk_send_social (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong, then call it again with preview set to false. If it cannot be done, call desk_send_note with the claim and explain why. Do not change the story, Webflow or the Pitch log.";
 const line = (min, max) => z.string().min(min).max(max);
 const artwork = {
@@ -158,8 +158,8 @@ export function deskTools(env, read, write) {
     return { id: s.id, version: row.version, email: await d.mail(`${net.name}: ${s.title}${row.version > 1 ? ` (version ${row.version})` : ""}`, (who) => socialEmail(d, s, row.version, posts, a.note, who, network), a.only_to ? [a.only_to] : undefined) };
   });
 
-  write("desk_offer_social", "Email the share buttons again", "Email the editors the live link and the buttons that make the LinkedIn and Instagram posts again, for a story the desk published. Use only when an editor asks.", { id: z.number().int().positive() }, async (a) => {
-    const d = await open(), s = await d.story(a.id); need(s?.status === "published", "That story is not live."); need(!(await d.social(s.id)) || !(await d.social(s.id, "instagram")), "LinkedIn and Instagram posts have both been asked for already.");
+  write("desk_offer_social", "Email the socials button again", "Email the editors the live link and the Work on socials button again, for a story the desk published. Use only when an editor asks.", { id: z.number().int().positive() }, async (a) => {
+    const d = await open(), s = await d.story(a.id); need(s?.status === "published", "That story is not live."); need(!(await d.social(s.id)), "Posts for this story have already been asked for.");
     return { email: await d.sendLive(s) };
   });
 
