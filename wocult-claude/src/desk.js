@@ -464,8 +464,13 @@ export async function socialEmail(d, s, version, posts, note, who) {
 
 // The credit at the foot of a longer story follows the picture. It is usually written as "Lead picture: Name on <link>".
 export function creditBody(body, old, pic) {
-  const html = String(body || ""), line = `<p>Lead picture: <a href="${escapeHtml(pic.source_url)}" target="_blank">${escapeHtml(pic.credit)}</a></p>`;
-  if (/<p[^>]*>\s*Lead (?:picture|image|photo):[\s\S]*?<\/p>/i.test(html)) return html.replace(/<p[^>]*>\s*Lead (?:picture|image|photo):[\s\S]*?<\/p>/i, () => line);
+  const credit = `Lead picture: <a href="${escapeHtml(pic.source_url)}" target="_blank">${escapeHtml(pic.credit)}</a>`, line = `<p>${credit}</p>`;
+  const own = /<p[^>]*>\s*Lead (?:picture|image|photo):(?:(?!<\/p>|<br)[\s\S])*<\/p>/gi, inline = /Lead (?:picture|image|photo):(?:(?!<\/p>|<\/li>|<br)[\s\S])*/i;
+  let html = String(body || "");
+  // Some stories carry it as the last line of the sources paragraph. Then that line is changed and any separate one is dropped.
+  const rest = html.replace(own, "");
+  if (inline.test(rest)) return rest.replace(inline, () => credit);
+  if (rest !== html) { let first = true; return html.replace(own, () => (first ? ((first = false), line) : "")); }
   if (old?.credit && html.includes(escapeHtml(old.credit))) return html.split(escapeHtml(old.credit)).join(escapeHtml(pic.credit));
   return html + line;
 }
