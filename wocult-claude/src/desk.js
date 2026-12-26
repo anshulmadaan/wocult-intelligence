@@ -16,7 +16,7 @@ const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const whoIs = (email) => Object.keys(PEOPLE).find((k) => PEOPLE[k].email === email);
 
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS stories (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, section TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, angle TEXT NOT NULL, source_name TEXT, source_url TEXT, story_time TEXT, recommended INTEGER DEFAULT 0, legal INTEGER DEFAULT 0, status TEXT NOT NULL, chosen_by TEXT, chosen_at TEXT, claimed_at TEXT, tries INTEGER DEFAULT 0, collection TEXT, item_id TEXT, hash TEXT, version INTEGER DEFAULT 0, sources TEXT, desk_note TEXT, wrong_codes INTEGER DEFAULT 0, live_url TEXT, published_at TEXT)`,
+  `CREATE TABLE IF NOT EXISTS stories (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, section TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, angle TEXT NOT NULL, source_name TEXT, source_url TEXT, story_time TEXT, recommended INTEGER DEFAULT 0, legal INTEGER DEFAULT 0, status TEXT NOT NULL, chosen_by TEXT, chosen_at TEXT, claimed_at TEXT, tries INTEGER DEFAULT 0, collection TEXT, item_id TEXT, hash TEXT, version INTEGER DEFAULT 0, sources TEXT, desk_note TEXT, wrong_codes INTEGER DEFAULT 0, live_url TEXT, published_at TEXT, coverage TEXT)`,
   `CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, story_id INTEGER, at TEXT NOT NULL, who TEXT, type TEXT NOT NULL, text TEXT, message_id TEXT UNIQUE)`,
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS social (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
@@ -466,11 +466,20 @@ export function richText(raw) {
 const button = (href, label, main = false) => `<a href="${escapeHtml(href)}" style="display:inline-block;margin:6px 8px 6px 0;padding:11px 18px;border-radius:4px;font:600 15px Arial,sans-serif;text-decoration:none;color:#2E2E30;border:1px solid ${main ? "#FFC500" : "#2E2E30"};background:${main ? "#FFC500" : "#FFFFFF"}">${escapeHtml(label)}</a>`;
 const layout = (inner) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>h1{font:700 26px/1.3 Merriweather,Georgia,serif;margin:0 0 14px}h2{font:700 20px/1.35 Merriweather,Georgia,serif;margin:0 0 8px}p,li,td,th{font:16px/1.6 Arial,sans-serif}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #DDD6CA;padding:8px;text-align:left;vertical-align:top}a{color:#2E2E30}.m{color:#6B665F;font-size:14px}</style></head><body style="margin:0;background:#FAF7F2;color:#2E2E30"><div style="max-width:640px;margin:0 auto;padding:28px 20px"><div style="font:700 15px Merriweather,Georgia,serif;letter-spacing:1px;margin-bottom:22px">WOCULT DESK</div>${inner}</div></body></html>`;
 
+// Which outlets had the story before us, earliest first. A time is shown only when the outlet gives one.
+export function coverageHtml(raw, checked) {
+  if (!raw) return "";
+  const when = (t) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", ...(Date.now() - Date.parse(t) > 300 * 86400000 ? { year: "numeric" } : {}), ...(t.includes("T") ? { hour: "numeric", minute: "2-digit", hour12: true } : {}) }).format(new Date(t.includes("T") ? t : `${t}T12:00:00+05:30`));
+  const list = JSON.parse(raw).sort((a, b) => Date.parse(a.published) - Date.parse(b.published));
+  if (!list.length) return `<p style="margin:0 0 14px"><b>Already covered by:</b> no major outlet that we could find, as of ${when(checked)}.</p>`;
+  return `<p style="margin:0 0 4px"><b>Already covered by</b></p><ul style="margin:0 0 14px;padding-left:22px">${list.map((c) => `<li style="margin:0 0 4px"><a href="${escapeHtml(c.url)}">${escapeHtml(c.outlet)}</a>, ${when(c.published)}${c.published.includes("T") ? "" : " (time not given)"}</li>`).join("")}</ul>`;
+}
+
 export async function pitchEmail(d, stories, who) {
   let html = `<h1>${stories.length === 1 ? "One story idea" : `${stories.length} story ideas`}</h1><p>Hi ${escapeHtml(PEOPLE[who].name)}, one click is enough. The first answer from either of you counts.</p>`;
   for (const s of stories) {
     const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
-    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}</div>`;
+    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}</div>`;
   }
   return html;
 }

@@ -53,7 +53,8 @@ export function deskTools(env, read, write) {
     pitches: z.array(z.object({
       id: z.number().int().positive().optional(), claim, section: z.enum(SECTIONS), kind: z.enum(["brief", "editorial"]), title: z.string().min(8).max(200),
       angle: z.string().min(30).max(900).describe("The story and why it matters, in plain English. Two or three short paragraphs separated by blank lines"), source_name: z.string().min(2).max(200), source_url: z.string().max(1000),
-      story_time: z.string().max(60).describe("When the story broke, Indian time"), recommended: z.boolean().default(false), needs_ajay: z.boolean().default(false)
+      story_time: z.string().max(60).describe("When the story broke, Indian time"), recommended: z.boolean().default(false), needs_ajay: z.boolean().default(false),
+      coverage: z.array(z.object({ outlet: z.string().min(2).max(60).describe("For example Business Standard"), url: z.string().max(1000), published: z.string().regex(/^\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d))?$/).describe("When that outlet published it, read from its own page: 2026-12-26T14:13+05:30. Give the date alone if the page shows no time. Never guess a time") }).strict()).max(5).optional().describe("Needed for every new idea: the four or five biggest outlets that have already covered this story, from different newsrooms. An empty list means you searched and found none. Leave it out for a sharper version of an idea to keep the earlier list")
     }).strict()).min(1).max(8), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
     const d = await open(), out = [];
@@ -64,15 +65,17 @@ export function deskTools(env, read, write) {
     }
     for (const p of a.pitches) {
       need(httpUrl(p.source_url), `The source link for "${p.title}" must be a full web address.`);
+      need(p.id || p.coverage, `Add coverage for "${p.title}": which big outlets have already run it, with dates and times. Send an empty list if you searched and found none.`);
+      for (const c of p.coverage || []) need(httpUrl(c.url) && Date.parse(c.published) < Date.now() + 600000, `Check the link and the time for ${c.outlet} under "${p.title}".`);
       if (p.id) { const s = await d.story(p.id); need(s && ["work_requested", "pitched"].includes(s.status), `Idea ${p.id} is not waiting for more work.`); held(s, p.claim); await lateNotes(d, s); }
       else { const old = await d.q("SELECT id, title FROM stories WHERE (source_url = ? OR lower(title) = lower(?)) AND created_at > ?", p.source_url, p.title, ago(60 * 24 * 30)).first(); need(!old, `Already pitched as #${old?.id}: ${old?.title}`); }
     }
     for (const p of a.pitches) {
       const legal = p.needs_ajay || p.section === "Legally Yours" || legalCheck({ headlines: [p.title] }).blocked ? 1 : 0, t = now();
-      const values = [p.section, p.kind, p.title, p.angle, p.source_name, p.source_url, p.story_time, p.recommended ? 1 : 0, legal];
+      const values = [p.section, p.kind, p.title, p.angle, p.source_name, p.source_url, p.story_time, p.recommended ? 1 : 0, p.coverage ? JSON.stringify(p.coverage) : null, legal];
       const row = p.id
-        ? await d.q("UPDATE stories SET section=?, kind=?, title=?, angle=?, source_name=?, source_url=?, story_time=?, recommended=?, legal=max(legal, ?), status='pitched', claimed_at=NULL, updated_at=? WHERE id=? RETURNING *", ...values, t, p.id).first()
-        : await d.q("INSERT INTO stories (section, kind, title, angle, source_name, source_url, story_time, recommended, legal, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,'pitched',?,?) RETURNING *", ...values, t, t).first();
+        ? await d.q("UPDATE stories SET section=?, kind=?, title=?, angle=?, source_name=?, source_url=?, story_time=?, recommended=?, coverage=coalesce(?, coverage), legal=max(legal, ?), status='pitched', claimed_at=NULL, updated_at=? WHERE id=? RETURNING *", ...values, t, p.id).first()
+        : await d.q("INSERT INTO stories (section, kind, title, angle, source_name, source_url, story_time, recommended, coverage, legal, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'pitched',?,?) RETURNING *", ...values, t, t).first();
       await d.log(row.id, "claude", p.id ? "pitched_again" : "pitched"); out.push(row);
     }
     out.sort((x, y) => y.recommended - x.recommended);
