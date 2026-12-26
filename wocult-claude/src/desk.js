@@ -340,6 +340,18 @@ export function desk(env) {
       const s = await story(Number(again));
       if (s?.status === "published") await sendLive(s, null, null, PEOPLE[person] ? [person] : undefined).catch(() => {});
     }
+    // Corrects the photo credit on a live story whose picture was switched before the credit followed it. Value: story numbers.
+    for (const id of String((await meta("fix_credit")) || "").split(",").filter(Boolean)) {
+      await q("DELETE FROM meta WHERE key = 'fix_credit'").run();
+      try {
+        const s = await story(Number(id)), list = await pictures(s.id, s.version), pic = list[Number(await meta(`picture:${s.id}:${s.version}`))];
+        need(s.status === "published" && s.collection === "posts" && pic, "No switched picture on this story.");
+        const path = `${collectionId("posts")}/items/${s.item_id}`, body = (await wf(path)).fieldData.body;
+        await wf(path, { method: "PATCH", body: JSON.stringify({ fieldData: { body: creditBody(body, list[0], pic) } }) });
+        await wf(`${collectionId("posts")}/items/publish`, { method: "POST", body: JSON.stringify({ itemIds: [s.item_id] }) });
+        await log(s.id, "claude", "credit_fixed", pic.credit);
+      } catch (e) { await log(Number(id), "claude", "credit_failed", e.message); }
+    }
     for (const m of (await q("SELECT key FROM meta WHERE key LIKE 'live_due:%' LIMIT 5").all()).results) await sendDue(Number(m.key.split(":")[1])).catch(() => {});
     for (const m of (await q("SELECT key FROM meta WHERE key LIKE 'pick_due:%' LIMIT 5").all()).results) await tellOther(Number(m.key.split(":")[1])).catch(() => {});
     await clearSpots().catch(() => {});
