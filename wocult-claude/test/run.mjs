@@ -196,7 +196,7 @@ await test("desk: the editor picks a headline and a place; the story that was th
   old(OLD, "The old big story", { "section-lead": true, "affairs-page-section": CULTURE }); old(HOT, "The old hot story", { hot: true, "section-lead": true });
   const make = async (n, I) => {
     await anHourLater(); const r = await call("desk_send_pitches", { pitches: [pitch({ section: "Work Culture", kind: "editorial", title: `Placement test number ${n}`, source_url: `https://example.org/place${n}` })] }), id = r.ids[0].id;
-    lastName = `Placement test number ${n}`; deskItems.set(I, { id: I, posts: true, isDraft: true, lastPublished: null, fieldData: { name: lastName, slug: `place-${n}`, body: "<p>Body.</p>", "post-image": { url: "https://cdn.x/i.jpg", alt: "A desk" } } });
+    lastName = `Placement test number ${n}`; deskItems.set(I, { id: I, posts: true, isDraft: true, lastPublished: null, fieldData: { name: lastName, slug: `place-${n}`, body: "<p>Body.</p><p>Lead picture: Old Name on <a href=\"https://old.test\">Pexels</a></p>", "post-image": { url: "https://cdn.x/i.jpg", alt: "A desk" } } });
     const send = (h) => call("desk_send_draft", { id, collection: "posts", webflow_item_id: I, sources: [{ name: "a source", url: "https://e.org" }], headlines: h, pictures: PICS });
     assert.match((await send(["Something else entirely", ...HEADS().slice(1)])).error, /exactly the title/); assert.match((await send([lastName, lastName, "A third headline to choose from"])).error, /different/);
     sent.length = 0; assert.equal((await send(HEADS())).version, 1); return links(sent[0].html, "/desk/draft/")[0];
@@ -208,6 +208,7 @@ await test("desk: the editor picks a headline and a place; the story that was th
   await db.prepare("INSERT INTO meta (key, value) VALUES ('leads_ready', '1')").run(); await db.prepare("DELETE FROM meta WHERE key = 'mail_checked'").run(); await tick();
   const B = "4".repeat(24), b = await make(2, B); h = await (await hit(b)).text(); assert.match(h, /There now: The old big story/); assert.match(h, /There now: The old hot story/);
   assert.match(await (await post(b, { code: "000000", headline: "2", spot: "lead" })).text(), /value="lead" checked/);
+  await post(links(sent[0].html, "/desk/picture/")[1]); assert.ok(!deskItems.get(B).fieldData.body.includes("Old Name")); assert.ok(deskItems.get(B).fieldData.body.includes(PICS[1].credit) && deskItems.get(B).fieldData.body.includes(PICS[1].source_url)); assert.match(deskItems.get(B).fieldData.body, /^<p>Body\.<\/p>/);
   const done = await (await post(b, { code: CODE, headline: "2", spot: "lead", front: "hot" })).text(); assert.match(done, /It is live/); assert.match(done, /A third headline/);
   f = deskItems.get(B).fieldData; assert.equal(f.name, "A third headline to choose from"); assert.equal(f.slug, "place-2"); assert.equal(f["section-lead"], true); assert.equal(f.hot, true); assert.equal(f.trending, true);
   assert.equal(deskItems.get(OLD).fieldData["section-lead"], false); assert.equal(deskItems.get(HOT).fieldData.hot, false); assert.equal(deskItems.get(HOT).fieldData["section-lead"], true); assert.equal(deskItems.get(OLD).fieldData["publish-date"], "2026-01-01");

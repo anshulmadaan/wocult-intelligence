@@ -175,7 +175,7 @@ export function desk(env) {
       else {
         const fieldData = s.collection === "news"
           ? { "news-image": { url: pic.url, alt: pic.alt }, "image-attribution": pic.credit, "image-source": /unsplash\.com/.test(pic.source_url) ? "unsplash" : "upload", "image-photographer-link": pic.photographer_url || pic.source_url, "image-source-link": pic.source_url }
-          : { "post-image": { url: pic.url, alt: pic.alt }, ...(old?.credit && String(before.fieldData.body).includes(escapeHtml(old.credit)) && { body: before.fieldData.body.split(escapeHtml(old.credit)).join(escapeHtml(pic.credit)) }) };
+          : { "post-image": { url: pic.url, alt: pic.alt }, body: creditBody(before.fieldData.body, old, pic) };
         await wf(path, { method: "PATCH", body: JSON.stringify({ isDraft: true, isArchived: false, fieldData }) });
         hash = await contentHash((await wf(path)).fieldData, s.collection);
         await setMeta(`picture:${id}:${version}`, n);
@@ -433,6 +433,14 @@ export async function socialEmail(d, s, version, posts, note, who) {
   let html = `<p class="m">#${s.id} · ${escapeHtml(s.section)} · LinkedIn${version > 1 ? ` · Version ${version}` : ""}</p><h1>${escapeHtml(s.title)}</h1><p>Three angles, each with its own artwork. Open the one you like to post it.</p>${note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(note)}</div>` : ""}`;
   for (const [n, p] of posts.entries()) html += `<div style="border-top:1px solid #CFC7BA;margin-top:22px;padding-top:20px"><h2>Angle ${n + 1}: ${escapeHtml(p.angle)}</h2><p class="m">${KIND[p.format]}${p.format === "carousel" ? `, ${p.slides} slides` : ""}${p.recommended ? " · <b>Our pick</b>" : ""}</p><img src="${artUrl(p.preview || p.file)}" alt="${escapeHtml(p.alt)}" width="600" style="width:100%;height:auto;display:block;margin:0 0 14px"><p><b>${escapeHtml(p.headline)}</b></p>${richText(p.text)}${button(`${BASE}/desk/post/${s.id}/${version}/${n}/${who}/${await d.sign("post", s.id, version, n, who)}`, `Use angle ${n + 1}`, true)}</div>`;
   return html;
+}
+
+// The credit at the foot of a longer story follows the picture. It is usually written as "Lead picture: Name on <link>".
+export function creditBody(body, old, pic) {
+  const html = String(body || ""), line = `<p>Lead picture: <a href="${escapeHtml(pic.source_url)}" target="_blank">${escapeHtml(pic.credit)}</a></p>`;
+  if (/<p[^>]*>\s*Lead (?:picture|image|photo):[\s\S]*?<\/p>/i.test(html)) return html.replace(/<p[^>]*>\s*Lead (?:picture|image|photo):[\s\S]*?<\/p>/i, () => line);
+  if (old?.credit && html.includes(escapeHtml(old.credit))) return html.split(escapeHtml(old.credit)).join(escapeHtml(pic.credit));
+  return html + line;
 }
 
 const nonce = () => crypto.randomUUID().replace(/-/g, "");
