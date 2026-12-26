@@ -44,6 +44,7 @@ async function outbound(req) {
     const id = url.pathname.split("/")[5];
     if (id === "publish") { const { itemIds } = await req.json(); for (const i of itemIds) deskItems.get(i).lastPublished = "now"; return json({ publishedItemIds: publishWorks ? itemIds : [] }, 202); }
     if (deskItems.has(id)) { const i = deskItems.get(id); if (req.method === "PATCH") { const b = await req.json(); i.isDraft = b.isDraft; Object.assign(i.fieldData, b.fieldData); } return json(i); }
+    if (id === "live") return json({ items: [...deskItems.values()].filter((i) => i.lastPublished && i.posts) });
     if (req.method === "GET" && !url.searchParams.get("slug")) return json({ items: [] });
   }
   if (url.host === "api.webflow.com") {
@@ -152,7 +153,9 @@ const links = (html, part) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => m
 const post = (path, fields = {}) => hit(path, { method: "POST", body: new URLSearchParams(fields) });
 const tick = async () => { const w = await mf.getWorker("wocult-claude"); await w.scheduled({ cron: "* * * * *" }); };
 const ITEM = "a".repeat(24), ITEM2 = "b".repeat(24);
-const wfDraft = (id, name = "US rule may cut a tax refund") => deskItems.set(id, { id, isDraft: true, lastPublished: null, fieldData: { name, slug: "us-rule", standfirst: "What it means for families.", body: "<p>Body text here.</p>", "news-image": { fileId: "f", url: "https://cdn.x/i.jpg", alt: "A form" }, "published-date": "2026-01-01T00:00:00.000Z" } });
+let lastName = "A headline for the first test";
+const HEADS = () => [lastName, "A second headline to choose from", "A third headline to choose from"];
+const wfDraft = (id, name = "US rule may cut a tax refund") => (lastName = name) && deskItems.set(id, { id, isDraft: true, lastPublished: null, fieldData: { name, slug: "us-rule", standfirst: "What it means for families.", body: "<p>Body text here.</p>", "news-image": { fileId: "f", url: "https://cdn.x/i.jpg", alt: "A form" }, "published-date": "2026-01-01T00:00:00.000Z" } });
 const pitch = (o = {}) => ({ section: "News brief", kind: "brief", title: "US rule may cut a tax refund", angle: "A new rule changes who can receive part of four tax credits next year.", source_name: "Federal Register", source_url: "https://example.org/rule", story_time: "23 Dec, 8 pm", ...o });
 const reply = (story, version, text, o = {}) => { inbox = { ok: true, last: new Date().toISOString(), complete: true, messages: [{ id: "m" + Math.random(), from: "ash@wocult.com", story, version, trusted: true, text, ...o }] }; };
 const statusOf = async (id) => (await call("desk_list")).stories.find((x) => x.id === id).status;
@@ -161,8 +164,8 @@ let P1, draftLink, before;
 await test("desk: ideas reach both editors, repeats are refused", async () => { const r = await call("desk_send_pitches", { pitches: [pitch(), pitch({ title: "Second idea for the desk", source_url: "https://example.org/two" })] }); assert.equal(r.ids?.length, 2, JSON.stringify(r)); P1 = r.ids.find((x) => x.title.startsWith("US")).id; assert.deepEqual(sent.map((m) => m.to), ["ash@wocult.com", "divya@wocult.com"]); assert.match(sent[0].subject, /^Wocult story ideas: \d+ \w+.* \(2 ideas\)$/); assert.match((await call("desk_send_pitches", { pitches: [pitch({ title: "A late extra idea", source_url: "https://example.org/late" })] })).error, /already gone out/); assert.equal(sent.length, 2); await anHourLater(); assert.match((await call("desk_send_pitches", { pitches: [pitch()] })).error, /Already pitched/); });
 await test("desk: opening a link alone changes nothing; the page's own post does, once", async () => { const l = links(sent[0].html, `/pick/${P1}/draft`)[0]; const g = await hit(l); assert.match(await g.text(), /submit\(\)/); assert.equal(await statusOf(P1), "pitched"); assert.match(await (await post(l)).text(), /Drafting starts now/); assert.equal(await statusOf(P1), "draft_requested"); assert.equal(fires.length, 1); assert.equal(fires[0].body.text, "queue"); assert.match(await (await post(links(sent[1].html, `/pick/${P1}/pass`)[0])).text(), /Anshul asked for a draft/); assert.equal(await statusOf(P1), "draft_requested"); });
 await test("desk: altered links are refused", async () => { const l = links(sent[0].html, `/pick/${P1}/draft`)[0]; assert.equal((await post(l.replace("/draft/", "/pass/"))).status, 404); assert.equal((await post(l.slice(0, -1))).status, 404); });
-await test("desk: queue hands a story to one run only", async () => { const a = await call("desk_queue"), b = await call("desk_queue"); assert.equal(a.next.id, P1); assert.equal(b.next, null); before = a.next.claim; assert.match((await call("desk_send_draft", { id: P1, collection: "news", webflow_item_id: ITEM, sources: [{ name: "FR", url: "https://e.org" }], pictures: PICS })).error, /desk_queue/); });
-const sendDraft = (claim, o = {}) => call("desk_send_draft", { id: P1, claim, collection: "news", webflow_item_id: ITEM, sources: [{ name: "Federal Register", url: "https://example.org/rule" }], pictures: PICS, ...o });
+await test("desk: queue hands a story to one run only", async () => { const a = await call("desk_queue"), b = await call("desk_queue"); assert.equal(a.next.id, P1); assert.equal(b.next, null); before = a.next.claim; assert.match((await call("desk_send_draft", { id: P1, collection: "news", webflow_item_id: ITEM, sources: [{ name: "FR", url: "https://e.org" }], headlines: HEADS(), pictures: PICS })).error, /desk_queue/); });
+const sendDraft = (claim, o = {}) => call("desk_send_draft", { id: P1, claim, collection: "news", webflow_item_id: ITEM, sources: [{ name: "Federal Register", url: "https://example.org/rule" }], headlines: HEADS(), pictures: PICS, ...o });
 await test("desk: draft email shows the Webflow copy, picture and sources, never the code", async () => { wfDraft(ITEM); sent.length = 0; const r = await sendDraft(before); assert.equal(r.version, 1, JSON.stringify(r)); assert.match(sent[0].subject, /^\[Wocult #\d+ v1\]/); for (const t of ["Body text here", "cdn.x/i.jpg", "Federal Register", "reply with your 6-digit code"]) assert.ok(sent[0].html.includes(t), t); assert.ok(!sent[0].html.includes(CODE)); draftLink = links(sent[0].html, "/desk/draft/")[0]; });
 await test("desk: comments by reply start a revision, handled once", async () => { reply(P1, 1, "Please shorten the second paragraph."); await tick(); await tick(); assert.equal(await statusOf(P1), "changes_requested"); const n = await call("desk_queue"); assert.equal(n.next.history.filter((h) => h.type === "comment").length, 1); assert.match(n.next.history.at(-1).text, /shorten/); reply(P1, 1, "One more thing."); await tick(); assert.match((await sendDraft(n.next.claim)).error, /desk_queue/); inbox = { ok: true, messages: [] }; const m = await call("desk_queue"); assert.equal((await sendDraft(m.next.claim)).version, 2); });
 await test("desk: old drafts, forged senders and wrong codes do not publish", async () => { assert.match(await (await post(draftLink, { code: CODE })).text(), /newer draft/); reply(P1, 1, CODE); await tick(); reply(P1, 2, CODE, { trusted: false }); await tick(); reply(P1, 2, "111111"); await tick(); assert.equal(await statusOf(P1), "with_editors"); assert.ok(!deskItems.get(ITEM).lastPublished); });
@@ -172,25 +175,48 @@ await test("desk: the right code publishes that one item with today's date", asy
 await test("desk: legal stories need Ajay's clearance; five wrong codes lock a story", async () => {
   const r = await call("desk_send_pitches", { pitches: [pitch({ section: "Legally Yours", kind: "editorial", title: "What your office laptop can see", source_url: "https://example.org/3" }), pitch({ title: "Lock test idea here", source_url: "https://example.org/4" })] });
   const [x, y] = ["What", "Lock"].map((t) => r.ids.find((i) => i.title.startsWith(t)).id); wfDraft(ITEM2, "What your office laptop can see"); sent.length = 0;
-  assert.equal((await call("desk_send_draft", { id: x, collection: "news", webflow_item_id: ITEM2, sources: [{ name: "a source", url: "https://e.org" }], pictures: PICS })).version, 1);
+  assert.equal((await call("desk_send_draft", { id: x, collection: "news", webflow_item_id: ITEM2, sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), pictures: PICS })).version, 1);
   const l = links(sent[0].html, "/desk/draft/")[0]; assert.match(await (await post(l, { code: CODE })).text(), /Ajay has cleared/); assert.ok(!deskItems.get(ITEM2).lastPublished);
   assert.match(await (await post(l, { code: CODE, ajay: "yes" })).text(), /It is live/);
-  wfDraft("c".repeat(24), "Lock test idea here"); await call("desk_send_draft", { id: y, collection: "news", webflow_item_id: "c".repeat(24), sources: [{ name: "a source", url: "https://e.org" }], pictures: PICS });
+  wfDraft("c".repeat(24), "Lock test idea here"); await call("desk_send_draft", { id: y, collection: "news", webflow_item_id: "c".repeat(24), sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), pictures: PICS });
   const k = links(sent.at(-1).html, "/desk/draft/")[0]; for (let i = 0; i < 5; i++) await post(k, { code: "000000" }); assert.match(await (await post(k, { code: CODE })).text(), /locked/);
 });
 await test("desk: three pictures are offered; choosing one changes the draft and still publishes", async () => {
   await anHourLater(); const r = await call("desk_send_pitches", { pitches: [pitch({ title: "Picture choice test idea", source_url: "https://example.org/7" })] }), id = r.ids[0].id, I = "e".repeat(24); wfDraft(I, "Picture choice test idea");
-  const go = (pictures) => call("desk_send_draft", { id, collection: "news", webflow_item_id: I, sources: [{ name: "a source", url: "https://e.org/x" }], pictures });
+  const go = (pictures) => call("desk_send_draft", { id, collection: "news", webflow_item_id: I, sources: [{ name: "a source", url: "https://e.org/x" }], headlines: HEADS(I), pictures });
   assert.ok((await go(PICS.slice(0, 2))).error); assert.match((await go([PICS[0], PICS[0], PICS[1]])).error, /different/); assert.match((await go([PICS[0], PICS[1], { ...PICS[2], url: "https://img.test/big.jpg" }])).error, /200 KB/); assert.match((await go([PICS[0], PICS[1], { ...PICS[2], url: "https://img.test/page" }])).error, /could not be opened/);
   sent.length = 0; assert.equal((await go(PICS)).version, 1); const pics = links(sent[0].html, "/desk/picture/"); assert.equal(pics.length, 3);
   await hit(pics[2]); assert.ok(!deskItems.get(I).fieldData["image-attribution"]); assert.equal((await post(pics[1].replace("/1/ash/", "/2/ash/"))).status, 404);
   assert.match(await (await post(pics[2])).text(), /Picture 3 is now/); assert.equal(deskItems.get(I).fieldData["news-image"].url, PICS[2].url); assert.equal(deskItems.get(I).fieldData["image-attribution"], PICS[2].credit); assert.equal(deskItems.get(I).isDraft, true);
   const l = links(sent[0].html, "/desk/draft/")[0]; assert.match(await (await hit(l)).text(), /img\.test\/3\.jpg/); assert.match(await (await post(l, { code: CODE })).text(), /It is live/); assert.match(await (await post(pics[0])).text(), /already live/);
 });
+await test("desk: the editor picks a headline and a place; the story that was there moves out", async () => {
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"), CULTURE = "38d370f21c30a067ea3e297fa06dfd81", OLD = "1".repeat(24), HOT = "2".repeat(24);
+  const old = (id, name, f) => deskItems.set(id, { id, posts: true, isDraft: false, lastPublished: "then", fieldData: { name, "publish-date": "2026-01-01", ...f } });
+  old(OLD, "The old big story", { "section-lead": true, "affairs-page-section": CULTURE }); old(HOT, "The old hot story", { hot: true, "section-lead": true });
+  const make = async (n, I) => {
+    await anHourLater(); const r = await call("desk_send_pitches", { pitches: [pitch({ section: "Work Culture", kind: "editorial", title: `Placement test number ${n}`, source_url: `https://example.org/place${n}` })] }), id = r.ids[0].id;
+    lastName = `Placement test number ${n}`; deskItems.set(I, { id: I, posts: true, isDraft: true, lastPublished: null, fieldData: { name: lastName, slug: `place-${n}`, body: "<p>Body.</p>", "post-image": { url: "https://cdn.x/i.jpg", alt: "A desk" } } });
+    const send = (h) => call("desk_send_draft", { id, collection: "posts", webflow_item_id: I, sources: [{ name: "a source", url: "https://e.org" }], headlines: h, pictures: PICS });
+    assert.match((await send(["Something else entirely", ...HEADS().slice(1)])).error, /exactly the title/); assert.match((await send([lastName, lastName, "A third headline to choose from"])).error, /different/);
+    sent.length = 0; assert.equal((await send(HEADS())).version, 1); return links(sent[0].html, "/desk/draft/")[0];
+  };
+  // Before the page design is live, only the safe spots are offered.
+  const A = "3".repeat(24), a = await make(1, A); assert.match(sent[0].html, /A second headline to choose from/); assert.match(sent[0].html, /Where it will appear/);
+  let h = await (await hit(a)).text(); assert.ok(!h.includes("What&#39;s Hot") && !h.includes("What's Hot")); await post(a, { code: CODE, spot: "lead", front: "hot" });
+  let f = deskItems.get(A).fieldData; assert.equal(f.trending, true); assert.equal(f["affairs-page-section"], CULTURE); assert.equal(f["section-lead"], false); assert.ok(!f.hot); assert.equal(f.name, "Placement test number 1");
+  await db.prepare("INSERT INTO meta (key, value) VALUES ('leads_ready', '1')").run(); await db.prepare("DELETE FROM meta WHERE key = 'mail_checked'").run(); await tick();
+  const B = "4".repeat(24), b = await make(2, B); h = await (await hit(b)).text(); assert.match(h, /There now: The old big story/); assert.match(h, /There now: The old hot story/);
+  assert.match(await (await post(b, { code: "000000", headline: "2", spot: "lead" })).text(), /value="lead" checked/);
+  const done = await (await post(b, { code: CODE, headline: "2", spot: "lead", front: "hot" })).text(); assert.match(done, /It is live/); assert.match(done, /A third headline/);
+  f = deskItems.get(B).fieldData; assert.equal(f.name, "A third headline to choose from"); assert.equal(f.slug, "place-2"); assert.equal(f["section-lead"], true); assert.equal(f.hot, true); assert.equal(f.trending, true);
+  assert.equal(deskItems.get(OLD).fieldData["section-lead"], false); assert.equal(deskItems.get(HOT).fieldData.hot, false); assert.equal(deskItems.get(HOT).fieldData["section-lead"], true); assert.equal(deskItems.get(OLD).fieldData["publish-date"], "2026-01-01");
+  assert.match(sent.at(-1).html, /Where it is/);
+});
 await test("desk: a note added while a draft is being written is not missed", async () => {
   await anHourLater(); const r = await call("desk_send_pitches", { pitches: [pitch({ title: "Late note test idea", source_url: "https://example.org/6" })] }), id = r.ids[0].id, l = links(sent.at(-1).html, `/pick/${id}/draft`)[0];
   await post(l); const n = await call("desk_queue"); await post(l, { note: "Explain a revised return" }); wfDraft("d".repeat(24), "Late note test idea");
-  const go = (claim) => call("desk_send_draft", { id, claim, collection: "news", webflow_item_id: "d".repeat(24), sources: [{ name: "a source", url: "https://e.org" }], pictures: PICS });
+  const go = (claim) => call("desk_send_draft", { id, claim, collection: "news", webflow_item_id: "d".repeat(24), sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), pictures: PICS });
   sent.length = 0; const first = await go(n.next.claim); assert.match(first.error, /Explain a revised return/); assert.equal(sent.length, 0); const c = first.error.match(/claim "([^"]+)"/)[1]; assert.equal((await go(c)).version, 1);
 });
 await test("desk: notes arrive as readable paragraphs and lists, and cannot add HTML", async () => {

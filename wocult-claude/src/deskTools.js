@@ -96,6 +96,7 @@ export function deskTools(env, read, write) {
     id: z.number().int().positive(), claim, collection: z.enum(["news", "posts"]), webflow_item_id: z.string().regex(/^[a-f0-9]{24}$/),
     sources: z.array(z.object({ name: z.string().min(2).max(200), url: z.string().max(1000) }).strict()).min(1).max(20),
     pictures: z.array(z.object({ url: z.string().max(1500).describe("Direct https address of the image file, already sized: news 1600 x 900 and under 100 KB; other stories at least 700 x 700 and at most 2400 wide"), alt: z.string().min(5).max(200), credit: z.string().min(5).max(200).describe("For example: Photo by John Smith on Unsplash"), photographer_url: z.string().max(500).optional(), source_url: z.string().max(500).describe("The page the picture and its licence come from") }).strict()).length(3).describe("Three clearly different options, each a real, licensed photograph that fits the story. The first must be the one saved in the Webflow draft"),
+    headlines: z.array(z.string().min(15).max(110)).length(3).describe("Three clearly different headlines for the editors to choose from, each accurate, specific and easy to find in search. The first is your pick and must be exactly the title saved in the Webflow draft"),
     note: z.string().max(1200).default("").describe("What changed, or what the editors should check. Short paragraphs separated by blank lines; each list item on its own line starting with -"), needs_ajay: z.boolean().default(false), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
     const d = await open(), s = await d.story(a.id); need(s, "There is no story with that number.");
@@ -106,14 +107,16 @@ export function deskTools(env, read, write) {
     const item = await d.wf(`${d.collectionId(a.collection)}/items/${a.webflow_item_id}`), f = item.fieldData || {};
     need(item.isDraft === true && !item.lastPublished, "That Webflow item is live or not a draft. The desk only handles new drafts.");
     need(stripHtml(f.body), "The Webflow draft has no body.");
+    need(a.headlines[0].trim() === String(f.name).trim(), "The first headline must be exactly the title saved in the Webflow draft.");
+    need(new Set(a.headlines.map((x) => x.trim().toLowerCase())).size === 3, "The three headlines must be different."); need(!/[\u2014"]/.test(a.headlines.join(" ")), "Headlines must not have em dashes or straight double quotes.");
     need(f[a.collection === "news" ? "news-image" : "post-image"]?.url, "The Webflow draft has no picture. Add one before sending.");
     const legal = a.needs_ajay || s.legal || legalCheck({ headlines: [f.name, f.standfirst], body: f.body }).blocked ? 1 : 0;
     const row = await d.q("UPDATE stories SET status='with_editors', title=?, collection=?, item_id=?, hash=?, version=version+1, sources=?, desk_note=?, legal=?, claimed_at=NULL, tries=0, updated_at=? WHERE id=? AND version=? AND status=? AND claimed_at IS ? RETURNING *", f.name, a.collection, a.webflow_item_id, await contentHash(f, a.collection), JSON.stringify(a.sources), a.note, legal, now(), s.id, s.version, s.status, s.claimed_at).first();
     need(row, "The editors added something while this was being sent. Call desk_queue again.");
-    await d.savePictures(s.id, row.version, a.pictures);
+    await d.savePictures(s.id, row.version, a.pictures); await d.saveHeadlines(s.id, row.version, a.headlines.map((x) => x.trim()));
     await d.log(s.id, "claude", "draft_sent", `Draft ${row.version}. ${a.note}`);
-    const reply = await canReply();
-    return { id: s.id, version: row.version, email: await d.mail(`[Wocult #${s.id} v${row.version}] ${f.name}`, (who) => draftEmail(d, row, f, who, reply, a.pictures), a.only_to ? [a.only_to] : undefined) };
+    const reply = await canReply(), ready = (await d.meta("leads_ready")) === "1";
+    return { id: s.id, version: row.version, email: await d.mail(`[Wocult #${s.id} v${row.version}] ${f.name}`, (who) => draftEmail(d, row, f, who, reply, a.pictures, a.headlines, ready), a.only_to ? [a.only_to] : undefined) };
   });
 
   write("desk_send_social", "Email LinkedIn posts", "Email three LinkedIn posts, each with artwork, for a story that is already live. The desk draws the artwork from its fixed template; you supply the words and a photo. Nothing is posted by this tool. Use preview first to see the artwork without sending.", {
