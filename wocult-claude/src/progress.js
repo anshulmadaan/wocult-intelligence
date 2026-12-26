@@ -46,7 +46,7 @@ async function working(d, s, kind, claimed, at) {
   const usual = usualTime(results, kind), from = Date.parse(asked);
   const begun = (await d.q("SELECT at FROM events WHERE story_id = ? AND type = 'started' AND at >= ? ORDER BY id LIMIT 1", s.id, asked).first())?.at || claimed;
   const got = [true, `Request received, ${clock(from)}`], note = job.note;
-  if (at - from > STUCK * MIN) return box("stuck", "Something may have gone wrong", `${steps([got, ...(begun ? [[true, `Work started, ${clock(begun)}`]] : [])])}<p>This has taken over ${STUCK} minutes. The desk checks for unfinished stories every two hours from early morning to 9.40 pm, and tries again at one of the next checks. If nothing comes by then, tell Claude in the Wocult project that story #${s.id} is stuck.</p>`, { note });
+  if (at - from > STUCK * MIN) return box("stuck", "Something may have gone wrong", `${steps([got, ...(begun ? [[true, `Work started, ${clock(begun)}`]] : [])])}<p>This has taken over ${STUCK} minutes. The desk checks for unfinished stories every two hours from early morning to 11.40 pm, and tries again at one of the next checks. If nothing comes by then, tell Claude in the Wocult project that story #${s.id} is stuck.</p>`, { note });
   if (!begun) {
     const since = new Date(at - 45 * MIN).toISOString();
     const ahead = await d.q("SELECT id FROM stories WHERE id != ?1 AND status IN ('draft_requested','work_requested','changes_requested') AND claimed_at > ?2 UNION SELECT story_id FROM social WHERE story_id != ?1 AND claimed_at > ?2 UNION SELECT story_id FROM instagram WHERE story_id != ?1 AND claimed_at > ?2 LIMIT 1", s.id, since).first();
