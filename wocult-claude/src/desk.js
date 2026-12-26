@@ -497,6 +497,15 @@ function taken(s, who) {
   return page(`<h1>${mine ? "You have already picked this story" : `${name} is already working on this story`}</h1>${title}<p>${next}</p>`);
 }
 
+// Every confirmation says what happens next, in what form and to whom.
+const next = (text) => `<p style="margin-bottom:0"><b>What happens next</b></p><p style="margin-top:4px">${text}</p><p>You can close this tab.</p>`;
+const NEXT = {
+  draft: "We write the full story now. The draft comes to you and the other editor by email, usually within 10 minutes. From that email you can change it or publish it. Nothing goes live without the code.",
+  work: "We rework the idea now. The new version comes to you and the other editor by email, usually within 10 minutes. It is only the idea, not a draft. If you like it, click Draft it in that email and we will write the story.",
+  pass: "Nothing. This idea is closed, and we will not suggest it again.",
+  linkedin: "Three LinkedIn posts, each with its artwork, come to you and the other editor by email, usually within 10 minutes. Open the one you like to post it. Nothing is posted without the code.",
+  instagram: "The Instagram options, one image or a carousel, come to you and the other editor by email, usually within 10 minutes. Open the one you like to post it. Nothing is posted without the code."
+};
 const nonce = () => crypto.randomUUID().replace(/-/g, "");
 function page(body, status = 200, script = "") {
   const n = nonce();
@@ -515,12 +524,19 @@ export async function deskSite(request, env) {
     // Mail scanners open links on their own. The page saves the click itself, so a scanner that only reads the link changes nothing.
     if (!form) return page(`<h1>Saving your answer</h1><p>${escapeHtml(s.title)}</p><form method="post" id="f"><noscript><button>Save</button></noscript></form>`, 200, "document.getElementById('f').submit()");
     const note = String(form.get("note") || "").trim().slice(0, 5000);
-    if (note && s.chosen_by !== who) return taken(s, who);
-    if (note) { await d.addNote(s.id, who, note); return page("<h1>Note saved</h1><p>You can close this tab.</p>"); }
+    if (note && (s.chosen_by !== who || ["passed", "published"].includes(s.status))) return taken(s, who);
+    if (note) {
+      const kind = { draft_requested: "draft", work_requested: "work" }[s.status];
+      // The work was finished before the note was sent, so nobody would read it. Say so and give the words back.
+      if (!kind) return page(`<h1>Your note came a little late</h1><p>${escapeHtml(s.title)}</p><p>${s.status === "pitched" ? "The new version of this idea is already in your email. To add your note, click Change the idea in that email." : "The draft is already in your email. To add your note, use the Send changes button in that email."}</p><label for="k">What you wrote, to copy</label><textarea id="k" readonly>${escapeHtml(note)}</textarea>`);
+      await d.addNote(s.id, who, note);
+      return page(`<h1>We have your note</h1><p>${escapeHtml(s.title)}</p><p>${kind === "draft" ? "We will use it in the draft." : "We will use it to rework the idea."}</p>${next(NEXT[kind])}`);
+    }
     const r = await d.choose(s.id, who, action), c = r.story;
     if (!r.changed) return taken(c, who);
-    const said = { draft: ["We are on it", r.started === "started" || r.started === "already_started" ? "Drafting starts now. The draft will come by email." : "Saved. The draft will come by email."], work: ["Tell us what to change", "The reworked idea will come by email."], pass: ["Passed", "We will not bring this one back."] }[action];
-    return page(`<h1>${said[0]}</h1><p>${escapeHtml(s.title)}</p><p>${said[1]} You can close this tab.</p>${action === "pass" ? "" : `<form method="post"><label for="n">Add a note (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Save note</button></form>`}`);
+    const said = { draft: "We are writing the draft", work: "Tell us what to change", pass: "You have passed this idea" }[action];
+    const label = action === "work" ? "What should change?" : "Anything we should know? (optional)";
+    return page(`<h1>${said}</h1><p>${escapeHtml(s.title)}</p>${action === "pass" ? next(NEXT.pass) : `<form method="post"><label for="n">${label}</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Send note</button></form><div style="border-top:1px solid #CFC7BA;margin-top:32px;padding-top:12px">${next(NEXT[action])}</div>`}`);
   }
   if (parts[0] === "art" && [2, 3].includes(parts.length)) return serveArt(env, parts[1], parts[2]);
   const net = Object.keys(NETWORKS).find((k) => [NETWORKS[k].ask, NETWORKS[k].post].includes(parts[0])), { name, one, ask, post: postPath } = NETWORKS[net] || {};
@@ -530,15 +546,15 @@ export async function deskSite(request, env) {
     const s = await d.story(Number(id)); if (!s || s.status !== "published") return gone();
     if (!form) return page(`<h1>Saving your answer</h1><form method="post" id="f"><noscript><button>Make the ${name} post</button></noscript></form>`, 200, "document.getElementById('f').submit()");
     await d.setup();
-    const note = String(form.get("note") || "").trim().slice(0, 5000), box = '<form method="post"><label for="n">Add a note (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Save note</button></form>';
+    const note = String(form.get("note") || "").trim().slice(0, 5000), box = '<form method="post"><label for="n">Anything we should know? (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Send note</button></form>';
     if (note) {
       const row = await d.social(s.id, net);
       if (row?.status === "with_editors") return page("<h1>The posts have already been emailed</h1><p>To change them, open one in that email and use the box there.</p>");
-      await d.socialNote(s.id, who, note, net); return page("<h1>Note saved</h1><p>You can close this tab.</p>");
+      await d.socialNote(s.id, who, note, net); return page(`<h1>We have your note</h1><p>${escapeHtml(s.title)}</p><p>We will use it in the ${name} posts.</p>${next(NEXT[net])}`);
     }
     const r = await d.askSocial(s.id, who, net);
     if (!r.changed) return page(["posting", "posted", "post_unsure"].includes(r.row?.status) ? `<h1>Already sent to ${name}</h1><p>A post for this story has already gone out.</p>` : r.row?.status === "with_editors" ? "<h1>These are ready</h1><p>The posts are already in your email. To change them, open one there and use the box.</p>" : `<h1>Already on it</h1><p>${escapeHtml(PEOPLE[r.row?.asked_by]?.name || "Someone")} asked for this. The posts will come by email.</p>`);
-    return page(`<h1>We are on it</h1><p>${escapeHtml(s.title)}</p><p>${net === "instagram" ? "The Instagram options, one image or a carousel," : "Three LinkedIn posts with artwork"} will come by email. You can close this tab.</p>${box}`);
+    return page(`<h1>We are on it</h1><p>${escapeHtml(s.title)}</p>${next(NEXT[net])}${box}`);
   }
   if (net && parts[0] === postPath && parts.length === 6) {
     const [, id, version, n, who, sig] = parts;
@@ -547,7 +563,7 @@ export async function deskSite(request, env) {
     if (row.version !== Number(version)) return page(`<h1>There is a newer version</h1><p>Please use the newest ${name} email for this story.</p>`);
     const p = JSON.parse(row.posts || "[]")[Number(n)]; if (!p) return gone();
     const text = String(form?.get("comment") || "").trim().slice(0, 5000);
-    if (text) return (await d.changeSocial(s.id, row.version, who, `About ${one.toLowerCase()} ${Number(n) + 1}: ${text}`, net)) ? page("<h1>Changes received</h1><p>New versions will come by email. You can close this tab.</p>") : page(`<h1>This has moved on</h1><p>Please use the newest ${name} email for this story.</p>`);
+    if (text) return (await d.changeSocial(s.id, row.version, who, `About ${one.toLowerCase()} ${Number(n) + 1}: ${text}`, net)) ? page(`<h1>We have your changes</h1><p>${escapeHtml(s.title)}</p>${next(`We make the changes now. A new ${name} email with all three options comes to you and the other editor, usually within 10 minutes. Please use that one, because the old email will stop working.`)}`) : page(`<h1>This has moved on</h1><p>Please use the newest ${name} email for this story.</p>`);
     const code = form?.get("code");
     let error = "";
     if (code !== null && code !== undefined) {
@@ -592,7 +608,7 @@ export async function deskSite(request, env) {
       // If the code is typed in the wrong box, it must not reach the story's history.
       const code = String(env.DESK_CODE || "").trim(), clean = code ? text.split(code).join("") .trim() : text;
       if (!clean) return show("To publish, put the code in the second box.", 400);
-      return (await d.comment(s.id, v, who, clean)) ? page("<h1>Changes received</h1><p>A new draft will come by email. You can close this tab.</p>") : page("<h1>This story has moved on</h1><p>Please use the newest email for it.</p>");
+      return (await d.comment(s.id, v, who, clean)) ? page(`<h1>We have your changes</h1><p>${escapeHtml(s.title)}</p>${next("We change the draft now. The new draft comes to you and the other editor by email, usually within 10 minutes. You can then ask for more changes or publish it. Please use the new email, because the old one will stop working.")}`) : page("<h1>This story has moved on</h1><p>Please use the newest email for it.</p>");
     }
     const r = await d.publish(s.id, v, who, String(form.get("code") || ""), form.get("ajay") === "yes", { headline: form.get("headline"), spot: form.get("spot"), front: form.get("front") });
     return r.ok ? page(`<h1>It is live</h1><p><a href="${escapeHtml(r.url)}">${escapeHtml((await d.story(s.id)).title)}</a></p><p><b>Where it is:</b></p><ul>${(r.names || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>`) : show(r.reason, 400);
