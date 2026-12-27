@@ -58,5 +58,5 @@ export async function readPage(db, env, url, why = "") {
 }
 
 export const answerSite = (db, host, status, who) => db.prepare("UPDATE sites SET status = ?, answered_at = ?, answered_by = ?, problem = NULL, told = 0 WHERE host = ? RETURNING *").bind(status, new Date().toISOString(), who, host).first();
-export const sitesToAsk = async (db) => (await db.prepare("SELECT * FROM sites WHERE status = 'asked' ORDER BY asked_at DESC LIMIT 8").all()).results;
+export const sitesToAsk = async (db) => (await db.prepare("SELECT * FROM sites WHERE status = 'asked' ORDER BY asked_at LIMIT 15").all()).results;
 export const sitesRefusing = async (db) => (await db.prepare("SELECT * FROM sites WHERE status = 'allowed' AND problem IS NOT NULL AND ok_at IS NULL AND told = 0 ORDER BY host LIMIT 8").all()).results;

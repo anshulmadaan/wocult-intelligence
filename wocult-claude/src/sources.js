@@ -9,7 +9,7 @@ export const SOURCE_SCHEMA = [
   "CREATE INDEX IF NOT EXISTS source_items_url ON source_items (url)",
   "CREATE TABLE IF NOT EXISTS source_docs (url TEXT PRIMARY KEY, text TEXT, read_at TEXT NOT NULL, problem TEXT)"
 ];
-const EVERY = 30, NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "-", mdash: "-", rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', hellip: "..." };
+const EVERY = 30, MEDIA_EVERY = 10, NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "-", mdash: "-", rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', hellip: "..." };
 const entities = (v) => v.replace(/&(#x?[\da-f]+|\w+);/gi, (m, e) => { try { return e[0] === "#" ? String.fromCodePoint(/^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : NAMED[e.toLowerCase()] ?? m; } catch { return " "; } });
 const plain = (v) => entities(String(v || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 300);
 const tidyUrl = (href, base) => { try { const u = new URL(plain(href), base); u.hash = ""; for (const k of [...u.searchParams.keys()]) if (/^utm_/.test(k)) u.searchParams.delete(k); return u.href.slice(0, 900); } catch { return ""; } };
@@ -106,7 +106,7 @@ export async function feedTime(db, url) {
 // Called every minute. Four pages at a time is enough to read 120 sources every half hour.
 export async function checkSources(db) {
   await db.batch(SOURCE_SCHEMA.map((x) => db.prepare(x)));
-  const { results } = await db.prepare("SELECT * FROM sources WHERE active = 1 AND (checked_at IS NULL OR checked_at < ?) ORDER BY checked_at LIMIT 4").bind(new Date(Date.now() - EVERY * 60000).toISOString()).all();
+  const { results } = await db.prepare("SELECT * FROM sources WHERE active = 1 AND (checked_at IS NULL OR checked_at < CASE kind WHEN 'media' THEN ? ELSE ? END) ORDER BY checked_at LIMIT 8").bind(new Date(Date.now() - MEDIA_EVERY * 60000).toISOString(), new Date(Date.now() - EVERY * 60000).toISOString()).all();
   await Promise.all(results.map((s) => checkSource(db, s)));
   // Media headlines are kept for 45 days.
   if (new Date().getUTCMinutes() === 7) await db.prepare("DELETE FROM source_items WHERE found_at < ? AND source_id IN (SELECT id FROM sources WHERE kind != 'original')").bind(new Date(Date.now() - 45 * 86400000).toISOString()).run();

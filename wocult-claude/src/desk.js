@@ -1,11 +1,12 @@
 // The editorial desk: ideas and drafts go out by email, and the two editors decide.
 // Claude's tools can pitch, draft and revise. They cannot publish. Publishing happens only in
 // publish() below, after an editor gives the 6-digit code, and only for the exact version they saw.
-import { ToolError, need, hmac, sameSecret, escapeHtml, words } from "./lib.js";
+import { ToolError, need, hmac, sameSecret, escapeHtml, words, legalCheck } from "./lib.js";
 import { serveArt, makeArt, slideImages } from "./art.js";
 import { SPOTS, usual, place, canPick, offered } from "./places.js";
 import { storyState, windowBody, windowScript } from "./progress.js";
 import { checkSources, readDocuments } from "./sources.js";
+import { RADAR_SCHEMA, breaking, speed } from "./radar.js";
 import { SITE_SCHEMA, readPage, answerSite, sitesToAsk, sitesRefusing } from "./sites.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
 
@@ -25,7 +26,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS social (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS instagram (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
-  ...SITE_SCHEMA
+  ...SITE_SCHEMA, ...RADAR_SCHEMA
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
 const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
@@ -382,16 +383,33 @@ export function desk(env) {
     const slot = SCANS.flatMap((h) => [0, 1].map((back) => Date.parse(`${day}T${String(h).padStart(2, "0")}:40:00+05:30`) - back * 86400000)).filter((x) => x < t - 45 * 60000).sort((a, b) => b - a)[0];
     if (t - slot > 105 * 60000) return;
     const from = new Date(slot).toISOString(), done = await meta("scan_done");
-    if ((done && done > from) || (await meta("scan_warned")) === from || (await q("SELECT 1 FROM stories WHERE created_at > ? LIMIT 1", from).first())) return;
+    if ((done && done > from) || (await meta("scan_warned")) === from || (await q("SELECT 1 FROM stories WHERE created_at > ? AND id NOT IN (SELECT story_id FROM radar WHERE story_id IS NOT NULL) LIMIT 1", from).first())) return;
     await setMeta("scan_warned", from);
     const at = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(slot)), began = ((await meta("scan_seen")) || "") > from;
     await mail(`Wocult desk: the ${at} scan has not finished`, () => `<h1>The ${at} scan has not finished</h1><p>${began ? "It started and began reading, but it sent no ideas and did not report that it had finished." : "There is no sign that it started reading."}</p><p><b>What to do</b></p><p>Open Claude, go to Scheduled tasks and open Wocult editorial desk. If the latest run is waiting for permission, take a screenshot and send it to Claude in the Wocult project. The next scan runs at its usual time either way.</p>`);
+  }
+
+  // Emails both editors as soon as a second big newsroom runs a work story we have not sent.
+  async function alertBreaking() {
+    if ((new Date().getUTCMinutes() % 5 && !(await meta("radar_now"))) || (await meta("radar_off")) === "1") return;
+    await q("DELETE FROM meta WHERE key = 'radar_now'").run();
+    const today = await q("SELECT count(*) AS n FROM radar WHERE kind = 'alert' AND at > ?", ago(1440)).first();
+    for (const g of (await breaking(db)).slice(0, Math.max(0, Math.min(3, 15 - today.n)))) {
+      const first = new Map(); for (const i of g.items) if (!first.has(i.outlet)) first.set(i.outlet, i);
+      const list = [...first.values()].slice(0, 5), lead = list[0], t = now(), title = (g.items.find((i) => /[a-z]{3}/.test(i.title) && i.title.length > 30 && i.title.length < 150) || lead).title.slice(0, 200), legal = legalCheck({ headlines: g.items.map((i) => i.title) }).blocked ? 1 : 0;
+      const angle = `${list.map((i) => i.outlet).join(list.length > 2 ? ", " : " and ")} have this story, and we have not sent it to you before.\n\nThis alert is automatic, so nobody has checked the story or found our angle yet. The headline above is from the media, not ours. If you click Draft it, Claude opens the original source, checks the facts and writes our version.`;
+      const s = await q("INSERT INTO stories (section, kind, title, angle, source_name, source_url, story_time, recommended, coverage, legal, status, created_at, updated_at) VALUES ('News brief','brief',?,?,?,?,?,0,?,?,'pitched',?,?) RETURNING *", title, angle, `${lead.outlet}, the first we saw`, lead.url, `First published ${new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(lead.at))}`, JSON.stringify(list.map((i) => ({ outlet: i.outlet, url: i.url, published: i.at }))), legal, t, t).first();
+      await q("INSERT INTO radar (kind, title, urls, first_at, second_at, at, story_id) VALUES ('alert',?,?,?,?,?,?)", title, JSON.stringify(g.items.map((i) => i.url)), lead.at, g.second_at, t, s.id).run();
+      await log(s.id, "claude", "breaking_alert", `${g.outlets.length} newsrooms`);
+      await mail(`[Wocult #${s.id} v0] Breaking: ${title}`, (who) => pitchEmail({ db, q, sign }, [s], who)).catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
+    }
   }
 
   async function tick() {
     await setup();
     await checkScan().catch(() => {});
     await checkSources(db).then(() => readDocuments(db, env)).catch(() => {});
+    await alertBreaking().catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
     // If a picture change was cut off, reopen the draft. Publishing still checks that it matches.
     await q("UPDATE stories SET status = 'with_editors' WHERE status = 'changing_picture' AND updated_at < ?", ago(5)).run();
     // Sends a live story's email again, for stories that went live before the LinkedIn button existed. Value: "story:person".
@@ -514,7 +532,7 @@ export async function pitchEmail(d, stories, who) {
     html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}</div>`;
   }
   if (stories.length > 1) html += await sitesHtml(d, who);
-  return html + (stories.length > 1 ? `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${BASE}/desk/sources/${who}/${await d.sign("sources", who)}">Original sources we watch</a></p>` : "");
+  return html + (stories.length > 1 ? `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${BASE}/desk/sources/${who}/${await d.sign("sources", who)}">Original sources we watch</a> · <a href="${BASE}/desk/missed/${who}/${await d.sign("missed", who)}">Tell us about a story we missed</a></p>` : "");
 }
 
 // Sent when a story could not be drafted as asked. Says so first, then why, then what they can do.
@@ -764,6 +782,12 @@ export async function deskSite(request, env) {
     const r = s.sample ? await readPage(d.db, env, s.sample) : null;
     return page(`<h1>${escapeHtml(host)} is always allowed</h1><p>${!r ? "The next scan can open its pages." : r.read ? "We tried it just now and it works. The next scan can open its pages." : "We tried a page just now and the website did not let our reader in. We will try again in later scans, and use search results until then."}</p><p>You can close this tab.</p>`);
   }
+  if (parts[0] === "missed" && parts.length === 3) {
+    const [, who, sig] = parts; if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("missed", who)))) return gone();
+    await d.setup(); const text = String(form?.get("text") || "").trim().slice(0, 1000);
+    if (form && text.length > 4) { await d.q("INSERT INTO radar (kind, title, at, who) VALUES ('missed', ?, ?, ?)", text, new Date().toISOString(), who).run(); return page(`<h1>Thank you</h1><p>The next scan will look for this story, find out why we missed it, and watch for others like it.</p><p>You can close this tab.</p>`); }
+    return page(`<h1>A story we missed</h1><p>Paste the headline or the link. One line is enough. You can add why it matters to our readers.</p><form method="post"><textarea name="text" rows="5" required minlength="5" maxlength="1000"></textarea><button>Send</button></form>`);
+  }
   if (parts[0] === "sources" && parts.length === 3) {
     const [, who, sig] = parts;
     if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("sources", who)))) return gone();
@@ -773,8 +797,10 @@ export async function deskSite(request, env) {
     await d.setup();
     const { results: list } = await d.q("SELECT * FROM sites ORDER BY host").all(), siteRow = async (s) => { const a = s.status === "allowed" ? "no" : "allow"; return `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><b>${escapeHtml(s.host)}</b><br><small style="color:#6B665F">${{ allowed: s.problem ? "Allowed, but the last page could not be read" : "Allowed", no: "Not allowed", asked: "Waiting for your answer" }[s.status]}</small><br><a href="${BASE}/desk/site/${s.host}/${a}/${who}/${await d.sign("site", s.host, a, who)}">${a === "allow" ? "Always allow" : "Stop allowing"}</a></li>`; };
     const { results: media } = await d.q("SELECT name, ok_at, fails FROM sources WHERE active = 1 AND kind = 'media' ORDER BY name").all();
-    const feeds = media.length ? `<h2>Media houses</h2><p>We read the news feeds they publish, about every half hour. These give the exact time of each story.</p><ul>${media.map((m) => `<li>${escapeHtml(m.name)}${m.fails > 2 ? " (not working now)" : ""}</li>`).join("")}</ul>` : "";
-    const sites = `${feeds}<h2>Other websites a scan can open</h2><ul style="list-style:none;padding:0">${(await Promise.all(list.map(siteRow))).join("")}</ul>`;
+    const feeds = media.length ? `<h2>Media houses</h2><p>We read the news feeds they publish, about every ten minutes. When a second one runs a story about work that we have not sent, you get an alert. These give the exact time of each story.</p><ul>${media.map((m) => `<li>${escapeHtml(m.name)}${m.fails > 2 ? " (not working now)" : ""}</li>`).join("")}</ul>` : "";
+    const late = await speed(d.db).catch(() => []), quick = late.map((x) => x.hours).sort((a, b) => a - b);
+    const pace = late.length ? `<h2>How fast we are</h2><p>In the last seven days, a typical story reached you ${quick[Math.floor(quick.length / 2)]} hours after the second big media house ran it. The slowest took ${quick.at(-1)} hours.</p>` : "";
+    const sites = `${pace}${feeds}<h2>Other websites a scan can open</h2><ul style="list-style:none;padding:0">${(await Promise.all(list.map(siteRow))).join("")}</ul>`;
     const row = (s) => `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><a href="${escapeHtml(s.url)}"><b>${escapeHtml(s.name)}</b></a><br>${escapeHtml(s.what || "")}<br><small style="color:#6B665F">${s.fails > 2 || !s.ok_at ? `Our automatic check cannot read this page, so the scan searches the web for its news.${s.via ? ` Also covered by: ${escapeHtml(s.via)}.` : ""}` : `Last read ${when(s.ok_at)} · ${s.fresh} new in 7 days${s.latest ? ` · Latest: ${escapeHtml(s.latest)}` : ""}`}</small></li>`;
     return page(`<h1>Original sources we watch</h1><p>${results.length} sources. Pages we can read automatically are checked about every half hour. To add or remove one, tell Claude in the Wocult project.</p><ul style="list-style:none;padding:0">${results.map(row).join("")}</ul>${sites}`);
   }
