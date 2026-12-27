@@ -6,7 +6,7 @@ import { serveArt, makeArt, slideImages } from "./art.js";
 import { SPOTS, usual, place, canPick, offered } from "./places.js";
 import { storyState, windowBody, windowScript } from "./progress.js";
 import { checkSources, readDocuments } from "./sources.js";
-import { RADAR_SCHEMA, breaking, speed } from "./radar.js";
+import { RADAR_SCHEMA, breaking, speed, localFirst, leisure } from "./radar.js";
 import { SITE_SCHEMA, readPage, answerSite, sitesToAsk, sitesRefusing } from "./sites.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
 
@@ -409,6 +409,8 @@ export function desk(env) {
     await setup();
     await checkScan().catch(() => {});
     await checkSources(db).then(() => readDocuments(db, env)).catch(() => {});
+    // A switch for checking the state news and Unwind lists on live headlines.
+    if (await meta("local_now")) { await q("DELETE FROM meta WHERE key = 'local_now'").run(); const line = (i) => `${i.outlet} | ${i.title}`; await setMeta("local_out", JSON.stringify({ local: (await localFirst(db)).map(line), unwind: (await leisure(db)).map(line) })); }
     await alertBreaking().catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
     // If a picture change was cut off, reopen the draft. Publishing still checks that it matches.
     await q("UPDATE stories SET status = 'with_editors' WHERE status = 'changing_picture' AND updated_at < ?", ago(5)).run();
