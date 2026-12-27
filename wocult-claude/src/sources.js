@@ -19,15 +19,16 @@ const ROUTINE = /^(appeal no|money market operations|result of .*auction|governm
 const isFeed = (text) => /<(rss|feed|rdf:RDF)[\s>]/i.test(text.slice(0, 3000));
 
 // Reads a news feed, or the headlines linked from an ordinary page.
+// Mid-day writes Indian time but labels it GMT, so its times are moved back.
 export function readItems(text, base) {
   const out = new Map(), add = (key, item) => { if (item.title && !ROUTINE.test(item.title) && httpUrl(item.url) && !out.has(key)) out.set(key, { key, ...item }); };
   if (isFeed(text)) {
     for (const m of text.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/gi)) {
-      const x = m[0], tag = (t) => x.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`, "i"))?.[1], at = Date.parse(plain(tag("pubDate") || tag("published") || tag("dc:date") || tag("updated")));
+      const x = m[0], shift = /(^|\.)mid-day\.com$/.test(new URL(base).hostname) ? 330 * 60000 : 0, tag = (t) => x.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`, "i"))?.[1], at = Date.parse(plain(tag("pubDate") || tag("published") || tag("dc:date") || tag("updated")));
       // Stock exchange feeds give only the company as the title. The subject is in the description.
       const head = plain(tag("title")), more = plain(tag("description")), title = /(^|\.)(nseindia|bseindia)\.com$|(^|\.)sec\.gov$/.test(new URL(base).hostname) && more ? `${head}: ${more}`.slice(0, 300) : head;
       const url = tidyUrl(plain(tag("link")) || x.match(/<link[^>]*href="([^"]+)"/i)?.[1] || "", base);
-      add(url, { title, url, published: Number.isNaN(at) ? null : new Date(at).toISOString() });
+      add(url, { title, url, published: Number.isNaN(at) ? null : new Date(at - shift).toISOString() });
       if (out.size >= 100) break;
     }
     return [...out.values()];
@@ -103,10 +104,10 @@ export async function feedTime(db, url) {
   return (await db.prepare("SELECT i.published FROM source_items i JOIN sources s ON s.id = i.source_id WHERE i.url = ? AND s.kind IN ('media','local','unwind') AND i.published IS NOT NULL LIMIT 1").bind(u).first())?.published || null;
 }
 
-// Called every minute. Four pages at a time is enough to read 120 sources every half hour.
+// Called every minute, eight pages at a time: media every 10 minutes, original sources every 30, state and city papers every 45, leisure titles every six hours.
 export async function checkSources(db) {
   await db.batch(SOURCE_SCHEMA.map((x) => db.prepare(x)));
-  const { results } = await db.prepare("SELECT * FROM sources WHERE active = 1 AND (checked_at IS NULL OR checked_at < CASE kind WHEN 'media' THEN ? ELSE ? END) ORDER BY checked_at LIMIT 8").bind(new Date(Date.now() - MEDIA_EVERY * 60000).toISOString(), new Date(Date.now() - EVERY * 60000).toISOString()).all();
+  const { results } = await db.prepare("SELECT * FROM sources WHERE active = 1 AND (checked_at IS NULL OR checked_at < CASE kind WHEN 'media' THEN ? WHEN 'local' THEN ? WHEN 'unwind' THEN ? ELSE ? END) ORDER BY checked_at LIMIT 8").bind(new Date(Date.now() - MEDIA_EVERY * 60000).toISOString(), new Date(Date.now() - 45 * 60000).toISOString(), new Date(Date.now() - 360 * 60000).toISOString(), new Date(Date.now() - EVERY * 60000).toISOString()).all();
   await Promise.all(results.map((s) => checkSource(db, s)));
   // Media headlines are kept for 45 days.
   if (new Date().getUTCMinutes() === 7) await db.prepare("DELETE FROM source_items WHERE found_at < ? AND source_id IN (SELECT id FROM sources WHERE kind != 'original')").bind(new Date(Date.now() - 45 * 86400000).toISOString()).run();
