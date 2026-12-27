@@ -450,6 +450,18 @@ await test("desk: pictures follow the photo guide, and Unwind gets posters", asy
   const m = sent.length, ok = await send({}); assert.equal(ok.version, 1, JSON.stringify(ok)); await post(links(sent[m].html, `/picture/${id}/`).find((l) => /\/1\/(ash|divya)\//.test(l)) || links(sent[m].html, `/picture/${id}/`)[1]);
   assert.match(deskItems.get(I).fieldData.body, /Lead picture: Illustration by Wocult/); assert.ok(!/workers\.dev/.test(deskItems.get(I).fieldData.body));
 });
+await test("desk: the jobs that run all day read few rows, however many old headlines there are", async () => {
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"), old = new Date(Date.now() - 20 * 86400000).toISOString(), ids = (await db.prepare("SELECT id FROM sources WHERE kind IN ('media','original') LIMIT 4").all()).results.map((x) => x.id); assert.ok(ids.length);
+  await db.prepare("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 9000) INSERT INTO source_items (source_id, key, title, url, published, found_at, first) SELECT " + ids[0] + ", 'old' || i, 'Old headline ' || i, 'https://old.example/' || i, ?1, ?1, 0 FROM n").bind(old).run();
+  const { readFileSync: read } = await import("node:fs"), code = ["src/sources.js", "src/radar.js", "src/board.js"].map((f) => read(f, "utf8")).join("\n"), qs = [...code.matchAll(/"(SELECT[^"]*CROSS JOIN source_items[^"]*)"/g)].map((m) => m[1]); assert.ok(qs.length >= 5, String(qs.length));
+  for (const sql of qs) { const args = sql.includes("?2") ? [new Date(Date.now() - 72 * 3600000).toISOString(), 50] : [new Date(Date.now() - 72 * 3600000).toISOString()], r = await db.prepare(sql).bind(...args).all(); assert.ok(r.meta.rows_read < 2500, `${r.meta.rows_read}: ${sql.slice(0, 90)}`); }
+  await db.prepare("DELETE FROM source_items WHERE url LIKE 'https://old.example/%'").run();
+});
+await test("desk: when the database limit is reached the page says so plainly and both editors are told once", async () => {
+  const src = readFileSync("src/index.js", "utf8"); const m = src.match(/const LIMIT = (\/.*\/i);/)[1], re = eval(m);
+  assert.ok(re.test("D1_ERROR: Your account has exceeded D1's free tier daily row read limit. Upgrade to a paid plan")); assert.ok(!re.test("D1_ERROR: no such table: x"));
+  assert.match(src, /what you just pressed was not saved/); assert.match(src, /desk-paused-/);
+});
 await test("desk screen: staff only, links only for the two editors, every story in its place", async () => {
   const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url"), sec = Math.floor(Date.now() / 1000);
   const badge = (email, o = {}, pair = google) => { const t = `${enc({ alg: "RS256", kid: "k1", ...o.head })}.${enc({ iss: "https://securetoken.google.com/wocult-tasks", aud: "wocult-tasks", sub: "u", iat: sec - 5, exp: sec + 600, email, email_verified: true, ...o })}`; return `${t}.${createSign("RSA-SHA256").update(t).sign(pair.privateKey, "base64url")}`; };

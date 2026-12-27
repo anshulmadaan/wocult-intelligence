@@ -27,6 +27,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS social (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS instagram (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
+  "CREATE INDEX IF NOT EXISTS events_story ON events (story_id, type, at)",
+  "CREATE INDEX IF NOT EXISTS stories_status ON stories (status, updated_at)",
   ...SITE_SCHEMA, ...RADAR_SCHEMA
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.

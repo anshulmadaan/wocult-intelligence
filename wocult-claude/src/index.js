@@ -1,7 +1,7 @@
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createServer } from "./tools.js";
-import { desk, deskSite } from "./desk.js";
+import { desk, deskSite, PEOPLE } from "./desk.js";
 import { board } from "./board.js";
 import { escapeHtml, sameSecret } from "./lib.js";
 
@@ -13,6 +13,17 @@ const page = (body, status = 200) => new Response(`<!doctype html><html lang="en
 });
 const form = (error = "") => page(`<h1>Connect Claude to Wocult Intelligence</h1><p>Claude will be able to read the editorial system and save drafts and calendar entries. It can email ideas and drafts to the two editors. It cannot publish: that takes their 6-digit code.</p>${error && `<p class="error" role="alert">${escapeHtml(error)}</p>`}<form method="post"><label for="p">Sign-in password</label><input id="p" name="password" type="password" autocomplete="current-password" required autofocus><button>Connect</button></form>`, error ? 401 : 200);
 
+// The desk's database can be unavailable, for example when its daily limit is reached. Say plainly that nothing was saved.
+const LIMIT = /exceeded.*(limit|quota)|daily row (read|write)/i;
+const sorry = (e) => page(LIMIT.test(e?.message) ? "<h1>The desk is paused</h1><p>It has reached its daily database limit, so <b>what you just pressed was not saved</b>. Your stories are safe.</p><p>It starts again at 5:30 am Indian time. Please press the button again then.</p>" : "<h1>That did not work</h1><p>Something went wrong on our side, so this may not have been saved. Please go back and try again in a minute.</p>", 503);
+// Tells both editors once a day if the desk stops. The note that it was sent is kept outside the database.
+async function warnStopped(env, e) {
+  if (!LIMIT.test(e?.message)) return;
+  const key = `desk-paused-${new Date().toISOString().slice(0, 10)}`; if (await env.DESK_ART.head(key)) return;
+  await env.DESK_ART.put(key, "sent");
+  for (const p of Object.values(PEOPLE)) await env.DESK_MAIL.send({ to: p.email, subject: "Wocult desk: paused until 5:30 am", html: "<h1>The desk is paused until 5:30 am</h1><p>It has reached its daily database limit. Until then there are no new ideas or alerts, and the buttons in desk emails do not work. Your stories are safe, and wocult.com is not affected.</p>" }).catch(() => {});
+}
+
 const site = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -20,7 +31,7 @@ const site = {
     if (url.pathname === "/desk/board") { const work = board(request, env); ctx.waitUntil(work.catch(() => {})); return work; }
     if (url.pathname.startsWith("/desk/")) {
       // Finish the work even if the tab is closed or the button is pressed twice.
-      const work = deskSite(request, env);
+      const work = deskSite(request, env).catch((e) => { console.error("desk", e?.message); return sorry(e); });
       ctx.waitUntil(work.catch(() => {}));
       return work;
     }
@@ -63,5 +74,5 @@ const provider = new OAuthProvider({
 export default {
   fetch: (request, env, ctx) => provider.fetch(request, env, ctx),
   // Every minute: read new replies to desk emails, and restart anything left waiting.
-  scheduled: (event, env, ctx) => ctx.waitUntil(desk(env).tick())
+  scheduled: (event, env, ctx) => ctx.waitUntil(desk(env).tick().catch((e) => { console.error("tick", e?.message); return warnStopped(env, e); }))
 };

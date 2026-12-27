@@ -6,6 +6,8 @@ export const SOURCE_SCHEMA = [
   "CREATE TABLE IF NOT EXISTS sources (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE, what TEXT, why TEXT, active INTEGER DEFAULT 1, added_at TEXT NOT NULL, checked_at TEXT, ok_at TEXT, fails INTEGER DEFAULT 0, problem TEXT, kind TEXT DEFAULT 'original', via TEXT)",
   "CREATE TABLE IF NOT EXISTS source_items (source_id INTEGER NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, published TEXT, found_at TEXT NOT NULL, first INTEGER DEFAULT 0, PRIMARY KEY (source_id, key))",
   "CREATE INDEX IF NOT EXISTS source_items_found ON source_items (found_at)",
+  // Every search by time starts from the sources it needs, so it never reads old headlines (27 December 2026: re-reading them used up the free daily limit).
+  "CREATE INDEX IF NOT EXISTS source_items_recent ON source_items (source_id, found_at)",
   "CREATE INDEX IF NOT EXISTS source_items_url ON source_items (url)",
   "CREATE TABLE IF NOT EXISTS source_docs (url TEXT PRIMARY KEY, text TEXT, read_at TEXT NOT NULL, problem TEXT)"
 ];
@@ -76,7 +78,7 @@ const EMPLOYERS = /tata consultancy|\btcs\b|infosys|wipro|hcl tech|tech mahindra
 // What the big media houses have run, from the news feeds they publish for other systems to read. Feeds give the exact time.
 export async function searchMedia(db, words, hours) {
   const terms = words.map((w) => w.trim()).filter(Boolean).slice(0, 5);
-  const { results } = await db.prepare(`SELECT s.name AS outlet, i.title, i.url, i.published, i.found_at FROM source_items i JOIN sources s ON s.id = i.source_id WHERE s.kind IN ('media','local','unwind') AND s.active = 1 AND i.found_at > ? ${terms.map(() => "AND i.title LIKE ? ESCAPE '\\'").join(" ")} ORDER BY coalesce(i.published, i.found_at) LIMIT 200`).bind(new Date(Date.now() - hours * 3600000).toISOString(), ...terms.map((t) => `%${t.replace(/[\\%_]/g, "\\$&")}%`)).all();
+  const { results } = await db.prepare(`SELECT s.name AS outlet, i.title, i.url, i.published, i.found_at FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 WHERE s.kind IN ('media','local','unwind') AND s.active = 1 ${terms.map((_, n) => `AND i.title LIKE ?${n + 2} ESCAPE '\\'`).join(" ")} ORDER BY coalesce(i.published, i.found_at) LIMIT 200`).bind(new Date(Date.now() - hours * 3600000).toISOString(), ...terms.map((t) => `%${t.replace(/[\\%_]/g, "\\$&")}%`)).all();
   const seen = new Set(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0] }));
 }
 // Sources that refuse our reader are followed through the media feeds instead, by the words their news always carries.
@@ -88,7 +90,7 @@ const WATCH = [
 ];
 const WORK = /\blayoffs?\b|laid off|job cuts?|\bhiring\b|\bhires?\b|\bjobs?\b|jobseekers?|\bsalar(y|ies)\b|pay (hike|cut|rise)|\bappraisals?\b|increments?|\bwages?\b|employees?|\bstaff\b|workforce|workplace|work from home|\bWFH\b|return to office|office days|hybrid work|notice period|resign|\bquit(s|ting)?\b|\bgratuity\b|provident fund|\bEPFO?\b|labou?r code|maternity|paternity|\bPOSH\b|harassment|moonlight|\bH-?1B\b|offshor|\bGCCs?\b|\bTCS\b|\bInfosys\b|\bWipro\b|HCLTech|Cognizant|Accenture|\bIT (firms?|companies|sector|services)\b|burnout|working hours|70-hour|four-day|freshers?|campus placement|\btechies?\b|professionals?\b|\bcareers?\b|\bHR\b|\bboss\b/i;
 async function recentMedia(db, hours, limit = 6000) {
-  const from = new Date(Date.now() - hours * 3600000).toISOString(), { results } = await db.prepare("SELECT s.name AS outlet, i.title, i.url, i.published FROM source_items i JOIN sources s ON s.id = i.source_id WHERE s.kind = 'media' AND s.active = 1 AND coalesce(i.published, i.found_at) > ? ORDER BY coalesce(i.published, i.found_at) DESC LIMIT ?").bind(from, limit).all();
+  const from = new Date(Date.now() - hours * 3600000).toISOString(), { results } = await db.prepare("SELECT s.name AS outlet, i.title, i.url, i.published FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 WHERE s.kind = 'media' AND s.active = 1 AND coalesce(i.published, i.found_at) > ?1 ORDER BY coalesce(i.published, i.found_at) DESC LIMIT ?2").bind(from, limit).all();
   const seen = new Set(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0] }));
 }
 export async function blockedInNews(db, blocked, hours) {
@@ -147,8 +149,9 @@ export async function documentText(env, url, get = open) {
   const html = new TextDecoder().decode(bytes); return { text: pageText(html).slice(0, MAX_TEXT), published: publishedAt(html) };
 }
 // Two documents a minute, newest first. Each is tried once.
-export async function readDocuments(db, env) {
-  const { results } = await db.prepare("SELECT DISTINCT i.url FROM source_items i JOIN sources s ON s.id = i.source_id LEFT JOIN source_docs d ON d.url = i.url WHERE i.first = 0 AND s.active = 1 AND s.kind = 'original' AND d.url IS NULL AND i.found_at > ? ORDER BY i.found_at DESC LIMIT 2").bind(new Date(Date.now() - 4 * 86400000).toISOString()).all();
+// Usually only the last 45 minutes are checked. Once an hour the last four days are, for anything left over.
+export async function readDocuments(db, env, back = new Date().getUTCMinutes() === 17 ? 4 * 86400000 : 45 * 60000) {
+  const { results } = await db.prepare("SELECT DISTINCT i.url FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 LEFT JOIN source_docs d ON d.url = i.url WHERE i.first = 0 AND s.active = 1 AND s.kind = 'original' AND d.url IS NULL ORDER BY i.found_at DESC LIMIT 2").bind(new Date(Date.now() - back).toISOString()).all();
   await Promise.all(results.map(async ({ url }) => {
     const take = await db.prepare("INSERT OR IGNORE INTO source_docs (url, read_at) VALUES (?, ?)").bind(url, new Date().toISOString()).run(); if (!take.meta.changes) return;
     try { const { text } = await documentText(env, url); if (text.length < 200) throw new Error("Little or no text on the page"); await db.prepare("UPDATE source_docs SET text = ? WHERE url = ?").bind(text, url).run(); }
