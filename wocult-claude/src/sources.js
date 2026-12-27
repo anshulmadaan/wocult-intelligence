@@ -40,7 +40,8 @@ export function readItems(text, base) {
   return [...out.values()];
 }
 
-const open = (url) => fetch(url, { signal: AbortSignal.timeout(20000), headers: { "User-Agent": "Mozilla/5.0 (compatible; WocultDesk/1.0; +https://www.wocult.com)", Accept: "text/html,application/rss+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-IN,en;q=0.9" } });
+export const HEADERS = { "User-Agent": "Mozilla/5.0 (compatible; WocultDesk/1.0; +https://www.wocult.com)", Accept: "text/html,application/rss+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-IN,en;q=0.9" };
+const open = (url) => fetch(url, { signal: AbortSignal.timeout(20000), headers: HEADERS });
 
 export async function fetchItems(url) {
   const r = await open(url);
@@ -79,25 +80,32 @@ const pageText = (html) => {
   const body = html.replace(/<(script|style|noscript|svg|nav|header|footer|form|aside)[\s>][\s\S]*?<\/\1>/gi, " ").replace(/<!--[\s\S]*?-->/g, " "), main = body.match(/<(article|main)[\s>][\s\S]*<\/\1>/i)?.[0];
   return entities((main && main.length > 800 ? main : body).replace(/<\/(p|div|li|h\d|tr|section)>|<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ")).replace(/[ \t\r]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
 };
-async function documentText(env, url) {
-  const r = await open(url); if (!r.ok) throw new Error(`The site answered ${r.status}`);
+// The time a page itself gives for when it was first published. Nothing is guessed: a date alone stays a date.
+export const publishedAt = (html) => {
+  const v = html.match(/"datePublished"\s*:\s*"([^"]{8,40})"/i)?.[1] || html.match(/<meta[^>]+(?:property|name|itemprop)=["'](?:article:published_time|datePublished)["'][^>]*content=["']([^"']{8,40})["']/i)?.[1] || html.match(/<meta[^>]+content=["']([^"']{8,40})["'][^>]*(?:property|name|itemprop)=["'](?:article:published_time|datePublished)["']/i)?.[1];
+  const m = v?.trim().match(/^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d)(?::\d\d(?:\.\d+)?)?\s*(Z|[+-]\d\d:?\d\d)?)?/);
+  if (!m) return null;
+  return m[2] && m[3] ? `${m[1]}T${m[2]}${m[3] === "Z" || m[3].includes(":") ? m[3] : `${m[3].slice(0, 3)}:${m[3].slice(3)}`}` : m[1];
+};
+export async function documentText(env, url, get = open) {
+  const r = await get(url); if (!r.ok) throw new Error(`The site answered ${r.status}`);
   if (Number(r.headers.get("content-length")) > MAX_FILE) throw new Error("The file is too large to read");
   const type = r.headers.get("content-type") || "", bytes = await r.arrayBuffer(); if (bytes.byteLength > MAX_FILE) throw new Error("The file is too large to read");
   if (/pdf/i.test(type) || new TextDecoder().decode(bytes.slice(0, 5)) === "%PDF-") {
     if (!env.AI) throw new Error("PDF reading is not connected");
     const late = new Promise((_, no) => setTimeout(() => no(new Error("The PDF took too long to read")), 40000));
     const x = [await Promise.race([env.AI.toMarkdown({ name: "document.pdf", blob: new Blob([bytes], { type: "application/pdf" }) }), late])].flat()[0];
-    if (!x?.data || x.format === "error") throw new Error("The PDF could not be read"); return x.data;
+    if (!x?.data || x.format === "error") throw new Error("The PDF could not be read"); return { text: x.data.slice(0, MAX_TEXT), published: null };
   }
   if (type && !/html|text|xml/i.test(type)) throw new Error("Not a page or a PDF");
-  return pageText(new TextDecoder().decode(bytes));
+  const html = new TextDecoder().decode(bytes); return { text: pageText(html).slice(0, MAX_TEXT), published: publishedAt(html) };
 }
 // Two documents a minute, newest first. Each is tried once.
 export async function readDocuments(db, env) {
   const { results } = await db.prepare("SELECT DISTINCT i.url FROM source_items i JOIN sources s ON s.id = i.source_id LEFT JOIN source_docs d ON d.url = i.url WHERE i.first = 0 AND s.active = 1 AND d.url IS NULL AND i.found_at > ? ORDER BY i.found_at DESC LIMIT 2").bind(new Date(Date.now() - 4 * 86400000).toISOString()).all();
   await Promise.all(results.map(async ({ url }) => {
     const take = await db.prepare("INSERT OR IGNORE INTO source_docs (url, read_at) VALUES (?, ?)").bind(url, new Date().toISOString()).run(); if (!take.meta.changes) return;
-    try { const text = (await documentText(env, url)).slice(0, MAX_TEXT); if (text.length < 200) throw new Error("Little or no text on the page"); await db.prepare("UPDATE source_docs SET text = ? WHERE url = ?").bind(text, url).run(); }
+    try { const { text } = await documentText(env, url); if (text.length < 200) throw new Error("Little or no text on the page"); await db.prepare("UPDATE source_docs SET text = ? WHERE url = ?").bind(text, url).run(); }
     catch (e) { await db.prepare("UPDATE source_docs SET problem = ? WHERE url = ?").bind(String(e.message || e).slice(0, 200), url).run(); }
   }));
 }

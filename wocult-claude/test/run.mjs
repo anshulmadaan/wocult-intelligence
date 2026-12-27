@@ -17,8 +17,10 @@ const get = (path) => { const d = docs.get(path); return d && Object.fromEntries
 const json = (d, s = 200) => new MfResponse(JSON.stringify(d), { status: s, headers: { "content-type": "application/json" } });
 
 let sourcePage = null;
+let webPages = {}; const webAsked = [];
 async function outbound(req) {
-  const url = new URL(req.url); if (url.host === "source.test" && url.pathname === "/r2.pdf") return new MfResponse(`<nav>Menu India</nav><main><h1>Employer table</h1><p>${"Approvals rose at Amazon and Google this year. ".repeat(30)}</p><table><tr><td>Infosys &amp; TCS: registrations fell 91 per cent</td></tr></table></main>`, { headers: { "content-type": "text/html" } }); if (url.host === "source.test") return new MfResponse(sourcePage || "no", { status: sourcePage ? 200 : 403, headers: { "content-type": "text/html" } }); outside.push(`${req.method} ${url.host}${url.pathname}`);
+  const url = new URL(req.url); if (url.href in webPages) { webAsked.push(url.href); const p = webPages[url.href]; return p.to ? new MfResponse(null, { status: 302, headers: { location: p.to } }) : typeof p === "number" ? new MfResponse("no", { status: p }) : new MfResponse(p, { headers: { "content-type": "text/html" } }); }
+  if (url.host === "source.test" && url.pathname === "/r2.pdf") return new MfResponse(`<nav>Menu India</nav><main><h1>Employer table</h1><p>${"Approvals rose at Amazon and Google this year. ".repeat(30)}</p><table><tr><td>Infosys &amp; TCS: registrations fell 91 per cent</td></tr></table></main>`, { headers: { "content-type": "text/html" } }); if (url.host === "source.test") return new MfResponse(sourcePage || "no", { status: sourcePage ? 200 : 403, headers: { "content-type": "text/html" } }); outside.push(`${req.method} ${url.host}${url.pathname}`);
   if (url.host === "oauth2.googleapis.com") return json({ access_token: "t", expires_in: 3600 });
   if (url.host === "script.google.com") {
     const now = new Date(Date.now() + 330 * 60000);
@@ -347,6 +349,22 @@ await test("desk: original sources are read by plain code; only what appears lat
   await call("desk_save_source", { name: "Blocked", url: "https://source.test/no", what: "A blocked page", active: false }); assert.equal((await call("desk_sources")).open_these_yourself.length, 0);
   await anHourLater(); const m = sent.length, sp = await call("desk_send_pitches", { pitches: [pitch({ title: "First idea with a sources link", source_url: "https://example.org/src-a" }), pitch({ title: "Second idea with a sources link", source_url: "https://example.org/src-b" })] }); assert.ok(sp.ids, JSON.stringify(sp));
   const l = links(sent[m].html, "/desk/sources/")[0], h = await (await hit(l)).text(); assert.match(h, /Test Foundation.*1 new in 7 days/s); assert.equal((await hit(l.slice(0, -1))).status, 404);
+});
+await test("desk: a website is opened only after an editor allows it, and nobody is asked during a scan", async () => {
+  const words = "TCS and Infosys staff will see new rules on pay and leave from January. ".repeat(8); webPages = {
+    "https://www.ndtv.com/a": `<script type="application/ld+json">{"datePublished":"2026-12-26T14:13:05+0530"}</script><nav>Menu</nav><article><p>${words}</p></article>`,
+    "https://news-site.example/b": `<article><p>${words}</p></article>`, "https://www.livemint.com/away": { to: "https://news-site.example/b" }, "https://www.business-standard.com/no": 403 };
+  const a = await call("desk_read_page", { url: "https://www.ndtv.com/a#top" }); assert.equal(a.read, true, JSON.stringify(a)); assert.equal(a.published, "2026-12-26T14:13+05:30"); assert.match(a.text, /TCS and Infosys/); assert.ok(!/Menu/.test(a.text));
+  webAsked.length = 0; const b = await call("desk_read_page", { url: "https://news-site.example/b", why: "To check the date <b>" }); assert.equal(b.read, false); assert.match(b.reason, /ideas email/);
+  assert.equal((await call("desk_read_page", { url: "https://fakendtv.com/x" })).read, false); assert.equal(webAsked.length, 0);
+  for (const url of ["https://127.0.0.1/x", "https://localhost/x", "https://ndtv.com:8443/x", "https://a:b@ndtv.com/x", "file:///etc/passwd", "https://other.workers.dev/x"]) assert.ok((await call("desk_read_page", { url })).error, url);
+  assert.match((await call("desk_read_page", { url: "https://www.livemint.com/away" })).reason, /different website/); assert.ok(!webAsked.includes("https://news-site.example/b")); assert.match((await call("desk_read_page", { url: "https://www.business-standard.com/no" })).reason, /answered 403/);
+  const pair = (x) => [pitch({ title: `First idea about websites ${x}`, source_url: `https://example.org/w1${x}` }), pitch({ title: `Second idea about websites ${x}`, source_url: `https://example.org/w2${x}` })];
+  await anHourLater(); const m = sent.length; await call("desk_send_pitches", { pitches: pair("a") }); const mail = sent[m].html; assert.match(mail, /Websites we couldn't open.*news-site\.example.*To check the date &lt;b&gt;.*Always allow/s); assert.match(mail, /refused our reader: business-standard\.com, livemint\.com/);
+  const yes = links(mail, "/desk/site/news-site.example/allow/")[0], no = links(mail, "/desk/site/fakendtv.com/no/")[0]; assert.equal((await hit(yes.slice(0, -1))).status, 404); assert.equal((await hit(yes.replace("news-site.example", "fakendtv.com"))).status, 404);
+  await hit(yes); assert.equal((await call("desk_read_page", { url: "https://news-site.example/b" })).read, false);
+  assert.match(await (await post(yes)).text(), /always allowed.*it works/s); assert.match(await (await post(no)).text(), /will not be opened/); assert.equal((await call("desk_read_page", { url: "https://news-site.example/b" })).read, true); assert.match((await call("desk_read_page", { url: "https://fakendtv.com/x" })).reason, /chose not/);
+  await anHourLater(); const k = sent.length; await call("desk_send_pitches", { pitches: pair("b") }); assert.ok(!/couldn't open|refused our reader/.test(sent[k].html)); const list = await (await hit(links(sent[k].html, "/desk/sources/")[0])).text(); assert.match(list, /ndtv\.com.*Stop allowing/s);
 });
 await test("desk: status is clear and shows no secrets", async () => { const r = await call("desk_status"); assert.equal(r.publish_code_ready, true); assert.equal(r.replies_by_email, true); assert.ok(!JSON.stringify(r).includes(CODE) && !JSON.stringify(r).includes("tok")); });
 await test("sixth sign-in attempt in a minute is blocked", async () => { let last; for (let i = 0; i < 7; i++) last = await hit(authUrl, { method: "POST", body: new URLSearchParams({ password: "no" }) }); assert.equal(last.status, 429); });

@@ -6,6 +6,7 @@ import { serveArt, makeArt, slideImages } from "./art.js";
 import { SPOTS, usual, place, canPick, offered } from "./places.js";
 import { storyState, windowBody, windowScript } from "./progress.js";
 import { checkSources, readDocuments } from "./sources.js";
+import { SITE_SCHEMA, readPage, answerSite, sitesToAsk, sitesRefusing } from "./sites.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
 
 export const PEOPLE = { ash: { name: "Anshul", email: "ash@wocult.com" }, divya: { name: "Divya", email: "divya@wocult.com" } };
@@ -21,7 +22,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, story_id INTEGER, at TEXT NOT NULL, who TEXT, type TEXT NOT NULL, text TEXT, message_id TEXT UNIQUE)`,
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS social (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
-  `CREATE TABLE IF NOT EXISTS instagram (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`
+  `CREATE TABLE IF NOT EXISTS instagram (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
+  ...SITE_SCHEMA
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
 const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
@@ -479,12 +481,24 @@ export function coverageHtml(raw, checked) {
   return `<p style="margin:0 0 4px"><b>Already covered by</b></p><ul style="margin:0 0 14px;padding-left:22px">${list.map((c) => `<li style="margin:0 0 4px"><a href="${escapeHtml(c.url)}">${escapeHtml(c.outlet)}</a>, ${when(c.published)}${c.published.includes("T") ? "" : " (time not given)"}</li>`).join("")}</ul>`;
 }
 
+// Websites the scan wanted to read and could not. One tap allows a website for good.
+async function sitesHtml(d, who) {
+  const ask = await sitesToAsk(d.db), refused = await sitesRefusing(d.db); if (!ask.length && !refused.length) return "";
+  const link = async (s, a) => `${BASE}/desk/site/${s.host}/${a}/${who}/${await d.sign("site", s.host, a, who)}`;
+  let html = `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px">`;
+  if (ask.length) html += `<h2>Websites we couldn't open</h2><p>Always allow lets our own reader open pages on that website in every scan from now on. It only reads pages.</p>`;
+  for (const s of ask) html += `<p style="margin:14px 0 2px"><b>${escapeHtml(s.host)}</b>${s.why ? `<br><span class="m">${escapeHtml(s.why)}</span>` : ""}</p>${button(await link(s, "allow"), "Always allow")}${button(await link(s, "no"), "Don't allow")}`;
+  if (refused.length) html += `<p class="m">Allowed, but the website itself refused our reader: ${refused.map((s) => escapeHtml(s.host)).join(", ")}. There is nothing for you to do. The scan will use search results for these.</p>`;
+  return html + "</div>";
+}
+
 export async function pitchEmail(d, stories, who) {
   let html = `<h1>${stories.length === 1 ? "One story idea" : `${stories.length} story ideas`}</h1><p>Hi ${escapeHtml(PEOPLE[who].name)}, one click is enough. The first answer from either of you counts.</p>`;
   for (const s of stories) {
     const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
     html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}</div>`;
   }
+  if (stories.length > 1) html += await sitesHtml(d, who);
   return html + (stories.length > 1 ? `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${BASE}/desk/sources/${who}/${await d.sign("sources", who)}">Original sources we watch</a></p>` : "");
 }
 
@@ -724,14 +738,28 @@ export async function deskSite(request, env) {
     const r = await d.publish(s.id, v, who, String(form.get("code") || ""), form.get("ajay") === "yes", { headline: form.get("headline"), spot: form.get("spot"), front: form.get("front") });
     return r.ok ? page(`<h1>It is live</h1><p><a href="${escapeHtml(r.url)}">${escapeHtml((await d.story(s.id)).title)}</a></p><p><b>Where it is:</b></p><ul>${(r.names || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>`) : show(r.reason, 400);
   }
+  if (parts[0] === "site" && parts.length === 5) {
+    const [, host, action, who, sig] = parts;
+    if (!["allow", "no"].includes(action) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("site", host, action, who)))) return gone();
+    if (!form) return page(`<h1>Saving your answer</h1><p>${escapeHtml(host)}</p><form method="post" id="f"><noscript><button>Save</button></noscript></form>`, 200, "document.getElementById('f').submit()");
+    await d.setup();
+    const s = await answerSite(d.db, host, action === "allow" ? "allowed" : "no", who); if (!s) return gone();
+    if (action === "no") return page(`<h1>${escapeHtml(host)} will not be opened</h1><p>We won't ask about it again. If you change your mind, use Original sources we watch at the end of any ideas email.</p><p>You can close this tab.</p>`);
+    // Try the page straight away, so the editor knows whether the website lets our reader in.
+    const r = s.sample ? await readPage(d.db, env, s.sample) : null;
+    return page(`<h1>${escapeHtml(host)} is always allowed</h1><p>${!r ? "The next scan can open its pages." : r.read ? "We tried it just now and it works. The next scan can open its pages." : "We tried a page just now and the website did not let our reader in. We will try again in later scans, and use search results until then."}</p><p>You can close this tab.</p>`);
+  }
   if (parts[0] === "sources" && parts.length === 3) {
     const [, who, sig] = parts;
     if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("sources", who)))) return gone();
     await checkSources(env.DESK_DB).then(() => readDocuments(env.DESK_DB, env)).catch(() => {});
     const { results } = await d.q("SELECT s.*, (SELECT count(*) FROM source_items i WHERE i.source_id = s.id AND i.first = 0 AND i.found_at > ?) AS fresh, (SELECT title FROM source_items i WHERE i.source_id = s.id AND i.first = 0 ORDER BY found_at DESC LIMIT 1) AS latest FROM sources s WHERE active = 1 ORDER BY name COLLATE NOCASE", ago(60 * 24 * 7)).all();
     const when = (t) => new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
-    const row = (s) => `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><a href="${escapeHtml(s.url)}"><b>${escapeHtml(s.name)}</b></a><br>${escapeHtml(s.what || "")}<br><small style="color:#6B665F">${s.fails > 2 || !s.ok_at ? "Our automatic check cannot read this page, so Claude opens it during a scan." : `Last read ${when(s.ok_at)} · ${s.fresh} new in 7 days${s.latest ? ` · Latest: ${escapeHtml(s.latest)}` : ""}`}</small></li>`;
-    return page(`<h1>Original sources we watch</h1><p>${results.length} sources. Pages we can read automatically are checked about every half hour. To add or remove one, tell Claude in the Wocult project.</p><ul style="list-style:none;padding:0">${results.map(row).join("")}</ul>`);
+    await d.setup();
+    const { results: list } = await d.q("SELECT * FROM sites ORDER BY host").all(), siteRow = async (s) => { const a = s.status === "allowed" ? "no" : "allow"; return `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><b>${escapeHtml(s.host)}</b><br><small style="color:#6B665F">${{ allowed: s.problem ? "Allowed, but the last page could not be read" : "Allowed", no: "Not allowed", asked: "Waiting for your answer" }[s.status]}</small><br><a href="${BASE}/desk/site/${s.host}/${a}/${who}/${await d.sign("site", s.host, a, who)}">${a === "allow" ? "Always allow" : "Stop allowing"}</a></li>`; };
+    const sites = `<h2>Other websites a scan can open</h2><ul style="list-style:none;padding:0">${(await Promise.all(list.map(siteRow))).join("")}</ul>`;
+    const row = (s) => `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><a href="${escapeHtml(s.url)}"><b>${escapeHtml(s.name)}</b></a><br>${escapeHtml(s.what || "")}<br><small style="color:#6B665F">${s.fails > 2 || !s.ok_at ? "Our automatic check cannot read this page, so the scan searches the web for its news." : `Last read ${when(s.ok_at)} · ${s.fresh} new in 7 days${s.latest ? ` · Latest: ${escapeHtml(s.latest)}` : ""}`}</small></li>`;
+    return page(`<h1>Original sources we watch</h1><p>${results.length} sources. Pages we can read automatically are checked about every half hour. To add or remove one, tell Claude in the Wocult project.</p><ul style="list-style:none;padding:0">${results.map(row).join("")}</ul>${sites}`);
   }
   return gone();
 }
