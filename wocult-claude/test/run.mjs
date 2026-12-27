@@ -432,7 +432,7 @@ await test("desk: Unwind and local news keep their own place in every scan", asy
 });
 await test("desk: a scan that stops is reported once; a finished one is not", async () => {
   const db = await mf.getD1Database("DESK_DB", "wocult-claude"), old = (await db.prepare("SELECT id, created_at FROM stories").all()).results; await db.prepare("UPDATE stories SET created_at = '2020-01-01T00:00:00Z'").run(); await db.prepare("DELETE FROM meta WHERE key LIKE 'scan_%'").run();
-  const ist = new Date(Date.now() + 330 * 60000), mins = ist.getUTCHours() * 60 + ist.getUTCMinutes(), due = [3, 7, 9, 11, 13, 15, 17, 19, 21, 23].some((h) => { const gap = (mins - h * 60 - 40 + 1440) % 1440; return gap > 45 && gap <= 105; });
+  const ist = new Date(Date.now() + 330 * 60000), mins = ist.getUTCHours() * 60 + ist.getUTCMinutes() + ist.getUTCSeconds() / 60 + ist.getUTCMilliseconds() / 60000, due = [3, 7, 9, 11, 13, 15, 17, 19, 21, 23].some((h) => { const gap = (mins - h * 60 - 40 + 1440) % 1440; return gap > 45 && gap <= 105; });
   await call("desk_scan_done", { summary: "Read everything, nothing to send" }); let n = sent.length; await tick(); assert.ok(!sent.slice(n).some((m) => /has not finished/.test(m.subject)));
   await db.prepare("DELETE FROM meta WHERE key = 'scan_done'").run(); n = sent.length; await tick(); await tick(); assert.equal(sent.slice(n).filter((m) => /scan has not finished/.test(m.subject)).length, due ? 2 : 0);
   for (const s of old) await db.prepare("UPDATE stories SET created_at = ? WHERE id = ?").bind(s.created_at, s.id).run(); await db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('scan_done', ?)").bind(new Date().toISOString()).run();

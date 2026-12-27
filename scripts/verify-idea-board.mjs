@@ -31,7 +31,7 @@ await page.evaluate(()=>{
  window.mountIdeasAs=(uid,email,mode='staff')=>{hideAllAppScreens();currentUser={uid,email,emailVerified:true,displayName:uid};staffAccess={email,status:'active',role:uid==='Admin'?'admin':'staff'};currentAccessMode=mode;showAppSection('ideas');renderAppShell();};
  mountIdeasAs('Creator','creator@example.test');
 });
-assert.deepEqual((await page.locator('#app-nav .app-nav-item').allTextContents()).slice(0,4),['Home','Idea board','To-do','Draft new stories']);
+assert.deepEqual((await page.locator('#app-nav .app-nav-item').allTextContents()).slice(0,5),['Home','Desk','Idea board','To-do','Draft new stories']);
 assert(await page.getByText('Capture the ideas worth coming back to.').isVisible());
 await page.evaluate(()=>{ideaFixture.loading=true;mountIdeasAs('Creator','creator@example.test');});
 assert(await page.getByText('Loading ideas…',{exact:true}).isVisible());
