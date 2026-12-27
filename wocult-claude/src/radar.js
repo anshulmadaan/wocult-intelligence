@@ -75,3 +75,18 @@ export async function speed(db, days = 7) {
   const { results } = await db.prepare("SELECT id, title, coverage, created_at FROM stories WHERE created_at > ? ORDER BY id DESC").bind(ago(days * 24)).all();
   return results.map((s) => { const times = JSON.parse(s.coverage || "[]").filter((c) => c.published.length > 10).sort((a, b) => Date.parse(a.published) - Date.parse(b.published)), second = times[1]?.published; return second ? { id: s.id, title: s.title, hours: Math.round((Date.parse(s.created_at) - Date.parse(second)) / HOUR * 10) / 10 } : null; }).filter(Boolean);
 }
+
+// State and city stories that no national newsroom has, and what the leisure press is running.
+const POLITICS = /\bBJP\b|\bCongress\b|\bAAP\b|\bTMC\b|\bBRS\b|\bDMK\b|\bAIADMK\b|\bMLAs?\b|\bMPs?\b|\bpolls?\b|elections?|by-?poll|\bCM\b|chief minister|governor|opposition|arrest|\bheld\b|accused|\bFIR\b|\bcops?\b|police|\bjail|assault|\bmolest|drug|smuggl|accident|crash|drown|\bdie[ds]?\b|\bbody\b|injured|gang|robber|theft|loot|\bGold (rate|price)|ransom|scam|lottery|result(s)? (today|live)|match\b|trophy/i;
+const LIFE = /metro|\bbus(es)?\b|traffic|commut|flyover|parking|airport|flight|train|rail|\broads?\b|toll|\bcabs?\b|\bauto(s|rickshaw)?\b|festival|\bfest\b|fair\b|\bmela\b|exhibition|concert|theatre|museum|heritage|\btrek|beach|\bpark\b|lake|\bfood\b|restaurant|cafe|street food|book|library|weekend|tourism|tourist|school|college|fees|hospital|health|clinic|dengue|air quality|\bAQI\b|pollution|water|power cut|electricity|\brent|housing|flats?\b|property tax|\bjobs?\b|hiring|salar|staff|employees|workers|\bIT\b|tech park|startup|co-?working|women|creche|night shift|wage|pension|heatwave|cold wave|rain|new year/i;
+export async function localFirst(db, hours = 40) {
+  const since = ago(hours), { results } = await db.prepare("SELECT s.name AS outlet, i.title, i.url, i.published, coalesce(i.published, i.found_at) AS at FROM source_items i JOIN sources s ON s.id = i.source_id WHERE s.kind = 'local' AND s.active = 1 AND coalesce(i.published, i.found_at) > ? ORDER BY at DESC LIMIT 4000").bind(since).all();
+  const national = await mediaItems(db, 96), seen = new Set(), mine = await ours(db), fresh = results.filter((r) => !seen.has(r.url) && seen.add(r.url) && !OTHER.test(r.title) && !POLITICS.test(r.title) && (LIFE.test(r.title) || WORK.test(r.title) || /[^\x00-\x7F]{8}/.test(r.title)));
+  const idf = weights([...national, ...fresh].map((i) => i.title)), where = new Map();
+  national.forEach((i, n) => words(i.title).forEach((w) => where.set(w, [...(where.get(w) || []), n])));
+  return fresh.filter((i) => { const count = new Map(); for (const w of words(i.title)) for (const n of where.get(w) || []) count.set(n, (count.get(n) || 0) + 1); return ![...count].some(([n, c]) => c > 1 && national[n].url !== i.url && alike(i.title, national[n].title, idf) >= 0.45) && !mine.some((s) => s.urls.has(i.url) || alike(i.title, s.title, idf) >= 0.45); }).slice(0, 160);
+}
+export async function leisure(db, days = 10) {
+  const { results } = await db.prepare("SELECT s.name AS outlet, i.title, i.url, i.published FROM source_items i JOIN sources s ON s.id = i.source_id WHERE s.kind = 'unwind' AND s.active = 1 AND coalesce(i.published, i.found_at) > ? ORDER BY coalesce(i.published, i.found_at) DESC LIMIT 400").bind(ago(days * 24)).all();
+  const seen = new Set(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url) && !OTHER.test(r.title.replace(/wedding/i, "")) && !POLITICS.test(r.title)).slice(0, 110).map((r) => ({ ...r, outlet: r.outlet.replace(/^Unwind: /, "") }));
+}

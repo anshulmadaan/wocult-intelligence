@@ -75,7 +75,7 @@ const EMPLOYERS = /tata consultancy|\btcs\b|infosys|wipro|hcl tech|tech mahindra
 // What the big media houses have run, from the news feeds they publish for other systems to read. Feeds give the exact time.
 export async function searchMedia(db, words, hours) {
   const terms = words.map((w) => w.trim()).filter(Boolean).slice(0, 5);
-  const { results } = await db.prepare(`SELECT s.name AS outlet, i.title, i.url, i.published, i.found_at FROM source_items i JOIN sources s ON s.id = i.source_id WHERE s.kind = 'media' AND s.active = 1 AND i.found_at > ? ${terms.map(() => "AND i.title LIKE ? ESCAPE '\\'").join(" ")} ORDER BY coalesce(i.published, i.found_at) LIMIT 200`).bind(new Date(Date.now() - hours * 3600000).toISOString(), ...terms.map((t) => `%${t.replace(/[\\%_]/g, "\\$&")}%`)).all();
+  const { results } = await db.prepare(`SELECT s.name AS outlet, i.title, i.url, i.published, i.found_at FROM source_items i JOIN sources s ON s.id = i.source_id WHERE s.kind IN ('media','local','unwind') AND s.active = 1 AND i.found_at > ? ${terms.map(() => "AND i.title LIKE ? ESCAPE '\\'").join(" ")} ORDER BY coalesce(i.published, i.found_at) LIMIT 200`).bind(new Date(Date.now() - hours * 3600000).toISOString(), ...terms.map((t) => `%${t.replace(/[\\%_]/g, "\\$&")}%`)).all();
   const seen = new Set(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0] }));
 }
 // Sources that refuse our reader are followed through the media feeds instead, by the words their news always carries.
@@ -100,7 +100,7 @@ export const workHeadlines = async (db, hours) => (await recentMedia(db, hours))
 // The time a feed gave for one story.
 export async function feedTime(db, url) {
   const u = tidyUrl(url, url); if (!u) return null;
-  return (await db.prepare("SELECT i.published FROM source_items i JOIN sources s ON s.id = i.source_id WHERE i.url = ? AND s.kind = 'media' AND i.published IS NOT NULL LIMIT 1").bind(u).first())?.published || null;
+  return (await db.prepare("SELECT i.published FROM source_items i JOIN sources s ON s.id = i.source_id WHERE i.url = ? AND s.kind IN ('media','local','unwind') AND i.published IS NOT NULL LIMIT 1").bind(u).first())?.published || null;
 }
 
 // Called every minute. Four pages at a time is enough to read 120 sources every half hour.
