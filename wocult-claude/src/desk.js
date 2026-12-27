@@ -608,9 +608,9 @@ async function stateFor(d, s, who) {
   if (theirs && x.html) x.html += `<p>${escapeHtml(names[by] || "Someone")} is already working on this story, so please wait for the result before you add anything.</p>`;
   return { ...x, mine: !theirs, name: s.title };
 }
-async function storyWindow(d, s, who) {
+async function storyWindow(d, s, who, pick) {
   await d.setup();
-  const first = await stateFor(d, s, who), url = await windowLink(d, s.id, who);
+  const first = { ...await stateFor(d, s, who), pick }, url = await windowLink(d, s.id, who);
   return page(windowBody(s, first), 200, windowScript(url.replace("/story/", "/status/"), url, first));
 }
 // A note typed in the window. It goes to whichever piece of work is being done now.
@@ -646,6 +646,8 @@ const gone = () => page("<h1>This link does not work</h1><p>Use the buttons in t
 export async function deskSite(request, env) {
   const parts = new URL(request.url).pathname.split("/").slice(2);
   if (!["GET", "POST"].includes(request.method)) return new Response("Method not allowed", { status: 405 });
+  // A page opened on its own, from an email or an older tab, becomes the story window, so every step follows in one tab.
+  const alone = request.headers.get("Sec-Fetch-Dest") === "document", carryOn = async (id, who, pick) => storyWindow(d, await d.story(id), who, pick);
   const d = desk(env), form = request.method === "POST" ? await request.formData().catch(() => null) : null;
   if (parts[0] === "pick" && parts.length === 5) {
     const [, id, action, who, sig] = parts;
@@ -699,10 +701,11 @@ export async function deskSite(request, env) {
     const [, id, version, n, who, sig] = parts;
     if (![id, version, n].every((x) => /^\d+$/.test(x)) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign(postPath, Number(id), Number(version), Number(n), who)))) return gone();
     const s = await d.story(Number(id)), row = await d.social(Number(id), net); if (!s || !row) return gone();
+    if (alone && !form && net === "linkedin") return carryOn(s.id, who, row.version === Number(version) ? Number(n) : undefined);
     if (row.version !== Number(version)) return page(`<h1>There is a newer version</h1><p>Please use the newest ${name} email for this story.</p>`);
     const p = JSON.parse(row.posts || "[]")[Number(n)]; if (!p) return gone();
     const text = String(form?.get("comment") || "").trim().slice(0, 5000);
-    if (text) return (await d.changeSocial(s.id, row.version, who, `About ${one.toLowerCase()} ${Number(n) + 1}: ${text}`, net)) ? page(`<h1>We have your changes</h1><p>${escapeHtml(s.title)}</p>${next(`We make the changes now. A new ${name} email with all three options comes to you and the other editor, usually within 10 minutes. Please use that one, because the old email will stop working.`)}`) : page(`<h1>This has moved on</h1><p>Please use the newest ${name} email for this story.</p>`);
+    if (text) return (await d.changeSocial(s.id, row.version, who, `About ${one.toLowerCase()} ${Number(n) + 1}: ${text}`, net)) ? alone ? carryOn(s.id, who) : page(`<h1>We have your changes</h1><p>${escapeHtml(s.title)}</p>${next(`We make the changes now. A new ${name} email with all three options comes to you and the other editor, usually within 10 minutes. Please use that one, because the old email will stop working.`)}`) : page(`<h1>This has moved on</h1><p>Please use the newest ${name} email for this story.</p>`);
     if (net === "linkedin" && form?.get("instagram")) {
       // Only a post that has gone to LinkedIn moves on to Instagram, as the page offers it.
       if (!["posting", "posted", "post_unsure"].includes(row.status)) return page("<h1>Post it on LinkedIn first</h1><p>The Instagram version is offered once this post has gone to LinkedIn.</p>");
@@ -715,13 +718,14 @@ export async function deskSite(request, env) {
     let error = "";
     if (code !== null && code !== undefined && (net === "linkedin" || (await d.meta("instagram_auto")) === "1")) {
       const x = await d.postSocial(s.id, row.version, Number(n), who, code, net);
+      if (x.ok && alone) return carryOn(s.id, who);
       if (x.ok) return page(`<h1>It is going out on ${name}</h1><p>You will both get an email with the link in a minute or two.</p>${net === "linkedin" ? instagramChoice : "<p>You can close this tab.</p>"}`, 200, net === "linkedin" ? CLOSE : "");
       error = x.reason;
     }
     const auto = net === "linkedin" || (await d.meta("instagram_auto")) === "1";
     if (!auto) {
       const base = `wocult-${s.id}-option-${Number(n) + 1}`, files = p.files || [p.file], one = files.length === 1, sent = JSON.parse((await d.meta(`insta_post:${s.id}`)) || "{}");
-      if (form?.get("done")) return (await d.markPosted(s.id, row.version, Number(n), who)) ? page(`<h1>Thank you, noted</h1><p>${escapeHtml(s.title)}</p>${next(`${Object.keys(PEOPLE).filter((w) => w !== who).map((w) => PEOPLE[w].name).join(" and ")} gets an email saying this story is on Instagram, so it is not posted twice. Nothing else is needed from you.`)}`) : page("<h1>This was already noted</h1><p>You can close this tab.</p>");
+      if (form?.get("done")) return (await d.markPosted(s.id, row.version, Number(n), who)) ? alone ? carryOn(s.id, who) : page(`<h1>Thank you, noted</h1><p>${escapeHtml(s.title)}</p>${next(`${Object.keys(PEOPLE).filter((w) => w !== who).map((w) => PEOPLE[w].name).join(" and ")} gets an email saying this story is on Instagram, so it is not posted twice. Nothing else is needed from you.`)}`) : page("<h1>This was already noted</h1><p>You can close this tab.</p>");
       const list = JSON.stringify(files.map((f, i) => [new URL(artUrl(f)).pathname, `${base}-${i + 1}.jpg`])).replace(/</g, "\\u003c");
       const top = row.status === "posted" ? `<p role="alert"><b>${escapeHtml(PEOPLE[sent.who]?.name || "Someone")} has already posted this story on Instagram.</b></p>` : row.status === "changes_requested" ? "<p role=\"alert\"><b>Changes have been asked for. A new email is on its way, so please wait for that one.</b></p>" : "";
       return page(`<h1>${escapeHtml(kind(p, net))}</h1><p>${escapeHtml(s.title)}</p>${top}<img src="${artUrl(p.preview || files[0])}" alt="${escapeHtml(p.alt)}"><p id="desktop" hidden><b>Music can be added only in the Instagram app,</b> so post this from your phone. Open the newest email about this post on your phone and tap the Instagram button there.</p><h2 class="part">1. Save the ${one ? "picture" : `${files.length} pictures`} and copy the caption</h2><button type="button" id="save" disabled>Getting the ${one ? "picture" : "pictures"} ready...</button><p id="after" role="status"></p><h2 class="part">2. Post it in Instagram</h2><ol><li>Open Instagram, tap + and choose Post.</li><li>${one ? "Choose the picture." : `Tap Select and choose all ${files.length} pictures in order. Each one is numbered at the top.`}</li><li>Tap Next, then paste the caption.</li><li>Tap <b>Add music</b> and pick a track.</li><li>Tap Share.</li></ol><p><b>Music:</b> use only tracks from Meta's Sound Collection. Popular songs are for personal accounts, and a business post can be muted for using them.</p><a class="go" href="https://www.instagram.com/">Open Instagram</a><h2 class="part">3. Tell us it is done</h2><form method="post"><input type="hidden" name="done" value="yes"><button${row.status === "with_editors" ? "" : " disabled"}>I have posted it</button></form><details style="margin-top:32px;border-top:1px solid #CFC7BA;padding-top:16px"><summary><b>If the save button does not work</b></summary><p>Open this page in Safari or Chrome, or save the pictures one at a time:</p><p>${files.map((f, i) => `<a class="go" style="margin-right:8px" href="${artUrl(f, `${base}-${i + 1}`)}">Picture ${i + 1}</a>`).join("")}</p></details><label for="post">The caption</label><textarea id="post" rows="12" readonly>${escapeHtml(postText(p, net))}</textarea><button type="button" id="copy">Copy the caption</button><form method="post" style="border-top:1px solid #CFC7BA;margin-top:32px"><label for="t">Want something changed?</label><textarea id="t" name="comment" maxlength="5000" required></textarea><button>Send changes</button></form>`, 200, `(async()=>{const $=i=>document.getElementById(i),list=${list},b=$("save"),after=$("after"),apple=/iPhone|iPad|iPod/.test(navigator.userAgent)||(/Mac/.test(navigator.userAgent)&&navigator.maxTouchPoints>1),phone=apple||/Android/.test(navigator.userAgent),label=b.textContent.includes("pictures")?"Save the pictures and copy the caption":"Save the picture and copy the caption";$("desktop").hidden=phone;const copy=async()=>{const t=$("post");try{await navigator.clipboard.writeText(t.value)}catch{t.select();document.execCommand("copy")}};$("copy").onclick=async()=>{await copy();$("copy").textContent="Copied"};let files;try{files=await Promise.all(list.map(async([u,n])=>{const r=await fetch(u);if(!r.ok)throw 0;return new File([await r.blob()],n,{type:"image/jpeg"})}))}catch{b.textContent="The pictures did not load";after.textContent="Reload this page and try again.";return}b.textContent=label;b.disabled=false;b.onclick=async()=>{copy();if(apple&&navigator.canShare&&navigator.canShare({files})){after.textContent="In the menu that opens, choose Save "+(files.length>1?files.length+" Images":"Image")+".";try{await navigator.share({files});after.textContent="Caption copied. If you saved the pictures, go to step 2."}catch(e){if(e.name!=="AbortError")after.textContent="Your phone did not allow this. Use the links lower down."}return}for(const f of files){const a=document.createElement("a");a.href=URL.createObjectURL(f);a.download=f.name;document.body.append(a);a.click();a.remove();await new Promise(r=>setTimeout(r,500))}after.textContent="Caption copied, and the pictures are in your Downloads. If your browser asks about several files, choose Allow. Then go to step 2."}})()`);
@@ -749,6 +753,7 @@ export async function deskSite(request, env) {
     if (!/^\d+$/.test(id) || !/^\d+$/.test(version) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("draft", Number(id), Number(version), who)))) return gone();
     const s = await d.story(Number(id)); if (!s) return gone();
     const v = Number(version);
+    if (alone && !form) return storyWindow(d, s, who);
     const list = await d.pictures(s.id, v), now = list[Number((await d.meta(`picture:${s.id}:${v}`)) || 0)];
     const ready = (await d.meta("leads_ready")) === "1", titles = await d.headlines(s.id, v), spots = JSON.parse((await d.meta("spots")) || "{}"), framed = request.headers.get("Sec-Fetch-Dest") === "iframe", saved = (framed || s.collection === "posts") && s.status === "with_editors" ? (await d.wf(`${d.collectionId(s.collection)}/items/${s.item_id}`).catch(() => ({}))).fieldData : {};
     const whole = framed && saved?.name ? await draftInWindow(d, s, saved, who, list, now) : "";
@@ -768,10 +773,10 @@ export async function deskSite(request, env) {
       // If the code is typed in the wrong box, it must not reach the story's history.
       const code = String(env.DESK_CODE || "").trim(), clean = code ? text.split(code).join("") .trim() : text;
       if (!clean) return show("To publish, put the code in the second box.", 400);
-      return (await d.comment(s.id, v, who, clean)) ? page(`<h1>We have your changes</h1><p>${escapeHtml(s.title)}</p>${next("We change the draft now. The new draft comes to you and the other editor by email, usually within 10 minutes. You can then ask for more changes or publish it. Please use the new email, because the old one will stop working.")}`) : page("<h1>This story has moved on</h1><p>Please use the newest email for it.</p>");
+      return (await d.comment(s.id, v, who, clean)) ? alone ? carryOn(s.id, who) : page(`<h1>We have your changes</h1><p>${escapeHtml(s.title)}</p>${next("We change the draft now. The new draft comes to you and the other editor by email, usually within 10 minutes. You can then ask for more changes or publish it. Please use the new email, because the old one will stop working.")}`) : page("<h1>This story has moved on</h1><p>Please use the newest email for it.</p>");
     }
     const r = await d.publish(s.id, v, who, String(form.get("code") || ""), form.get("ajay") === "yes", { headline: form.get("headline"), spot: form.get("spot"), front: form.get("front") });
-    return r.ok ? page(`<h1>It is live</h1><p><a href="${escapeHtml(r.url)}">${escapeHtml((await d.story(s.id)).title)}</a></p><p><b>Where it is:</b></p><ul>${(r.names || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>`) : show(r.reason, 400);
+    return r.ok ? alone ? carryOn(s.id, who) : page(`<h1>It is live</h1><p><a href="${escapeHtml(r.url)}">${escapeHtml((await d.story(s.id)).title)}</a></p><p><b>Where it is:</b></p><ul>${(r.names || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>`) : show(r.reason, 400);
   }
   if (parts[0] === "site" && parts.length === 5) {
     const [, host, action, who, sig] = parts;

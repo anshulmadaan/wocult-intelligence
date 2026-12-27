@@ -337,6 +337,13 @@ await test("desk: the live status page follows a story from click to draft", asy
   await db.prepare("UPDATE stories SET status = 'published', live_url = 'https://www.wocult.com/news/x' WHERE id = ?").bind(id).run(); s = await read(); assert.equal(s.stage, 2); assert.match(s.html, /Work on socials/); await post(s.html.match(/data-go="([^"]+)"/)[1]); s = await read(); assert.equal(s.stage, 3); assert.equal(s.title, "We are making the LinkedIn posts"); assert.ok(s.left > 60000);
   await db.prepare("DELETE FROM social WHERE story_id = ?").bind(id).run();
 });
+await test("desk: from the draft email to socials, everything carries on in one tab", async () => {
+  await anHourLater(); const n = sent.length, r = await call("desk_send_pitches", { pitches: [pitch({ title: "One tab story for testing", source_url: "https://example.org/onetab" })] }); assert.ok(r.ids, JSON.stringify(r)); const id = r.ids[0].id, item = "ab".repeat(12), top = { "Sec-Fetch-Dest": "document" };
+  await post(links(sent[n].html, `/pick/${id}/draft`)[0]); const q = await call("desk_queue"), m = sent.length; wfDraft(item, "One tab story for testing"); assert.equal((await call("desk_send_draft", { id, claim: q.next.claim, collection: "news", webflow_item_id: item, sources: [{ name: "FR", url: "https://e.org" }], headlines: HEADS(), pictures: PICS })).version, 1);
+  const l = links(sent[m].html, "/desk/draft/")[0], opened = await (await hit(l, { headers: top })).text(); assert.match(opened, /Draft 1 is ready/); assert.match(opened, /<ol id="path">/);
+  const live = await (await hit(l, { method: "POST", headers: top, body: new URLSearchParams({ code: CODE }) })).text(); assert.match(live, /Your story is live.*Where it is.*Work on socials/s); assert.match(live, /<ol id="path">/); assert.match(await (await hit(l, { headers: top })).text(), /Work on socials/);
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"); await db.prepare("DELETE FROM social WHERE story_id = ?").bind(id).run();
+});
 await test("desk: original sources are read by plain code; only what appears later is new", async () => {
   sourcePage = '<nav><a href="/x">Menu</a></nav><a href="/r1.pdf">An old report on H-1B visas and employers</a>'; const add = await call("desk_save_source", { name: "Test Foundation", url: "https://source.test/research", what: "Reports on work visas" }); assert.equal(add.read_automatically, true, JSON.stringify(add)); assert.deepEqual(add.examples, ["An old report on H-1B visas and employers"]);
   assert.equal((await call("desk_sources")).new_items.length, 0); sourcePage = '<a href="/r2.pdf?utm_source=x"><b>New brief:</b> registrations fall &amp; approvals rise <script>1</script></a>' + sourcePage;
