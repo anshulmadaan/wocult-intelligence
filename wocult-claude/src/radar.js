@@ -48,7 +48,9 @@ export async function mediaItems(db, hours) {
   const seen = new Set(); return results.filter((r) => r.at < new Date(Date.now() + HOUR).toISOString() && !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0].replace(/ Profit$/, "") }));
 }
 // Stories we have already sent, so nobody hears about one twice.
-async function ours(db) { return (await db.prepare("SELECT id, title, source_url, coverage, created_at FROM stories WHERE created_at > ?").bind(ago(24 * 10)).all()).results.map((s) => ({ ...s, urls: new Set([s.source_url, ...JSON.parse(s.coverage || "[]").map((c) => c.url)]) })); }
+async function ours(db) { return (await db.prepare("SELECT id, title, source_url, coverage, created_at, status, chosen_at FROM stories WHERE created_at > ?").bind(ago(24 * 10)).all()).results.map((s) => ({ ...s, urls: new Set([s.source_url, ...JSON.parse(s.coverage || "[]").map((c) => c.url)]) })); }
+// Pass means not now, so a story passed more than a day ago can show up again.
+const notPassed = (mine) => mine.filter((s) => s.status !== "passed" || (s.chosen_at || "") > ago(24));
 const haveIt = (g, mine, idf) => mine.find((s) => g.items.some((i) => s.urls.has(i.url) || alike(i.title, s.title, idf) >= 0.4) || (g.company && Date.parse(s.created_at) > Date.now() - 24 * HOUR && companyIn(s.title) === g.company));
 const secondAt = (g) => { const seen = new Set(); for (const i of [...g.items].sort((a, b) => a.at.localeCompare(b.at))) { seen.add(i.outlet); if (seen.size === 2) return i.at; } return null; };
 
@@ -67,7 +69,7 @@ export async function breaking(db) {
 }
 // Everything three or more newsrooms are running that we have not sent, on any subject, for an editor's eye in each scan.
 export async function notCovered(db, hours = 30) {
-  const items = await mediaItems(db, 72), idf = weights(items.map((i) => i.title)), mine = await ours(db), day = items.filter((i) => i.at > ago(hours));
+  const items = await mediaItems(db, 72), idf = weights(items.map((i) => i.title)), mine = notPassed(await ours(db)), day = items.filter((i) => i.at > ago(hours));
   return group(day, idf).filter((g) => !haveIt(g, mine, idf) && (aboutWork(g) ? g.outlets.length > 1 : g.outlets.length > 2 && !offTopic(g))).slice(0, 60).map((g) => ({ outlets: g.outlets, first: g.items[0].at, latest: g.items.at(-1).at, headlines: g.items.slice(0, 5).map((i) => ({ outlet: i.outlet, title: i.title, url: i.url })) }));
 }
 // How long after the second newsroom each of our stories went out.
@@ -81,7 +83,7 @@ const POLITICS = /\bBJP\b|\bCongress\b|\bAAP\b|\bTMC\b|\bBRS\b|\bDMK\b|\bAIADMK\
 const LIFE = /metro|\bbus(es)?\b|traffic|commut|flyover|parking|airport|flight|train|rail|\broads?\b|toll|\bcabs?\b|\bauto(s|rickshaw)?\b|festival|\bfest\b|fair\b|\bmela\b|exhibition|concert|theatre|museum|heritage|\btrek|beach|\bpark\b|lake|\bfood\b|restaurant|cafe|street food|book|library|weekend|tourism|tourist|school|college|fees|hospital|health|clinic|dengue|air quality|\bAQI\b|pollution|water|power cut|electricity|\brent|housing|flats?\b|property tax|\bjobs?\b|hiring|salar|staff|employees|workers|\bIT\b|tech park|startup|co-?working|women|creche|night shift|wage|pension|heatwave|cold wave|rain|new year/i;
 export async function localFirst(db, hours = 40) {
   const since = ago(hours), { results } = await db.prepare("SELECT s.name AS outlet, i.title, i.url, i.published, coalesce(i.published, i.found_at) AS at FROM source_items i JOIN sources s ON s.id = i.source_id WHERE s.kind = 'local' AND s.active = 1 AND (i.published IS NOT NULL OR i.first = 0) AND coalesce(i.published, i.found_at) > ? ORDER BY at DESC LIMIT 4000").bind(since).all();
-  const national = await mediaItems(db, 96), seen = new Set(), mine = await ours(db), fresh = results.filter((r) => !seen.has(r.url) && seen.add(r.url) && !OTHER.test(r.title) && !POLITICS.test(r.title) && (LIFE.test(r.title) || WORK.test(r.title) || /[^\x00-\x7F]{8}/.test(r.title)));
+  const national = await mediaItems(db, 96), seen = new Set(), mine = notPassed(await ours(db)), fresh = results.filter((r) => !seen.has(r.url) && seen.add(r.url) && !OTHER.test(r.title) && !POLITICS.test(r.title) && (LIFE.test(r.title) || WORK.test(r.title) || /[^\x00-\x7F]{8}/.test(r.title)));
   const each = new Map(), idf = weights([...national, ...fresh].map((i) => i.title)), where = new Map();
   national.forEach((i, n) => words(i.title).forEach((w) => where.set(w, [...(where.get(w) || []), n])));
   return fresh.filter((i) => { const count = new Map(); for (const w of words(i.title)) for (const n of where.get(w) || []) count.set(n, (count.get(n) || 0) + 1); return ![...count].some(([n, c]) => c > 1 && national[n].url !== i.url && alike(i.title, national[n].title, idf) >= 0.45) && !mine.some((s) => s.urls.has(i.url) || alike(i.title, s.title, idf) >= 0.45); }).filter((i) => { const n = (each.get(i.outlet) || 0) + 1; each.set(i.outlet, n); return n <= (/\(\w+\)/.test(i.outlet) ? 10 : 7); }).slice(0, 260);

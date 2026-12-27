@@ -630,7 +630,7 @@ async function windowNote(d, env, s, who, raw) {
 // Every confirmation says what happens next, in what form and to whom.
 const next = (text) => `<p style="margin-bottom:0"><b>What happens next</b></p><p style="margin-top:4px">${text}</p><p>You can close this tab.</p>`;
 const NEXT = {
-  pass: "Nothing. This idea is closed, and we will not suggest it again.",
+  pass: "Nothing for now. We take a pass as not now, so similar news will still come to you, and this story may come back if it still matters or something changes.",
   linkedin: "Three LinkedIn posts, each with its artwork, come to you and the other editor by email, usually within 10 minutes. Open the one you like and post it with the code. After that, the page offers the same post for Instagram.",
   instagram: "The Instagram options, one image or a carousel, come to you and the other editor by email, usually within 10 minutes. Open the one you like on your phone. From there you save the pictures, add music in Instagram and share the post yourself."
 };

@@ -344,6 +344,12 @@ await test("desk: from the draft email to socials, everything carries on in one 
   const live = await (await hit(l, { method: "POST", headers: top, body: new URLSearchParams({ code: CODE }) })).text(); assert.match(live, /Your story is live.*Where it is.*Work on socials/s); assert.match(live, /<ol id="path">/); assert.match(await (await hit(l, { headers: top })).text(), /Work on socials/);
   const db = await mf.getD1Database("DESK_DB", "wocult-claude"); await db.prepare("DELETE FROM social WHERE story_id = ?").bind(id).run();
 });
+await test("desk: pass means not now, so a passed story can come back", async () => {
+  await anHourLater(); const db = await mf.getD1Database("DESK_DB", "wocult-claude"), p = (o = {}) => pitch({ title: "Passed for now test story", source_url: "https://example.org/notnow", ...o }), n = sent.length, r = await call("desk_send_pitches", { pitches: [p()] }); assert.ok(r.ids, JSON.stringify(r)); const id = r.ids[0].id;
+  assert.match(await (await post(links(sent[n].html, `/pick/${id}/pass`)[0])).text(), /not now/); await anHourLater(); assert.match((await call("desk_send_pitches", { pitches: [p()] })).error, /Passed today/);
+  assert.ok((await call("desk_send_pitches", { pitches: [p({ whats_new: "The company has now confirmed the job cuts" })] })).ids); await db.prepare("UPDATE stories SET status = 'passed', chosen_by = 'ash', chosen_at = '2020-01-01T00:00:00Z' WHERE source_url = 'https://example.org/notnow'").run(); await anHourLater(); assert.ok((await call("desk_send_pitches", { pitches: [p()] })).ids);
+  assert.match((await call("desk_gaps")).about_passed, /Never send fewer/); await anHourLater(); assert.match((await call("desk_send_pitches", { pitches: [p()] })).error, /Already pitched/);
+});
 await test("desk: original sources are read by plain code; only what appears later is new", async () => {
   sourcePage = '<nav><a href="/x">Menu</a></nav><a href="/r1.pdf">An old report on H-1B visas and employers</a>'; const add = await call("desk_save_source", { name: "Test Foundation", url: "https://source.test/research", what: "Reports on work visas" }); assert.equal(add.read_automatically, true, JSON.stringify(add)); assert.deepEqual(add.examples, ["An old report on H-1B visas and employers"]);
   assert.equal((await call("desk_sources")).new_items.length, 0); sourcePage = '<a href="/r2.pdf?utm_source=x"><b>New brief:</b> registrations fall &amp; approvals rise <script>1</script></a>' + sourcePage;
