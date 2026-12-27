@@ -78,6 +78,25 @@ export async function searchMedia(db, words, hours) {
   const { results } = await db.prepare(`SELECT s.name AS outlet, i.title, i.url, i.published, i.found_at FROM source_items i JOIN sources s ON s.id = i.source_id WHERE s.kind = 'media' AND s.active = 1 AND i.found_at > ? ${terms.map(() => "AND i.title LIKE ? ESCAPE '\\'").join(" ")} ORDER BY coalesce(i.published, i.found_at) LIMIT 200`).bind(new Date(Date.now() - hours * 3600000).toISOString(), ...terms.map((t) => `%${t.replace(/[\\%_]/g, "\\$&")}%`)).all();
   const seen = new Set(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0] }));
 }
+// Sources that refuse our reader are followed through the media feeds instead, by the words their news always carries.
+const WATCH = [
+  [/^aon\b/i, /\bAon\b/], [/^BSE\b/i, /\b(BSE|stock exchange) filing|exchange filing|regulatory filing/i], [/^CBRE/i, /\bCBRE\b/], [/^Colliers/i, /\bColliers\b/i], [/telecommunications/i, /\bDoT\b|telecom department|department of telecom/i],
+  [/^EPFO/i, /\bEPFO?\b|\bPF (withdrawal|interest|rate|account|claim|balance|wage)|provident fund|\bEPS-?95\b|\bUAN\b/i], [/^Infosys/i, /\bInfosys\b/i], [/labour ministry|information bureau/i, /labou?r (ministry|minister|codes?|laws?)|\bMandaviya\b|\bESIC\b|gratuity|minimum wage|gig workers?/i],
+  [/^MeitY/i, /\bMeitY\b|\bIT ministry\b|electronics (and|&) IT ministry|data protection (rules|act|board)|\bDPDP\b/i], [/MoSPI/i, /\bMoSPI\b|\bPLFS\b|unemployment rate|labou?r force|\bNSO\b/i], [/^Naukri/i, /\bNaukri\b|JobSpeak|Info Edge/i], [/^PwC/i, /\bPwC\b/], [/^TCS/i, /\bTCS\b|Tata Consultancy/i],
+  [/^UIDAI/i, /\bUIDAI\b|\bAadhaar\b/i], [/State Department/i, /\bvisas?\b.*\b(interview|appointment|slots?|consulate|embassy|state department|H-?1B|H-?4|F-?1|B-?1)|\bH-?1B\b/i], [/World Economic Forum/i, /World Economic Forum|\bWEF\b|\bDavos\b/i], [/^foundit/i, /\bfoundit\b/i]
+];
+const WORK = /\blayoffs?\b|laid off|job cuts?|\bhiring\b|\bhires?\b|\bjobs?\b|jobseekers?|\bsalar(y|ies)\b|pay (hike|cut|rise)|\bappraisals?\b|increments?|\bwages?\b|employees?|\bstaff\b|workforce|workplace|work from home|\bWFH\b|return to office|office days|hybrid work|notice period|resign|\bquit(s|ting)?\b|\bgratuity\b|provident fund|\bEPFO?\b|labou?r code|maternity|paternity|\bPOSH\b|harassment|moonlight|\bH-?1B\b|offshor|\bGCCs?\b|\bTCS\b|\bInfosys\b|\bWipro\b|HCLTech|Cognizant|Accenture|\bIT (firms?|companies|sector|services)\b|burnout|working hours|70-hour|four-day|freshers?|campus placement|\btechies?\b|professionals?\b|\bcareers?\b|\bHR\b|\bboss\b/i;
+async function recentMedia(db, hours, limit = 6000) {
+  const from = new Date(Date.now() - hours * 3600000).toISOString(), { results } = await db.prepare("SELECT s.name AS outlet, i.title, i.url, i.published FROM source_items i JOIN sources s ON s.id = i.source_id WHERE s.kind = 'media' AND s.active = 1 AND coalesce(i.published, i.found_at) > ? ORDER BY coalesce(i.published, i.found_at) DESC LIMIT ?").bind(from, limit).all();
+  const seen = new Set(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0] }));
+}
+export async function blockedInNews(db, blocked, hours) {
+  if (!blocked.length) return [];
+  const all = await recentMedia(db, hours);
+  return blocked.map((s) => { const w = WATCH.find(([n]) => n.test(s.name))?.[1]; return { source: s.name, headlines: w ? all.filter((r) => w.test(r.title)).slice(0, 12) : [] }; });
+}
+export const workHeadlines = async (db, hours) => (await recentMedia(db, hours)).filter((r) => WORK.test(r.title)).slice(0, 200);
+
 // The time a feed gave for one story.
 export async function feedTime(db, url) {
   const u = tidyUrl(url, url); if (!u) return null;
