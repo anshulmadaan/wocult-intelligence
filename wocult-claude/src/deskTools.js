@@ -4,7 +4,7 @@ import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHa
 import { makeArt, slideImages } from "./art.js";
 import { SOURCE_SCHEMA, checkSource, indiaLines, searchMedia, feedTime, blockedInNews, workHeadlines } from "./sources.js";
 import { readPage } from "./sites.js";
-import { notCovered, speed, localFirst, leisure } from "./radar.js";
+import { notCovered, speed, localFirst, leisure, alike, weights } from "./radar.js";
 import { bufferReady, wocultPage } from "./buffer.js";
 
 const now = () => new Date().toISOString();
@@ -56,7 +56,7 @@ export function deskTools(env, read, write) {
     pitches: z.array(z.object({
       id: z.number().int().positive().optional(), claim, section: z.enum(SECTIONS), kind: z.enum(["brief", "editorial"]), title: z.string().min(8).max(200),
       angle: z.string().min(30).max(900).describe("The story and why it matters, in plain English. Two or three short paragraphs separated by blank lines"), source_name: z.string().min(2).max(200), source_url: z.string().max(1000),
-      story_time: z.string().max(60).describe("When the story broke, Indian time"), recommended: z.boolean().default(false), local: z.boolean().default(false).describe("True for a state or city story that could matter to readers across India"), whats_new: z.string().max(300).default("").describe("Only for a story an editor passed in the last 24 hours: what has really changed since then"), needs_ajay: z.boolean().default(false),
+      story_time: z.string().max(60).describe("When the story broke, Indian time"), recommended: z.boolean().default(false), local: z.boolean().default(false).describe("True for a state or city story that could matter to readers across India"), whats_new: z.string().max(300).default("").describe("Only for a story an editor passed in the last 24 hours, or for our pick when we have pitched the subject before: the real news since then"), needs_ajay: z.boolean().default(false),
       coverage: z.array(z.object({ outlet: z.string().min(2).max(60).describe("For example Business Standard"), url: z.string().max(1000), published: z.string().regex(/^\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d))?$/).describe("When that outlet published it, read from its own page: 2026-12-26T14:13+05:30. Give the date alone if the page shows no time. Never guess a time") }).strict()).max(5).optional().describe("Needed for every new idea: the four or five biggest outlets that have already covered this story, from different newsrooms. An empty list means you searched and found none. Leave it out for a sharper version of an idea to keep the earlier list")
     }).strict()).min(1).max(10), no_unwind: z.string().max(300).default("").describe("Only when an Unwind idea is due and there is truly none worth sending: where you looked and why"), no_local: z.string().max(300).default("").describe("Only when there is truly no state or city story worth sending: where you looked and why"), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
@@ -75,6 +75,12 @@ export function deskTools(env, read, write) {
       const due = Math.floor(fresh.length / 3), have = fresh.filter((p) => p.section === "Unwind").length;
       need(have >= due || a.no_unwind.length > 20, `At least two ideas in every six are for Unwind: ${due} due in this email, ${have} in it. Start from what people will do with their time off in the next eight weeks, and see desk_local. If there is truly no good one, say where you looked in no_unwind.`);
       need(((hour < 7 || hour >= 22) && !a.only_to) || fresh.some((p) => p.local) || a.no_local.length > 20, "This email has no state or city story. Call desk_local and add one that matters beyond its city, with local set to true. If there is truly none, say where you looked in no_local.");
+    }
+    // An old idea is not our pick unless there is real news in it (Anshul, 27 December 2026).
+    const pick = fresh.find((p) => p.recommended && p.whats_new.length <= 15);
+    if (pick) {
+      const { results: before } = await d.q("SELECT id, title FROM stories WHERE created_at > ?", ago(60 * 24 * 30)).all(), idf = weights([...before, ...a.pitches].map((s) => s.title)), same = before.find((s) => alike(s.title, pick.title, idf) >= 0.45);
+      need(!same, `Our pick, "${pick.title}", is close to #${same?.id}: ${same?.title}. Pick a new idea, or give the real news since then in whats_new.`);
     }
     for (const p of a.pitches) {
       need(httpUrl(p.source_url), `The source link for "${p.title}" must be a full web address.`);

@@ -60,7 +60,7 @@ async function working(d, s, kind, claimed, at) {
 }
 
 // Where the story is now. link(kind, ...parts) makes a signed desk address; idea is the HTML of a reworked idea.
-export async function storyState(d, s, who, { link, names, idea, richText }, at = Date.now()) {
+export async function storyState(d, s, who, { link, names, idea, richText, holdTime }, at = Date.now()) {
   const go = (href, label, main) => `<button type="button" class="${main ? "" : "plain"}" data-go="${escapeHtml(href)}">${label}</button>`;
   const at0 = (stage, x) => ({ stage, ...x }), other = (id) => escapeHtml(names[id] || "Someone");
   if (s.status === "draft_requested") return at0(1, await working(d, s, "draft", s.claimed_at, at));
@@ -73,6 +73,8 @@ export async function storyState(d, s, who, { link, names, idea, richText }, at 
     return at0(0, stopped ? box("problem", "We could not finish this one", `${richText(last.text)}<p>${buttons}</p>`) : box("ready", last ? "The new version of the idea is ready" : "This idea is waiting for an answer", `${idea}<p>${buttons}</p>`));
   }
   if (s.status === "publishing") return at0(1, box("working", "Putting the story live", "<p>This takes a few seconds.</p>"));
+  const hold = s.status === "with_editors" ? await d.holdOf(s.id) : null;
+  if (hold) return at0(1, box("hold", `On hold: waiting for ${escapeHtml(hold.company)}`, `<p>${other(hold.who)} asked for a statement, ${holdTime(hold.at)}. Nothing can be published until one of you adds the reply or takes it off hold, at the end of the draft below.</p>`, { frames: [{ label: "", url: `${await link("draft", s.id, s.version, who)}?hold` }] }));
   if (s.status !== "published") return at0(1, box("ready", `Draft ${s.version} is ready`, "<p>Read it below. Then choose a picture and headline, send changes, or publish it with your code.</p>", { frames: [{ label: "", url: await link("draft", s.id, s.version, who) }] }));
   // Live. LinkedIn comes next, then Instagram.
   const li = await d.social(s.id, "linkedin"), ig = await d.social(s.id, "instagram"), busy = (r) => ["requested", "changes_requested"].includes(r?.status), live = `<p><a href="${escapeHtml(s.live_url)}" target="_blank" rel="noopener">Read it on wocult.com</a></p>`;

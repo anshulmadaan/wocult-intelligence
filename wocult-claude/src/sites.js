@@ -21,9 +21,11 @@ export function publicPage(value) {
 }
 export const siteOf = (u) => u.hostname.replace(/^(www|m|amp)\./, "");
 // Allowing ndtv.com also allows profit.ndtv.com, but never fakendtv.com.
+// Other addresses of a publication the editors have already answered for, so they are not asked twice.
+const SAME = { "economictimes.com": "economictimes.indiatimes.com", "timesofindia.com": "timesofindia.indiatimes.com", "mathrubhumi.com": "english.mathrubhumi.com" }, MAX_ASKED = 5;
 const covering = (host) => { const p = host.split("."); return p.slice(0, -1).map((_, i) => p.slice(i).join(".")); };
 async function rule(db, host) {
-  const names = covering(host), { results } = await db.prepare(`SELECT * FROM sites WHERE host IN (${names.map(() => "?").join(",")})`).bind(...names).all();
+  const names = covering(host).flatMap((h) => (SAME[h] ? [h, SAME[h]] : [h])), { results } = await db.prepare(`SELECT * FROM sites WHERE host IN (${names.map(() => "?").join(",")})`).bind(...names).all();
   return results.sort((a, b) => b.host.length - a.host.length)[0] || null;
 }
 
@@ -43,6 +45,11 @@ export async function readPage(db, env, url, why = "") {
   const u = publicPage(url); need(u, "Give the full https address of a public web page.");
   const host = siteOf(u), t = new Date().toISOString(), s = await rule(db, host);
   if (s?.status !== "allowed") {
+    if (!s) {
+      // One scan may ask the editors for five new websites at most (Anshul, 27 December 2026).
+      const asked = await db.prepare("SELECT count(*) AS n FROM sites WHERE status = 'asked' AND asked_at > ?").bind(new Date(Date.now() - 3600000).toISOString()).first();
+      if (asked.n >= MAX_ASKED) return { read: false, website: host, reason: "Not allowed yet, and the editors have already been asked for five new websites in this scan, so this one was not noted. In a scan, carry on without this page and ask for no more websites. When you are drafting a story an editor has chosen, open the page with your own web tool (WebFetch) instead: a draft must be checked at its source." };
+    }
     if (!s) await db.prepare("INSERT OR IGNORE INTO sites (host, status, why, sample, asked_at) VALUES (?, 'asked', ?, ?, ?)").bind(host, String(why).slice(0, 160), u.href, t).run();
     return { read: false, website: host, reason: s?.status === "no" ? "The editors chose not to allow this website." : "Not allowed yet. The editors will be asked in the ideas email. In a scan, carry on without this page. When you are drafting a story an editor has chosen, open the page with your own web tool (WebFetch) instead: a draft must be checked at its source." };
   }
