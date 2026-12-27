@@ -86,7 +86,9 @@ export async function localFirst(db, hours = 40) {
   national.forEach((i, n) => words(i.title).forEach((w) => where.set(w, [...(where.get(w) || []), n])));
   return fresh.filter((i) => { const count = new Map(); for (const w of words(i.title)) for (const n of where.get(w) || []) count.set(n, (count.get(n) || 0) + 1); return ![...count].some(([n, c]) => c > 1 && national[n].url !== i.url && alike(i.title, national[n].title, idf) >= 0.45) && !mine.some((s) => s.urls.has(i.url) || alike(i.title, s.title, idf) >= 0.45); }).filter((i) => { const n = (each.get(i.outlet) || 0) + 1; each.set(i.outlet, n); return n <= (/\(\w+\)/.test(i.outlet) ? 10 : 7); }).slice(0, 260);
 }
+// Health tips and celebrity fitness fill the lifestyle feeds and are not Unwind stories.
+const BODY = /protein|workout|squat|plank|calf raise|kidney|heart|gut health|menopause|painful|fitness|diet\b|skin|weight loss|blood sugar|sleep target|parenting|symptom/i;
 export async function leisure(db, days = 10) {
   const { results } = await db.prepare("SELECT s.name AS outlet, i.title, i.url, i.published FROM source_items i JOIN sources s ON s.id = i.source_id WHERE s.kind = 'unwind' AND s.active = 1 AND (i.published IS NOT NULL OR i.first = 0) AND coalesce(i.published, i.found_at) > ? ORDER BY coalesce(i.published, i.found_at) DESC LIMIT 400").bind(ago(days * 24)).all();
-  const seen = new Set(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url) && !OTHER.test(r.title.replace(/wedding/i, "")) && !POLITICS.test(r.title)).slice(0, 110).map((r) => ({ ...r, outlet: r.outlet.replace(/^Unwind: /, "") }));
+  const seen = new Set(), each = new Map(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url) && !OTHER.test(r.title.replace(/wedding/i, "")) && !POLITICS.test(r.title) && !BODY.test(r.title)).filter((r) => { const n = (each.get(r.outlet) || 0) + 1; each.set(r.outlet, n); return n <= 14; }).slice(0, 130).map((r) => ({ ...r, outlet: r.outlet.replace(/^Unwind: /, "") }));
 }
