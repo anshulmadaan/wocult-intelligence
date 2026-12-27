@@ -1,10 +1,11 @@
 import { Miniflare, Response as MfResponse } from "miniflare";
-import { generateKeyPairSync, createHash, createHmac, randomBytes } from "node:crypto";
+import { generateKeyPairSync, createSign, createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const PASSWORD = "test-password-that-is-long-enough";
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
+const google = generateKeyPairSync("rsa", { modulusLength: 2048 }), stranger = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const docs = new Map(), wfItems = [], outside = [];
 let mailWorks = true; const buffer = { posts: [], uploads: [], state: "sending", channels: [{ id: "c0", name: "anshul", displayName: "Anshul", service: "linkedin", type: "profile" }, { id: "c1", name: "wocult", displayName: "Wocult", service: "linkedin", type: "page", isDisconnected: false }], refuse: null }, drawn = [], sent = [], fires = [], deskItems = new Map(); let inbox = { ok: true, messages: [] }, publishWorks = true;
 let clock = 1, webflowMode = "ok", trackerRows = 0;
@@ -21,6 +22,7 @@ let webPages = {}; const webAsked = [];
 async function outbound(req) {
   const url = new URL(req.url); if (url.href in webPages) { webAsked.push(url.href); const p = webPages[url.href]; return p.to ? new MfResponse(null, { status: 302, headers: { location: p.to } }) : typeof p === "number" ? new MfResponse("no", { status: p }) : new MfResponse(p, { headers: { "content-type": "text/html" } }); }
   if (url.host === "source.test" && url.pathname === "/r2.pdf") return new MfResponse(`<nav>Menu India</nav><main><h1>Employer table</h1><p>${"Approvals rose at Amazon and Google this year. ".repeat(30)}</p><table><tr><td>Infosys &amp; TCS: registrations fell 91 per cent</td></tr></table></main>`, { headers: { "content-type": "text/html" } }); if (url.host === "source.test") return new MfResponse(sourcePage || "no", { status: sourcePage ? 200 : 403, headers: { "content-type": "text/html" } }); outside.push(`${req.method} ${url.host}${url.pathname}`);
+  if (url.host === "www.googleapis.com" && url.pathname.includes("/jwk/securetoken")) return json({ keys: [{ kid: "k1", ...google.publicKey.export({ format: "jwk" }) }] });
   if (url.host === "oauth2.googleapis.com") return json({ access_token: "t", expires_in: 3600 });
   if (url.host === "script.google.com") {
     const now = new Date(Date.now() + 330 * 60000);
@@ -434,6 +436,23 @@ await test("desk: a scan that stops is reported once; a finished one is not", as
   await call("desk_scan_done", { summary: "Read everything, nothing to send" }); let n = sent.length; await tick(); assert.ok(!sent.slice(n).some((m) => /has not finished/.test(m.subject)));
   await db.prepare("DELETE FROM meta WHERE key = 'scan_done'").run(); n = sent.length; await tick(); await tick(); assert.equal(sent.slice(n).filter((m) => /scan has not finished/.test(m.subject)).length, due ? 2 : 0);
   for (const s of old) await db.prepare("UPDATE stories SET created_at = ? WHERE id = ?").bind(s.created_at, s.id).run(); await db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('scan_done', ?)").bind(new Date().toISOString()).run();
+});
+await test("desk screen: staff only, links only for the two editors, every story in its place", async () => {
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url"), sec = Math.floor(Date.now() / 1000);
+  const badge = (email, o = {}, pair = google) => { const t = `${enc({ alg: "RS256", kid: "k1", ...o.head })}.${enc({ iss: "https://securetoken.google.com/wocult-tasks", aud: "wocult-tasks", sub: "u", iat: sec - 5, exp: sec + 600, email, email_verified: true, ...o })}`; return `${t}.${createSign("RSA-SHA256").update(t).sign(pair.privateKey, "base64url")}`; };
+  const see = (t, init = {}) => hit("/desk/board", { headers: t ? { authorization: `Bearer ${t}` } : {}, ...init });
+  for (const [e, role, status] of [["ash@wocult.com", "staff", "active"], ["harvi.lade@wocult.com", "staff", "active"], ["old@wocult.com", "staff", "revoked"]]) put(`staff_access/${e}`, { email: e, role, status });
+  const pre = await see(null, { method: "OPTIONS", headers: { origin: "https://intelligence.wocult.com", "access-control-request-method": "GET", "access-control-request-headers": "authorization" } }); assert.ok(pre.ok); assert.match(pre.headers.get("access-control-allow-headers"), /authorization/i);
+  assert.equal((await see()).status, 401); assert.equal((await see("a.b.c")).status, 401);
+  for (const [o, pair] of [[{}, stranger], [{ aud: "other" }], [{ iss: "https://evil.example" }], [{ exp: sec - 10 }], [{ email_verified: false }], [{ head: { alg: "none" } }], [{ head: { kid: "zz" } }]]) assert.equal((await see(badge("ash@wocult.com", o, pair))).status, 401, JSON.stringify(o));
+  assert.equal((await see(badge("old@wocult.com"))).status, 403); assert.equal((await see(badge("writer@example.com"))).status, 403);
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"), r = await see(badge("ash@wocult.com")), b = await r.json(); assert.equal(r.status, 200); assert.equal(r.headers.get("access-control-allow-origin"), "https://intelligence.wocult.com");
+  const { n } = await db.prepare("SELECT count(*) AS n FROM stories WHERE status != 'passed'").first(); assert.equal([b.needs, b.hold, b.writing, b.published, b.ideas].flat().length, n); assert.ok(b.published.length && b.ideas.length);
+  assert.ok(!JSON.stringify(b).includes(CODE)); const o = b.ideas[0].open; assert.ok(o.startsWith(`${BASE}/desk/story/${b.ideas[0].id}/ash/`)); assert.equal((await hit(o.slice(BASE.length))).status, 200);
+  const id = b.ideas[0].id; await db.prepare("UPDATE stories SET status = 'with_editors', version = 1 WHERE id = ?").bind(id).run(); assert.ok((await (await see(badge("ash@wocult.com"))).json()).needs.some((s) => s.id === id));
+  await db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)").bind(`hold:${id}`, JSON.stringify({ who: "ash", at: "2026-12-27T12:48:01Z", company: "Realme" })).run(); const held = (await (await see(badge("ash@wocult.com"))).json()).hold.find((s) => s.id === id); assert.equal(held.company, "Realme"); assert.equal(held.by, "Anshul");
+  await db.prepare("DELETE FROM meta WHERE key = ?").bind(`hold:${id}`).run(); await db.prepare("UPDATE stories SET status = 'pitched', version = 0 WHERE id = ?").bind(id).run();
+  const h = await (await see(badge("harvi.lade@wocult.com"))).json(); assert.equal(h.can_open, false); assert.ok(h.ideas.length && !/\/desk\/story\//.test(JSON.stringify(h)));
 });
 await test("desk: status is clear and shows no secrets", async () => { const r = await call("desk_status"); assert.equal(r.publish_code_ready, true); assert.equal(r.replies_by_email, true); assert.ok(!JSON.stringify(r).includes(CODE) && !JSON.stringify(r).includes("tok")); });
 await test("sixth sign-in attempt in a minute is blocked", async () => { let last; for (let i = 0; i < 7; i++) last = await hit(authUrl, { method: "POST", body: new URLSearchParams({ password: "no" }) }); assert.equal(last.status, 429); });

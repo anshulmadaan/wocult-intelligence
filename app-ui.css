@@ -434,3 +434,36 @@ body.app-authenticated :is(.app-icon-button,.notification-bell):hover{background
 #invitation-panel .login-primary-btn{margin:16px 0 6px;min-height:44px}
 #invitation-panel .login-subtitle{margin-bottom:12px}
 #invitation-role{font-size:var(--text-small)}
+
+/* Desk: where every email desk story stands. */
+.desk-board .app-page-header{flex-wrap:wrap}
+.desk-board #desk-note{margin-bottom:18px;color:var(--app-muted);font-size:var(--text-small)}
+.desk-board #desk-note.desk-problem{color:var(--app-error)}
+.desk-part{background:var(--app-surface);border:1px solid var(--app-border);border-radius:var(--app-radius-lg);margin-bottom:18px;overflow:hidden}
+.desk-part>header,.desk-part>summary{display:flex;align-items:center;gap:10px;padding:16px 20px}
+.desk-part>summary{cursor:pointer;list-style:none}
+.desk-part>summary::-webkit-details-marker{display:none}
+.desk-part>summary::after{content:"Show";margin-left:auto;font-size:var(--text-small);font-weight:600;text-decoration:underline}
+.desk-part[open]>summary::after{content:"Hide"}
+.desk-part h2{margin:0;font-size:16px;font-weight:700;line-height:1.3;color:var(--app-text)}
+.desk-count{min-width:24px;padding:2px 8px;border-radius:999px;background:var(--app-surface-2);color:var(--app-text);font-size:var(--text-small);font-weight:600;text-align:center;box-sizing:border-box}
+.desk-part ul{list-style:none;margin:0;padding:0}
+.desk-row{display:flex;align-items:center;gap:16px;padding:14px 20px;border-top:1px solid var(--app-border)}
+.desk-copy{flex:1;min-width:0;overflow-wrap:anywhere}
+.desk-copy h3{margin:0 0 4px;font-size:var(--text-card-title);font-weight:600;line-height:1.4;color:var(--app-text)}
+.desk-copy p,.desk-empty{margin:0;color:var(--app-muted);font-size:var(--text-small);line-height:1.5}
+.desk-copy p strong,.desk-copy p a{color:var(--app-text)}
+.desk-empty{padding:14px 20px;border-top:1px solid var(--app-border)}
+.desk-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.desk-chip{padding:3px 9px;border-radius:999px;background:var(--app-surface-2);color:var(--app-text);font-size:var(--text-small)}
+.desk-chip[data-state="posted"]{background:var(--app-success-bg);color:var(--app-success)}
+.desk-chip[data-state="with_editors"],.desk-chip[data-state="post_unsure"]{background:var(--app-warning-bg);color:var(--app-warning)}
+.desk-board a.desk-open{display:inline-flex;align-items:center;justify-content:center;min-height:44px;box-sizing:border-box;flex:none;text-decoration:none}
+.desk-board .btn{background:var(--app-surface);border:1px solid var(--app-border-strong);color:var(--app-text)}
+.desk-board .btn:hover{background:var(--app-surface-hover)}
+:root body.app-authenticated .desk-board .btn.desk-main{background:var(--app-accent);border-color:var(--app-accent);color:var(--app-accent-ink)}
+:root body.app-authenticated .desk-board .btn.desk-main:hover{background:var(--app-accent-hover)}
+.desk-board :is(#desk-refresh,.desk-more){min-height:44px}
+.desk-more{margin:14px 20px}
+[data-theme="dark"] .desk-board :is(.desk-copy p,.desk-empty,#desk-note:not(.desk-problem)){color:#c7c5bf}
+@media(max-width:600px){.desk-row{padding:14px 16px;gap:12px;align-items:flex-start}.desk-part>header,.desk-part>summary,.desk-empty{padding-left:16px;padding-right:16px}}

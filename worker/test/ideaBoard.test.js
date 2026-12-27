@@ -8,10 +8,10 @@ const rules=readFileSync(new URL('../../firestore.rules',import.meta.url),'utf8'
 const html=readFileSync(new URL('../../index.html',import.meta.url),'utf8');
 test('Idea board uses existing staff-only navigation and contextual route registry',()=>{
  const labels=[...ui.matchAll(/navItem\('[^']+','([^']+)'/g)].map(m=>m[1]);
- assert.deepEqual(labels.slice(0,4),['Home','Idea board','To-do','Draft new stories']);
+ assert.deepEqual(labels.slice(0,5),['Home','Desk','Idea board','To-do','Draft new stories']);
  const nav=readFileSync(new URL('../../app-navigation.js',import.meta.url),'utf8');
- assert.match(nav,/\['home','ideas','todo','draft'/);
- assert.match(html,/idea-board\.js\?v=15\.46/);
+ assert.match(nav,/\['home','desk','ideas','todo','draft'/);
+ assert.match(html,/idea-board\.js\?v=15\.47/);
  assert.match(ui,/isStaffUser\(currentUser\)/);assert.match(source,/isAdminUser\(currentUser\)/);
 });
 test('guest and anonymous mounts cannot read Firestore or render staff content',()=>{

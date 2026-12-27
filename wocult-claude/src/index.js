@@ -2,6 +2,7 @@ import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { createServer } from "./tools.js";
 import { desk, deskSite } from "./desk.js";
+import { board } from "./board.js";
 import { escapeHtml, sameSecret } from "./lib.js";
 
 const RESOURCE = "https://wocult-claude.anmadaan.workers.dev/mcp";
@@ -16,6 +17,7 @@ const site = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/") return page("<h1>Wocult for Claude</h1><p>This is a private connector.</p>");
+    if (url.pathname === "/desk/board") return board(request, env);
     if (url.pathname.startsWith("/desk/")) {
       // Finish the work even if the tab is closed or the button is pressed twice.
       const work = deskSite(request, env);
