@@ -8,6 +8,7 @@ import { storyState, windowBody, windowScript } from "./progress.js";
 import { checkSources, readDocuments } from "./sources.js";
 import { RADAR_SCHEMA, breaking, speed, localFirst, leisure } from "./radar.js";
 import { SITE_SCHEMA, readPage, answerSite, sitesToAsk, sitesRefusing } from "./sites.js";
+import { keepPicture, isOurs } from "./pictures.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
 
 export const PEOPLE = { ash: { name: "Anshul", email: "ash@wocult.com" }, divya: { name: "Divya", email: "divya@wocult.com" } };
@@ -247,6 +248,8 @@ export function desk(env) {
 
   async function checkPicture(pic, collection) {
     need(/^https:\/\//.test(pic.url), "Picture links must start with https.");
+    // Our own posters are read from the store, because a Worker cannot open its own web address.
+    if (isOurs(pic.url)) return need(await env.DESK_ART.head(pic.url.split("/").pop()), `This picture is not in the desk's store. Save it with desk_save_picture first: ${pic.url}`);
     const r = await fetch(pic.url, { headers: { accept: "image/*" } }).catch(() => null);
     need(r?.ok && /^image\/(jpeg|png|webp|avif)/.test(r.headers.get("content-type") || ""), `This picture could not be opened as an image: ${pic.url}`);
     const size = (await r.arrayBuffer()).byteLength, max = collection === "news" ? 110 : 4000;
@@ -483,7 +486,7 @@ export function desk(env) {
     if (stale || slow) await wake(5).catch(() => {});
   }
 
-  return { db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
+  return { keepPicture: (url) => keepPicture(env, url), db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
 }
 
 export const storyDate = (s) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" }).format(new Date(s.published_at));
@@ -615,7 +618,7 @@ export async function socialEmail(d, s, version, posts, note, who, net = "linked
 
 // The credit at the foot of a longer story follows the picture. It is usually written as "Lead picture: Name on <link>".
 export function creditBody(body, old, pic) {
-  const credit = `Lead picture: <a href="${escapeHtml(pic.source_url)}" target="_blank">${escapeHtml(pic.credit)}</a>`, line = `<p>${credit}</p>`;
+  const credit = isOurs(pic.url) ? `Lead picture: ${escapeHtml(pic.credit)}` : `Lead picture: <a href="${escapeHtml(pic.source_url)}" target="_blank">${escapeHtml(pic.credit)}</a>`, line = `<p>${credit}</p>`;
   const own = /<p[^>]*>\s*Lead (?:picture|image|photo):(?:(?!<\/p>|<br)[\s\S])*<\/p>/gi, inline = /Lead (?:picture|image|photo):(?:(?!<\/p>|<\/li>|<br)[\s\S])*/i;
   let html = String(body || "");
   // Some stories carry it as the last line of the sources paragraph. Then that line is changed and any separate one is dropped.

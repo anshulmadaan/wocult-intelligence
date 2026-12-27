@@ -43,6 +43,8 @@ async function outbound(req) {
     return json({ data: { account: { organizations: [{ id: "o1" }] } } });
   }
   if (url.host === "browser.test") { const b = await req.json(); drawn.push(b); return new MfResponse(new Uint8Array(6000), { headers: { "content-type": "image/jpeg" } }); }
+  if (url.host === "export-download.canva.com") { const b = new Uint8Array(9000).fill(Number(url.pathname.match(/\d/)?.[0] || 0)); b[0] = 0xff; b[1] = 0xd8; return new MfResponse(b, { headers: { "content-type": url.pathname.endsWith(".png") ? "image/png" : "image/jpeg" } }); }
+  if (url.host === "wocult-claude.anmadaan.workers.dev") return new MfResponse("loop", { status: 522 });
   if (url.host === "img.test") return url.pathname.startsWith("/big") ? new MfResponse(new Uint8Array(200 * 1024), { headers: { "content-type": "image/jpeg" } }) : url.pathname.startsWith("/page") ? new MfResponse("<html>", { headers: { "content-type": "text/html" } }) : new MfResponse(new Uint8Array(1000), { headers: { "content-type": "image/jpeg" } });
   if (url.host === "api.anthropic.com") { fires.push({ body: await req.json(), beta: req.headers.get("anthropic-beta") }); return json({}, 200); }
   if (url.host === "api.webflow.com" && deskItems.size) {
@@ -85,7 +87,7 @@ async function outbound(req) {
 }
 
 const CODE = "735194";
-const PICS = [1, 2, 3].map((n) => ({ url: `https://img.test/${n}.jpg`, alt: `Option number ${n}`, credit: `Photo by Person ${n} on Unsplash`, source_url: `https://unsplash.com/photos/${n}` }));
+const PICS = [1, 2, 3].map((n) => ({ kind: "photo", url: `https://img.test/${n}.jpg`, alt: `Option number ${n}`, credit: `Photo by Person ${n} on Unsplash`, source_url: `https://unsplash.com/photos/${n}` }));
 const mailStub = `import { WorkerEntrypoint } from "cloudflare:workers";
 const go = async (p, b) => (await fetch("https://mail.test/" + p, { method: "POST", body: JSON.stringify(b ?? {}) })).json();
 export class DeskMail extends WorkerEntrypoint { send(m) { return go("send", m); } inbox(s) { return go("inbox", s); } status() { return go("status"); } }
@@ -180,7 +182,7 @@ await test("desk: the right code publishes that one item with today's date", asy
 await test("desk: legal stories need Ajay's clearance; five wrong codes lock a story", async () => {
   const r = await call("desk_send_pitches", { pitches: [pitch({ section: "Legally Yours", kind: "editorial", title: "What your office laptop can see", source_url: "https://example.org/3" }), pitch({ title: "Lock test idea here", source_url: "https://example.org/4" })] });
   const [x, y] = ["What", "Lock"].map((t) => r.ids.find((i) => i.title.startsWith(t)).id); wfDraft(ITEM2, "What your office laptop can see"); sent.length = 0;
-  assert.equal((await call("desk_send_draft", { id: x, collection: "news", webflow_item_id: ITEM2, sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), pictures: PICS })).version, 1);
+  assert.equal((await call("desk_send_draft", { id: x, collection: "news", webflow_item_id: ITEM2, sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), pictures: PICS.map((p) => ({ ...p, kind: "object" })) })).version, 1);
   const l = links(sent[0].html, "/desk/draft/")[0]; assert.match(await (await post(l, { code: CODE })).text(), /Ajay has cleared/); assert.ok(!deskItems.get(ITEM2).lastPublished);
   assert.match(await (await post(l, { code: CODE, ajay: "yes" })).text(), /It is live/);
   wfDraft("c".repeat(24), "Lock test idea here"); await call("desk_send_draft", { id: y, collection: "news", webflow_item_id: "c".repeat(24), sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), pictures: PICS });
@@ -436,6 +438,17 @@ await test("desk: a scan that stops is reported once; a finished one is not", as
   await call("desk_scan_done", { summary: "Read everything, nothing to send" }); let n = sent.length; await tick(); assert.ok(!sent.slice(n).some((m) => /has not finished/.test(m.subject)));
   await db.prepare("DELETE FROM meta WHERE key = 'scan_done'").run(); n = sent.length; await tick(); await tick(); assert.equal(sent.slice(n).filter((m) => /scan has not finished/.test(m.subject)).length, due ? 2 : 0);
   for (const s of old) await db.prepare("UPDATE stories SET created_at = ? WHERE id = ?").bind(s.created_at, s.id).run(); await db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('scan_done', ?)").bind(new Date().toISOString()).run();
+});
+await test("desk: pictures follow the photo guide, and Unwind gets posters", async () => {
+  await anHourLater(); const n = sent.length, r = await call("desk_send_pitches", { pitches: [pitch({ title: "Hurda poster story for testing", section: "Unwind", source_url: "https://example.org/hurda" })] }); assert.ok(r.ids, JSON.stringify(r)); const id = r.ids[0].id, I = "ef".repeat(12);
+  await post(links(sent[n].html, `/pick/${id}/draft`)[0]); const q = await call("desk_queue"); assert.equal(q.next.id, id); assert.match(q.next.pictures, /poster-style.*DAHe7pNNVgE/s);
+  for (const u of ["https://evil.example/a.jpg", "http://export-download.canva.com/1.jpg", "https://export-download.canva.com.evil.example/1.jpg", "https://export-download.canva.com/1.png"]) assert.ok((await call("desk_save_picture", { url: u })).error, u);
+  const made = []; for (const i of [1, 2, 3]) { const x = await call("desk_save_picture", { url: `https://export-download.canva.com/${i}.jpg?X=1` }); assert.match(x.url, /\/desk\/art\/[\w-]{43}\.jpg$/, JSON.stringify(x)); assert.equal((await hit(x.url.slice(BASE.length))).status, 200); made.push({ kind: "illustration", url: x.url, alt: `Poster number ${i}`, credit: "Illustration by Wocult", source_url: x.url }); } assert.equal(new Set(made.map((m) => m.url)).size, 3);
+  wfDraft(I, "Hurda poster story for testing"); deskItems.get(I).posts = true; deskItems.get(I).fieldData.body = "<p>Body.</p>"; deskItems.get(I).fieldData["post-image"] = { url: made[0].url };
+  const send = (o) => call("desk_send_draft", { id, claim: q.next.claim, collection: "posts", webflow_item_id: I, sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), pictures: made, ...o });
+  assert.match((await send({ pictures: PICS })).error, /photo guide sets another kind of picture for Unwind/); assert.match((await send({ pictures: PICS.map((p) => ({ ...p, kind: "illustration" })) })).error, /Illustrations are our own/); assert.match((await send({ pictures: [...made.slice(0, 2), { ...made[2], url: made[2].url.replace(/.{9}\.jpg$/, "AAAAAAAAA.jpg") }] })).error, /not in the desk's store/);
+  const m = sent.length, ok = await send({}); assert.equal(ok.version, 1, JSON.stringify(ok)); await post(links(sent[m].html, `/picture/${id}/`).find((l) => /\/1\/(ash|divya)\//.test(l)) || links(sent[m].html, `/picture/${id}/`)[1]);
+  assert.match(deskItems.get(I).fieldData.body, /Lead picture: Illustration by Wocult/); assert.ok(!/workers\.dev/.test(deskItems.get(I).fieldData.body));
 });
 await test("desk screen: staff only, links only for the two editors, every story in its place", async () => {
   const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url"), sec = Math.floor(Date.now() / 1000);

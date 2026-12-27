@@ -5,6 +5,7 @@ import { makeArt, slideImages } from "./art.js";
 import { SOURCE_SCHEMA, checkSource, indiaLines, searchMedia, feedTime, blockedInNews, workHeadlines } from "./sources.js";
 import { readPage } from "./sites.js";
 import { notCovered, speed, localFirst, leisure, alike, weights } from "./radar.js";
+import { KINDS, pictureRule, checkKinds } from "./pictures.js";
 import { bufferReady, wocultPage } from "./buffer.js";
 
 const now = () => new Date().toISOString();
@@ -19,7 +20,7 @@ const HOW_INSTAGRAM = "The editors want Instagram posts for this live story, and
 const line = (min, max) => z.string().min(min).max(max);
 const artwork = {
   title: line(8, 80).optional().describe("photo and carousel: the headline on the picture. Say plainly what the news is"),
-  photo_url: z.string().max(1500).optional().describe("photo and carousel: direct https address of a real, licensed photograph, ideally 1600 pixels wide or more"),
+  photo_url: z.string().max(1500).optional().describe("photo and carousel: direct https address of a real, licensed photograph, ideally 1600 pixels wide or more. For a story whose own picture is an illustration or a still life, use that picture or one like it"),
   photo_credit: line(5, 80).optional().describe("photo and carousel: for example Photo: John Smith, Unsplash"),
   photo_focus: z.object({ x: z.number().min(0).max(100), y: z.number().min(0).max(100) }).strict().optional().describe("The point of the photo to keep in view, in per cent from the left and the top"),
   number: line(1, 12).optional().describe("number: for example Rs 5,000 or 23.8%"),
@@ -126,13 +127,14 @@ export function deskTools(env, read, write) {
     await d.log(s.id, "claude", "started").catch(() => {});
     const { results } = await d.q("SELECT at, who, type, text FROM events WHERE story_id = ? AND type IN ('note','comment','draft_sent','desk_note') ORDER BY id", s.id).all();
     const left = await d.q(`SELECT count(*) AS n FROM stories WHERE ${WAITING}`, ago(45)).first();
-    return { next: { id: s.id, claim: t, wanted: { draft_requested: "draft", work_requested: "work on the idea and send a sharper pitch", changes_requested: "revise the draft" }[s.status], section: s.section, kind: s.kind, title: s.title, angle: s.angle, source_name: s.source_name, source_url: s.source_url, story_time: s.story_time, needs_ajay: Boolean(s.legal), chosen_by: PEOPLE[s.chosen_by]?.name, draft_version: s.version, collection: s.collection, webflow_item_id: s.item_id, history: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, type: e.type, text: e.text })) }, still_waiting: left.n };
+    return { next: { id: s.id, claim: t, wanted: { draft_requested: "draft", work_requested: "work on the idea and send a sharper pitch", changes_requested: "revise the draft" }[s.status], section: s.section, kind: s.kind, title: s.title, angle: s.angle, source_name: s.source_name, source_url: s.source_url, story_time: s.story_time, needs_ajay: Boolean(s.legal), chosen_by: PEOPLE[s.chosen_by]?.name, draft_version: s.version, collection: s.collection, webflow_item_id: s.item_id, ...(s.status !== "work_requested" && { pictures: pictureRule(s.section) }), history: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, type: e.type, text: e.text })) }, still_waiting: left.n };
   });
 
   write("desk_send_draft", "Email a draft", "Email a finished draft to the editors. First create or update the story as a DRAFT in Webflow with its picture; the email shows exactly what is saved there. Only an editor's 6-digit code can publish it.", {
     id: z.number().int().positive(), claim, collection: z.enum(["news", "posts"]), webflow_item_id: z.string().regex(/^[a-f0-9]{24}$/),
     sources: z.array(z.object({ name: z.string().min(2).max(200), url: z.string().max(1000) }).strict()).min(1).max(20),
-    pictures: z.array(z.object({ url: z.string().max(1500).describe("Direct https address of the image file, already sized: news 1600 x 900 and under 100 KB; other stories at least 700 x 700 and at most 2400 wide"), alt: z.string().min(5).max(200), credit: z.string().min(5).max(200).describe("For example: Photo by John Smith on Unsplash"), photographer_url: z.string().max(500).optional(), source_url: z.string().max(500).describe("The page the picture and its licence come from") }).strict()).length(3).describe("Three clearly different options, each a real, licensed photograph that fits the story. The first must be the one saved in the Webflow draft"),
+    pictures: z.preprocess(listed, z.array(z.object({ kind: z.enum(KINDS).describe("photo: a real photograph of people, places or events. object: one object on a plain colour. illustration: a poster or soft illustration made with Canva"), url: z.string().max(1500).describe("Direct https address of the image file, already sized: news 1600 x 900 and under 100 KB; other stories at least 700 x 700 and at most 2400 wide"), alt: z.string().min(5).max(200), credit: z.string().min(5).max(200).describe("For example: Photo by John Smith on Unsplash. For a picture made with Canva: Illustration by Wocult"), photographer_url: z.string().max(500).optional(), source_url: z.string().max(500).describe("The page the picture and its licence come from. For a picture made with Canva, the address desk_save_picture returned") }).strict()).length(3)).describe("Three clearly different options, of the kind the photo guide sets for the section: follow the pictures rule desk_queue returned with the story. The first must be the one saved in the Webflow draft"),
+    why_other_pictures: z.string().max(400).default("").describe("Only when the story truly needs another kind of picture than the photo guide sets for its section: the reason, in one plain sentence. The editors see it"),
     headlines: z.preprocess(listed, z.array(z.string().min(15).max(110)).length(3)).describe("Three clearly different headlines for the editors to choose from, each accurate, specific and easy to find in search. The first is your pick and must be exactly the title saved in the Webflow draft"),
     note: z.string().max(1200).default("").describe("What changed, or what the editors should check. Short paragraphs separated by blank lines; each list item on its own line starting with -"), needs_ajay: z.boolean().default(false), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
@@ -140,6 +142,7 @@ export function deskTools(env, read, write) {
     need(!["published", "publishing", "publish_failed", "changing_picture"].includes(s.status), "This story has already gone to publishing, or its picture is being changed right now.");
     held(s, a.claim); await lateNotes(d, s); need(a.sources.every((x) => httpUrl(x.url)), "Source links must be full web addresses.");
     need(new Set(a.pictures.map((x) => x.url)).size === 3, "The three pictures must be different."); need(a.pictures.every((x) => httpUrl(x.source_url) && (!x.photographer_url || httpUrl(x.photographer_url))), "Picture source links must be full web addresses.");
+    checkKinds(s.section, a.pictures, a.why_other_pictures);
     for (const x of a.pictures) await d.checkPicture(x, a.collection);
     const item = await d.wf(`${d.collectionId(a.collection)}/items/${a.webflow_item_id}`), f = item.fieldData || {};
     need(item.isDraft === true && !item.lastPublished, "That Webflow item is live or not a draft. The desk only handles new drafts.");
@@ -148,13 +151,15 @@ export function deskTools(env, read, write) {
     need(new Set(a.headlines.map((x) => x.trim().toLowerCase())).size === 3, "The three headlines must be different."); need(!/[\u2014"]/.test(a.headlines.join(" ")), "Headlines must not have em dashes or straight double quotes.");
     need(f[a.collection === "news" ? "news-image" : "post-image"]?.url, "The Webflow draft has no picture. Add one before sending.");
     const legal = a.needs_ajay || s.legal || legalCheck({ headlines: [f.name, f.standfirst], body: f.body }).blocked ? 1 : 0;
-    const row = await d.q("UPDATE stories SET status='with_editors', title=?, collection=?, item_id=?, hash=?, version=version+1, sources=?, desk_note=?, legal=?, claimed_at=NULL, tries=0, updated_at=? WHERE id=? AND version=? AND status=? AND claimed_at IS ? RETURNING *", f.name, a.collection, a.webflow_item_id, await contentHash(f, a.collection), JSON.stringify(a.sources), a.note, legal, now(), s.id, s.version, s.status, s.claimed_at).first();
+    const row = await d.q("UPDATE stories SET status='with_editors', title=?, collection=?, item_id=?, hash=?, version=version+1, sources=?, desk_note=?, legal=?, claimed_at=NULL, tries=0, updated_at=? WHERE id=? AND version=? AND status=? AND claimed_at IS ? RETURNING *", f.name, a.collection, a.webflow_item_id, await contentHash(f, a.collection), JSON.stringify(a.sources), [a.note, a.why_other_pictures && `Pictures: ${a.why_other_pictures}`].filter(Boolean).join("\n\n"), legal, now(), s.id, s.version, s.status, s.claimed_at).first();
     need(row, "The editors added something while this was being sent. Call desk_queue again.");
     await d.savePictures(s.id, row.version, a.pictures); await d.saveHeadlines(s.id, row.version, a.headlines.map((x) => x.trim()));
     await d.log(s.id, "claude", "draft_sent", `Draft ${row.version}. ${a.note}`);
     const reply = await canReply(), ready = (await d.meta("leads_ready")) === "1";
     return { id: s.id, version: row.version, email: await d.mail(`[Wocult #${s.id} v${row.version}] ${f.name}`, (who) => draftEmail(d, row, f, who, reply, a.pictures, a.headlines, ready), a.only_to ? [a.only_to] : undefined) };
   });
+
+  write("desk_save_picture", "Keep a picture made with Canva", "Save a picture made with Canva so that it can go in a draft. Give the download address that Canva's export-design returned. It returns a lasting address for the Webflow draft and for desk_send_draft.", { url: z.string().max(3000) }, async ({ url }) => { const d = await open(); return d.keepPicture(url); });
 
   write("desk_send_social", "Email LinkedIn or Instagram posts", "Email three LinkedIn or Instagram posts, each with artwork, for a story that is already live. The desk draws the artwork from its fixed template; you supply the words and a photo. Nothing is posted by this tool. Use preview first to see the artwork without sending.", {
     id: z.number().int().positive(), claim, network: z.enum(["linkedin", "instagram"]).optional().describe("Not needed: the desk knows it from the claim"), preview: z.boolean().describe("true draws the artwork and returns the addresses to look at. false emails the editors"),
