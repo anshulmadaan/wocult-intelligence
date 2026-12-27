@@ -1,4 +1,4 @@
-/* The Desk screen: where every email desk story stands. It reads; it never changes or publishes a story. */
+/* The Desk screen: where every email desk story stands. It can drop a draft or bring it back; it never publishes. */
 (function () {
   'use strict';
   const FEED = 'https://wocult-claude.anmadaan.workers.dev/desk/board';
@@ -16,13 +16,20 @@
   const SOCIAL = {'':'Not made yet',requested:'Being made',changes_requested:'Being changed',with_editors:'Ready to post',posting:'Going out',posted:'Posted',post_unsure:'Please check'};
   const chip = (name, state) => `<span class="desk-chip" data-state="${esc(state || 'none')}">${name}: ${esc(SOCIAL[state] || 'Please check')}</span>`;
   const openButton = (s, main) => s.open ? `<a class="btn desk-open${main?' desk-main':''}" href="${esc(s.open)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(s.title)}">Open</a>` : '';
-  const row = (s, line, extra = '', main = false) => `<li class="desk-row"><div class="desk-copy"><h3>${esc(s.title)}</h3><p>${line}</p>${extra}</div>${openButton(s,main)}</li>`;
+  let asked = null;
+  const act = (s, action, label, words) => s.open ? `<button type="button" class="btn" id="desk-${action}-${esc(s.id)}" data-act="${action}" data-id="${esc(s.id)}" data-version="${esc(s.version)}" aria-label="${esc(words || label+' '+s.title)}">${label}</button>` : '';
+  const row = (s, line, extra = '', main = false, buttons = '') => `<li class="desk-row"><div class="desk-copy"><h3>${esc(s.title)}</h3><p>${line}</p>${extra}</div><div class="desk-actions">${buttons}${openButton(s,main)}</div></li>`;
+  // Drop asks once more in the same row, because the other editor is told by email.
+  const draftRow = (s, line, main) => asked === s.id
+    ? row({...s,open:''}, 'Drop this story? It will not be published. You can bring it back later.', '', false, act(s,'keep','Keep it')+act(s,'drop','Yes, drop it'))
+    : row(s, line, '', main, act(s,'ask','Drop'));
   const PARTS = [
-    ['needs','Needs you','No drafts are waiting.', s => row(s, `${esc(s.section)} · Draft ${esc(s.version)} · Since ${esc(when(s.at))}`, '', true)],
-    ['hold','On hold','Nothing is on hold.', s => row(s, `Waiting for <strong>${esc(s.company)}</strong> · ${esc(s.by || 'Someone')} asked ${esc(when(s.at))}`)],
+    ['needs','Needs you','No drafts are waiting.', s => draftRow(s, `${esc(s.section)} · Draft ${esc(s.version)} · Since ${esc(when(s.at))}`, true)],
+    ['hold','On hold','Nothing is on hold.', s => draftRow(s, `Waiting for <strong>${esc(s.company)}</strong> · ${esc(s.by || 'Someone')} asked ${esc(when(s.at))}`)],
     ['writing','Being written','Nothing is being written right now.', s => row(s, `${esc(s.section)} · ${esc(s.doing)} · ${s.by ? 'Asked by '+esc(s.by)+', ' : 'Asked '}${esc(when(s.at))}`)],
     ['published','Published','Nothing has been published yet.', s => row(s, `${esc(s.section)} · ${esc(when(s.at))}${/^https:\/\//.test(s.live || '') ? ` · <a href="${esc(s.live)}" target="_blank" rel="noopener noreferrer">Read it on wocult.com</a>` : ''}`, `<div class="desk-chips">${chip('LinkedIn',s.linkedin)}${chip('Instagram',s.instagram)}</div>`)],
-    ['ideas','Ideas not answered','Every idea has been answered.', s => row(s, `${esc(s.section)} · Sent ${esc(when(s.at))}`)]
+    ['ideas','Ideas not answered','Every idea has been answered.', s => row(s, `${esc(s.section)} · Sent ${esc(when(s.at))}`)],
+    ['dropped','Dropped','Nothing has been dropped.', s => row({...s,open:''}, `${esc(s.section)} · Dropped by ${esc(s.by || 'someone')} ${esc(when(s.at))}`, '', false, act(s,'back','Bring back'))]
   ];
   let teardown;
   window.stopDeskBoard = function () {
@@ -33,7 +40,9 @@
     window.stopDeskBoard();
     if (currentAccessMode !== 'staff' || !isStaffUser(currentUser)) return;
     const uid = currentUser.uid, all = new Set();
-    let active = true, timer, data, asking = false, ideasOpen = false;
+    let active = true, timer, data, asking = false;
+    const opened = new Set();
+    asked = null;
     const allowed = () => active && currentAccessMode === 'staff' && isStaffUser(currentUser) && currentUser.uid === uid;
     root.innerHTML = `<div class="app-overview desk-board"><header class="app-page-header"><div><h1>Desk</h1><p>Where every email desk story stands. Publishing still needs your code.</p></div>
       <button type="button" class="btn" id="desk-refresh">Refresh</button></header><p id="desk-note" role="status">Loading stories...</p><div id="desk-parts"></div></div>`;
@@ -44,9 +53,9 @@
         const list = data[key] || [], shown = all.has(key) ? list : list.slice(0,SHOW);
         const body = list.length ? `<ul>${shown.map(line).join('')}</ul>${list.length > shown.length ? `<button type="button" class="btn desk-more" id="desk-more-${key}" data-more="${key}">Show all ${list.length}</button>` : ''}` : `<p class="desk-empty">${empty}</p>`;
         const heading = `<h2>${title}</h2><span class="desk-count">${list.length}</span>`;
-        return key === 'ideas' ? `<details class="desk-part" id="desk-ideas"${ideasOpen?' open':''}><summary id="desk-ideas-summary">${heading}</summary>${body}</details>` : `<section class="desk-part" data-part="${key}"><header>${heading}</header>${body}</section>`;
+        return key === 'ideas' || key === 'dropped' ? `<details class="desk-part" id="desk-${key}" data-fold="${key}"${opened.has(key)?' open':''}><summary id="desk-${key}-summary">${heading}</summary>${body}</details>` : `<section class="desk-part" data-part="${key}"><header>${heading}</header>${body}</section>`;
       }).join('');
-      parts.querySelector('#desk-ideas').ontoggle = e => { ideasOpen = e.target.open; };
+      parts.querySelectorAll('[data-fold]').forEach(el => { el.ontoggle = () => { opened[el.open ? 'add' : 'delete'](el.dataset.fold); }; });
       if (focus) [...parts.querySelectorAll('a,button,summary')].find(el => el.getAttribute('href') === focus || el.id === focus)?.focus({preventScroll:true});
     }
     async function load() {
@@ -72,8 +81,40 @@
         if (allowed()) timer = setTimeout(() => { if (!document.hidden) load(); },60000);
       }
     }
+    async function send(action, id, version) {
+      if (!allowed()) return;
+      clearTimeout(timer);
+      asking = true;
+      parts.querySelectorAll('[data-act]').forEach(el => { el.disabled = true; });
+      note.textContent = action === 'drop' ? 'Dropping the story...' : 'Bringing it back...';
+      note.className = '';
+      let said = action === 'drop' ? 'The story was dropped. You can bring it back from the Dropped list below.' : 'The story is back on your list.', bad = false;
+      try {
+        const response = await fetch(FEED,{method:'POST',headers:{Authorization:'Bearer '+await currentUser.getIdToken()},body:new URLSearchParams({action,id,version})});
+        const answer = await response.json();
+        if (answer.needs) data = answer;
+        if (!response.ok) { said = answer.error; bad = true; }
+      } catch (_) { said = 'That may not have gone through. Press Refresh to see where the story is.'; bad = true; }
+      asking = false;
+      if (!allowed()) return;
+      asked = null;
+      draw();
+      note.textContent = said;
+      note.className = bad ? 'desk-problem' : '';
+      timer = setTimeout(() => { if (!document.hidden) load(); },60000);
+    }
     const back = () => { if (!document.hidden) load(); };
-    parts.onclick = e => { const more = e.target.closest('[data-more]'); if (more) { all.add(more.dataset.more); draw(); } };
+    parts.onclick = e => { const more = e.target.closest('[data-more]'); if (more) { all.add(more.dataset.more); draw(); }
+      const button = e.target.closest('[data-act]');
+      // The second click of a double-click lands on the new buttons, so it is ignored.
+      if (!button || asking || e.detail > 1) return;
+      const {act:action,id,version} = button.dataset;
+      if (action === 'ask' || action === 'keep') {
+        asked = action === 'ask' ? Number(id) : null;
+        draw();
+        parts.querySelector(action === 'ask' ? '#desk-keep-'+id : '#desk-ask-'+id)?.focus({preventScroll:true});
+      } else send(action,id,version);
+    };
     refresh.onclick = () => { note.textContent = 'Checking...'; load(); };
     document.addEventListener('visibilitychange',back);
     teardown = () => { active = false; clearTimeout(timer); document.removeEventListener('visibilitychange',back); };

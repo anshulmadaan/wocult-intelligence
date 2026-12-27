@@ -17,7 +17,7 @@ const site = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/") return page("<h1>Wocult for Claude</h1><p>This is a private connector.</p>");
-    if (url.pathname === "/desk/board") return board(request, env);
+    if (url.pathname === "/desk/board") { const work = board(request, env); ctx.waitUntil(work.catch(() => {})); return work; }
     if (url.pathname.startsWith("/desk/")) {
       // Finish the work even if the tab is closed or the button is pressed twice.
       const work = deskSite(request, env);

@@ -120,6 +120,23 @@ export function desk(env) {
     const r = await q("DELETE FROM meta WHERE key = ?", `hold:${id}`).run(); if (r.meta.changes) await log(id, who, "off_hold", why); return !!r.meta.changes;
   }
 
+  // Drops a draft that no longer makes sense (Anshul, 27 December 2026). Like a pass, it means not now. The Webflow draft is kept, so it can come back.
+  async function drop(id, version, who) {
+    const s = await story(id), held = await holdOf(id); if (!s) return false;
+    const r = await q("UPDATE stories SET status = 'passed', chosen_by = ?, chosen_at = ?, updated_at = ? WHERE id = ? AND version = ? AND status = 'with_editors'", who, now(), now(), id, version).run(); if (!r.meta.changes) return false;
+    await setMeta(`dropped:${id}`, JSON.stringify({ who, at: now(), version, picked_by: s.chosen_by, picked_at: s.chosen_at, hold: held }));
+    await q("DELETE FROM meta WHERE key = ?", `hold:${id}`).run(); await log(id, who, "dropped"); await tellDrop(s, who, "dropped", "It will not be published. Its draft is kept, and either of you can bring it back from the Desk screen in Wocult Intelligence.");
+    return true;
+  }
+  async function bringBack(id, version, who) {
+    const s = await story(id), was = JSON.parse((await meta(`dropped:${id}`)) || "null"); if (!s || was?.version !== version) return false;
+    const r = await q("UPDATE stories SET status = 'with_editors', chosen_by = ?, chosen_at = ?, updated_at = ? WHERE id = ? AND version = ? AND status = 'passed'", was.picked_by, was.picked_at, now(), id, version).run(); if (!r.meta.changes) return false;
+    if (was.hold) await q("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", `hold:${id}`, JSON.stringify(was.hold)).run();
+    await q("DELETE FROM meta WHERE key = ?", `dropped:${id}`).run(); await log(id, who, "brought_back"); await tellDrop(s, who, "brought back", was.hold ? `It is on hold again, waiting for ${escapeHtml(was.hold.company)}.` : "The draft is as it was, and either of you can work on it.");
+    return true;
+  }
+  const tellDrop = (s, who, what, text) => mail(`${PEOPLE[who].name} has ${what}: ${s.title}`, () => `<p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)}</p><h1>${escapeHtml(s.title)}</h1><p>${PEOPLE[who].name} has ${what} this story. ${text}</p>`, Object.keys(PEOPLE).filter((w) => w !== who)).catch(() => {});
+
   const social = (id, net = "linkedin") => q(`SELECT * FROM ${NETWORKS[net].table} WHERE story_id = ?`, id).first();
   const socialNote = async (id, who, text, net = "linkedin") => { await log(id, who, `${NETWORKS[net].log}_note`, text); await q(`UPDATE ${NETWORKS[net].table} SET updated_at = ? WHERE story_id = ?`, now(), id).run(); };
   // One request per story for each network. A second click changes nothing.
@@ -466,7 +483,7 @@ export function desk(env) {
     if (stale || slow) await wake(5).catch(() => {});
   }
 
-  return { db, q, setMeta, story, hold, holdOf, endHold, social, socialNote, askSocial, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
+  return { db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
 }
 
 export const storyDate = (s) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" }).format(new Date(s.published_at));
@@ -784,6 +801,7 @@ export async function deskSite(request, env) {
     const askBox = `<form method="post"><h2 class="part">Waiting for a company's statement?</h2><p>Use this once you have written to them. The story goes on hold and cannot be published until you hear back or take it off hold.</p><label for="co">Who have you asked?</label><input id="co" name="company" type="text" maxlength="80" required><button style="background:#fff;border:1px solid #6B665F">We have asked, put it on hold</button></form>`;
     const show = (error = "", status = 200) => page(`${whole ? `${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}${whole}<h2 class="part">Change it</h2>` : `<h1>${escapeHtml(s.title)}</h1><p>Draft ${v}</p>`}${now && !whole ? `<img src="${escapeHtml(now.url)}" alt="${escapeHtml(now.alt)}"><p>This picture will be published. To change it, use the buttons in the draft email.</p>` : ""}${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}<form method="post"><label for="t">What should change?</label><textarea id="t" name="comment" maxlength="8000" required></textarea><button>Send changes</button></form>${waiting ? holdBox : `${askBox}<form method="post"><h2 class="part">Publish it</h2>${choices}<label for="c">6-digit code</label><input id="c" name="code" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required>${s.legal ? `<label class="check"><input type="checkbox" name="ajay" value="yes" required> Ajay has cleared this story</label>` : ""}<button>Publish on wocult.com</button></form>`}`, status);
     if (s.status === "published") return page(`<h1>Already live</h1><p><a href="${escapeHtml(s.live_url)}">${escapeHtml(s.title)}</a></p>`);
+    if (s.status === "passed") return page(`<h1>This story was dropped</h1><p>${escapeHtml(s.title)}</p><p>To work on it again, bring it back from the Desk screen in Wocult Intelligence.</p>`);
     if (s.version !== v) return page("<h1>There is a newer draft</h1><p>Please use the newest email for this story.</p>");
     // One person changes a draft at a time. When the new draft is sent, it is open to both again.
     const by = s.status === "changes_requested" ? await d.changer(s.id) : null, typed = String(form?.get("comment") || "").trim();

@@ -30,8 +30,8 @@ test('News Brief submission uses authenticated Worker fetch for Webflow draft cr
   assert.match(createDraft, /collectionName: 'News'/);
 });
 
-test('dashboard version badge is 15.47 for enterprise shell', () => {
-  assert.match(html, /id="app-version">v15\.47<\/small>/);
+test('dashboard version badge is 15.48 for enterprise shell', () => {
+  assert.match(html, /id="app-version">v15\.48<\/small>/);
   assert.doesNotMatch(html, />15\.20<\/div>/);
   assert.doesNotMatch(html, />15\.16<\/div>/);
   assert.doesNotMatch(html, />15\.15<\/div>/);

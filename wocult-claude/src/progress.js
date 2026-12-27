@@ -66,6 +66,7 @@ export async function storyState(d, s, who, { link, names, idea, richText, holdT
   if (s.status === "draft_requested") return at0(1, await working(d, s, "draft", s.claimed_at, at));
   if (s.status === "work_requested") return at0(0, await working(d, s, "work", s.claimed_at, at));
   if (s.status === "changes_requested") return at0(1, await working(d, s, "changes", s.claimed_at, at));
+  if (s.status === "passed" && s.version > 0) return at0(1, box("done", `${s.chosen_by === who ? "You have" : `${other(s.chosen_by)} has`} dropped this story`, "<p>It will not be published. To work on it again, bring it back from the Desk screen in Wocult Intelligence.</p>"));
   if (s.status === "passed") return at0(0, box("done", `${s.chosen_by === who ? "You have" : `${other(s.chosen_by)} has`} passed this idea`, "<p>That means not now. Similar news will still come, and this story may return if something changes.</p>"));
   if (s.status === "pitched") {
     const last = await d.q("SELECT type, text FROM events WHERE story_id = ? AND type IN ('desk_note','pitched_again') ORDER BY id DESC LIMIT 1", s.id).first(), stopped = last?.type === "desk_note";

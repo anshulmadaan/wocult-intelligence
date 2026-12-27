@@ -1,5 +1,5 @@
 // The Desk screen in Wocult Intelligence (Anshul, 27 December 2026): where every desk story stands.
-// It only shows stories and opens their windows. Publishing still needs the 6-digit code on the draft page.
+// It shows stories, opens their windows, and can drop a draft or bring it back. Publishing still needs the 6-digit code on the draft page.
 import { firestore } from "./firestore.js";
 import { PEOPLE, BASE, desk, windowLink } from "./desk.js";
 
@@ -38,35 +38,43 @@ async function signedIn(token, project) {
 const WORK = { draft_requested: "Writing the draft", work_requested: "Reworking the idea", changes_requested: "Making the changes", publishing: "Going live" };
 export async function boardData(env, who) {
   const d = desk(env); await d.setup();
-  const { results } = await d.q(`SELECT s.id, s.section, s.title, s.status, s.version, s.created_at, s.updated_at, s.chosen_by, s.chosen_at, s.live_url, s.published_at, l.status AS linkedin, i.status AS instagram, h.value AS hold,
+  const { results } = await d.q(`SELECT s.id, s.section, s.title, s.status, s.version, s.created_at, s.updated_at, s.chosen_by, s.chosen_at, s.live_url, s.published_at, l.status AS linkedin, i.status AS instagram, h.value AS hold, x.value AS dropped,
     (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'draft_sent') AS drafted,
     (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'comment') AS changed
-    FROM stories s LEFT JOIN social l ON l.story_id = s.id LEFT JOIN instagram i ON i.story_id = s.id LEFT JOIN meta h ON h.key = 'hold:' || s.id WHERE s.status != 'passed' ORDER BY s.id DESC`).all();
-  const name = (k) => PEOPLE[k]?.name || "", out = { needs: [], hold: [], writing: [], published: [], ideas: [] };
+    FROM stories s LEFT JOIN social l ON l.story_id = s.id LEFT JOIN instagram i ON i.story_id = s.id LEFT JOIN meta h ON h.key = 'hold:' || s.id LEFT JOIN meta x ON x.key = 'dropped:' || s.id WHERE s.status != 'passed' OR x.value IS NOT NULL ORDER BY s.id DESC`).all();
+  const name = (k) => PEOPLE[k]?.name || "", out = { needs: [], hold: [], writing: [], published: [], ideas: [], dropped: [] };
   for (const s of results) {
     const row = { id: s.id, section: s.section, title: s.title, ...(who && { open: BASE + await windowLink(d, s.id, who) }) }, hold = s.hold && JSON.parse(s.hold);
-    if (s.status === "published") out.published.push({ ...row, at: s.published_at, live: s.live_url, linkedin: s.linkedin || "", instagram: s.instagram || "" });
+    if (s.status === "passed") { const x = JSON.parse(s.dropped); out.dropped.push({ ...row, version: s.version, by: name(x.who), at: x.at }); }
+    else if (s.status === "published") out.published.push({ ...row, at: s.published_at, live: s.live_url, linkedin: s.linkedin || "", instagram: s.instagram || "" });
     else if (WORK[s.status]) out.writing.push({ ...row, doing: WORK[s.status], by: s.status === "changes_requested" ? "" : name(s.chosen_by), at: (s.status === "changes_requested" ? s.changed : s.status === "publishing" ? s.updated_at : s.chosen_at) || s.updated_at });
-    else if (hold) out.hold.push({ ...row, company: hold.company, by: name(hold.who), at: hold.at });
+    else if (hold) out.hold.push({ ...row, version: s.version, company: hold.company, by: name(hold.who), at: hold.at });
     else if (s.status === "pitched") out.ideas.push({ ...row, at: s.created_at });
     else out.needs.push({ ...row, version: s.version, at: s.drafted || s.updated_at });
   }
   const late = (a, b) => (a.at < b.at ? 1 : -1);
-  for (const k of ["needs", "published", "ideas"]) out[k].sort(late);
+  for (const k of ["needs", "published", "ideas", "dropped"]) out[k].sort(late);
   for (const k of ["hold", "writing"]) out[k].sort((a, b) => late(b, a));
   return { can_open: !!who, ...out };
 }
 
 export async function board(request, env) {
   const headers = { "Access-Control-Allow-Origin": APP, Vary: "Origin", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex" };
-  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...headers, "Access-Control-Allow-Methods": "GET", "Access-Control-Allow-Headers": "Authorization", "Access-Control-Max-Age": "3600" } });
+  if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...headers, "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "Authorization", "Access-Control-Max-Age": "3600" } });
   const say = (data, status = 200) => Response.json(data, { status, headers });
-  if (request.method !== "GET") return say({ error: "Not allowed" }, 405);
+  if (!["GET", "POST"].includes(request.method)) return say({ error: "Not allowed" }, 405);
   try {
     const email = await signedIn((request.headers.get("Authorization") || "").replace(/^Bearer /, ""), env.FIREBASE_PROJECT_ID);
     if (!email) return say({ error: "Please sign in again." }, 401);
     const staff = await firestore(env).get("staff_access", email);
     if (staff?.status !== "active" || !["admin", "staff"].includes(staff.role)) return say({ error: "This screen is for Wocult staff." }, 403);
-    return say(await boardData(env, Object.hasOwn(SIGN_INS, email) ? SIGN_INS[email] : null));
+    const who = Object.hasOwn(SIGN_INS, email) ? SIGN_INS[email] : null;
+    if (request.method === "POST") {
+      if (!who) return say({ error: "Only Anshul and Divya can do this." }, 403);
+      const form = await request.formData().catch(() => null), [id, version] = ["id", "version"].map((k) => Number(form?.get(k))), act = { drop: "drop", back: "bringBack" }[form?.get("action")];
+      if (!act || !Number.isInteger(id) || !Number.isInteger(version)) return say({ error: "That did not work." }, 400);
+      if (!(await desk(env)[act](id, version, who))) return say({ error: "This story has moved on, so nothing was changed.", ...(await boardData(env, who)) }, 409);
+    }
+    return say(await boardData(env, who));
   } catch (e) { console.error("board", e?.message); return say({ error: "The desk could not be read." }, 500); }
 }

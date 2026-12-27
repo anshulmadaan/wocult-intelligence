@@ -464,6 +464,8 @@ body.app-authenticated :is(.app-icon-button,.notification-bell):hover{background
 :root body.app-authenticated .desk-board .btn.desk-main{background:var(--app-accent);border-color:var(--app-accent);color:var(--app-accent-ink)}
 :root body.app-authenticated .desk-board .btn.desk-main:hover{background:var(--app-accent-hover)}
 .desk-board :is(#desk-refresh,.desk-more){min-height:44px}
+.desk-actions{display:flex;flex:none;gap:8px}
+.desk-actions button{min-height:44px}
 .desk-more{margin:14px 20px}
 [data-theme="dark"] .desk-board :is(.desk-copy p,.desk-empty,#desk-note:not(.desk-problem)){color:#c7c5bf}
-@media(max-width:600px){.desk-row{padding:14px 16px;gap:12px;align-items:flex-start}.desk-part>header,.desk-part>summary,.desk-empty{padding-left:16px;padding-right:16px}}
+@media(max-width:600px){.desk-row{padding:14px 16px;gap:12px;flex-direction:column;align-items:stretch}.desk-part>header,.desk-part>summary,.desk-empty{padding-left:16px;padding-right:16px}}
