@@ -5,10 +5,12 @@ import { httpUrl } from "./lib.js";
 export const SOURCE_SCHEMA = [
   "CREATE TABLE IF NOT EXISTS sources (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE, what TEXT, why TEXT, active INTEGER DEFAULT 1, added_at TEXT NOT NULL, checked_at TEXT, ok_at TEXT, fails INTEGER DEFAULT 0, problem TEXT)",
   "CREATE TABLE IF NOT EXISTS source_items (source_id INTEGER NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, published TEXT, found_at TEXT NOT NULL, first INTEGER DEFAULT 0, PRIMARY KEY (source_id, key))",
-  "CREATE INDEX IF NOT EXISTS source_items_found ON source_items (found_at)"
+  "CREATE INDEX IF NOT EXISTS source_items_found ON source_items (found_at)",
+  "CREATE TABLE IF NOT EXISTS source_docs (url TEXT PRIMARY KEY, text TEXT, read_at TEXT NOT NULL, problem TEXT)"
 ];
 const EVERY = 30, NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "-", mdash: "-", rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', hellip: "..." };
-const plain = (v) => String(v || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<[^>]+>/g, " ").replace(/&(#x?[\da-f]+|\w+);/gi, (m, e) => { try { return e[0] === "#" ? String.fromCodePoint(/^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : NAMED[e.toLowerCase()] ?? m; } catch { return " "; } }).replace(/\s+/g, " ").trim().slice(0, 300);
+const entities = (v) => v.replace(/&(#x?[\da-f]+|\w+);/gi, (m, e) => { try { return e[0] === "#" ? String.fromCodePoint(/^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : NAMED[e.toLowerCase()] ?? m; } catch { return " "; } });
+const plain = (v) => entities(String(v || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 300);
 const tidyUrl = (href, base) => { try { const u = new URL(plain(href), base); u.hash = ""; for (const k of [...u.searchParams.keys()]) if (/^utm_/.test(k)) u.searchParams.delete(k); return u.href.slice(0, 900); } catch { return ""; } };
 
 // Routine notices and page furniture that are never a story.
@@ -38,8 +40,10 @@ export function readItems(text, base) {
   return [...out.values()];
 }
 
+const open = (url) => fetch(url, { signal: AbortSignal.timeout(20000), headers: { "User-Agent": "Mozilla/5.0 (compatible; WocultDesk/1.0; +https://www.wocult.com)", Accept: "text/html,application/rss+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-IN,en;q=0.9" } });
+
 export async function fetchItems(url) {
-  const r = await fetch(url, { signal: AbortSignal.timeout(15000), headers: { "User-Agent": "Mozilla/5.0 (compatible; WocultDesk/1.0; +https://www.wocult.com)", Accept: "text/html,application/rss+xml,application/xml;q=0.9,*/*;q=0.8", "Accept-Language": "en-IN,en;q=0.9" } });
+  const r = await open(url);
   if (!r.ok) throw new Error(`The site answered ${r.status}`);
   const text = (await r.text()).slice(0, 1500000), items = readItems(text, r.url || url);
   // Some feeds hold only the last hour or two, so an empty feed is normal. An empty page is not.
@@ -67,3 +71,36 @@ export async function checkSources(db) {
   const { results } = await db.prepare("SELECT * FROM sources WHERE active = 1 AND (checked_at IS NULL OR checked_at < ?) ORDER BY checked_at LIMIT 4").bind(new Date(Date.now() - EVERY * 60000).toISOString()).all();
   await Promise.all(results.map((s) => checkSource(db, s)));
 }
+
+// The words inside each new document. A title can hide the story: the NFAP report on Amazon and Google held the fall at TCS and Infosys.
+// Only documents that our listed sources link to are read, and a refusal is respected.
+const MAX_FILE = 4 * 1024 * 1024, MAX_TEXT = 300000;
+const pageText = (html) => {
+  const body = html.replace(/<(script|style|noscript|svg|nav|header|footer|form|aside)[\s>][\s\S]*?<\/\1>/gi, " ").replace(/<!--[\s\S]*?-->/g, " "), main = body.match(/<(article|main)[\s>][\s\S]*<\/\1>/i)?.[0];
+  return entities((main && main.length > 800 ? main : body).replace(/<\/(p|div|li|h\d|tr|section)>|<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " ")).replace(/[ \t\r]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+};
+async function documentText(env, url) {
+  const r = await open(url); if (!r.ok) throw new Error(`The site answered ${r.status}`);
+  if (Number(r.headers.get("content-length")) > MAX_FILE) throw new Error("The file is too large to read");
+  const type = r.headers.get("content-type") || "", bytes = await r.arrayBuffer(); if (bytes.byteLength > MAX_FILE) throw new Error("The file is too large to read");
+  if (/pdf/i.test(type) || new TextDecoder().decode(bytes.slice(0, 5)) === "%PDF-") {
+    if (!env.AI) throw new Error("PDF reading is not connected");
+    const late = new Promise((_, no) => setTimeout(() => no(new Error("The PDF took too long to read")), 40000));
+    const x = [await Promise.race([env.AI.toMarkdown({ name: "document.pdf", blob: new Blob([bytes], { type: "application/pdf" }) }), late])].flat()[0];
+    if (!x?.data || x.format === "error") throw new Error("The PDF could not be read"); return x.data;
+  }
+  if (type && !/html|text|xml/i.test(type)) throw new Error("Not a page or a PDF");
+  return pageText(new TextDecoder().decode(bytes));
+}
+// Two documents a minute, newest first. Each is tried once.
+export async function readDocuments(db, env) {
+  const { results } = await db.prepare("SELECT DISTINCT i.url FROM source_items i JOIN sources s ON s.id = i.source_id LEFT JOIN source_docs d ON d.url = i.url WHERE i.first = 0 AND s.active = 1 AND d.url IS NULL AND i.found_at > ? ORDER BY i.found_at DESC LIMIT 2").bind(new Date(Date.now() - 4 * 86400000).toISOString()).all();
+  await Promise.all(results.map(async ({ url }) => {
+    const take = await db.prepare("INSERT OR IGNORE INTO source_docs (url, read_at) VALUES (?, ?)").bind(url, new Date().toISOString()).run(); if (!take.meta.changes) return;
+    try { const text = (await documentText(env, url)).slice(0, MAX_TEXT); if (text.length < 200) throw new Error("Little or no text on the page"); await db.prepare("UPDATE source_docs SET text = ? WHERE url = ?").bind(text, url).run(); }
+    catch (e) { await db.prepare("UPDATE source_docs SET problem = ? WHERE url = ?").bind(String(e.message || e).slice(0, 200), url).run(); }
+  }));
+}
+// Lines that name India or a large Indian employer, so a story deep in a report is not missed.
+const INDIA = /\b(India|Indians?|Bengaluru|Bangalore|Mumbai|Delhi|Hyderabad|Pune|Chennai|Gurugram|Gurgaon|Noida|TCS|Tata|Infosys|Wipro|HCL\w*|Tech Mahindra|LTI\w*|LTM|Cognizant|Reliance|Adani|HDFC|ICICI|SBI|Axis Bank|Mahindra|Larsen|Flipkart|Zomato|Swiggy|Paytm|PhonePe)\b/;
+export const indiaLines = (text, most = 6) => { const out = []; for (const x of String(text || "").split(/\n|(?<=[.!?])\s+(?=[A-Z])/)) { const l = x.replace(/\s+/g, " ").trim(), at = l.search(INDIA); if (at < 0 || l.length < 15) continue; const cut = l.length > 280 ? l.slice(Math.max(0, at - 120), at + 160) : l; if (!out.includes(cut)) out.push(cut); if (out.length >= most) break; } return out; };

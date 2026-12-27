@@ -12,6 +12,7 @@
   "d1_databases": [{ "binding": "DESK_DB", "database_name": "wocult-desk", "database_id": "3a7a765d-05b2-4f37-9b47-2a0315fe08df" }],
   "r2_buckets": [{ "binding": "DESK_ART", "bucket_name": "wocult-desk-art" }],
   "browser": { "binding": "BROWSER" },
+  "ai": { "binding": "AI" },
   "services": [{ "binding": "DESK_MAIL", "service": "wocult-news-proxy", "entrypoint": "DeskMail" }],
   "triggers": { "crons": ["* * * * *"] },
   "vars": {
