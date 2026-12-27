@@ -97,6 +97,12 @@ export async function documentText(env, url, get = open) {
     const x = [await Promise.race([env.AI.toMarkdown({ name: "document.pdf", blob: new Blob([bytes], { type: "application/pdf" }) }), late])].flat()[0];
     if (!x?.data || x.format === "error") throw new Error("The PDF could not be read"); return { text: x.data.slice(0, MAX_TEXT), published: null };
   }
+  // Official figures often come as a spreadsheet.
+  const sheet = /\.(xlsx?|csv)$/i.exec(new URL(r.url || url).pathname)?.[1]?.toLowerCase();
+  if (sheet && sheet !== "csv" && env.AI) {
+    const mime = sheet === "xls" ? "application/vnd.ms-excel" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", x = [await env.AI.toMarkdown({ name: `document.${sheet}`, blob: new Blob([bytes], { type: mime }) })].flat()[0];
+    if (!x?.data || x.format === "error") throw new Error("The spreadsheet could not be read"); return { text: x.data.slice(0, MAX_TEXT), published: null };
+  }
   if (type && !/html|text|xml/i.test(type)) throw new Error("Not a page or a PDF");
   const html = new TextDecoder().decode(bytes); return { text: pageText(html).slice(0, MAX_TEXT), published: publishedAt(html) };
 }

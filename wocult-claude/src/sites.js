@@ -44,7 +44,7 @@ export async function readPage(db, env, url, why = "") {
   const host = siteOf(u), t = new Date().toISOString(), s = await rule(db, host);
   if (s?.status !== "allowed") {
     if (!s) await db.prepare("INSERT OR IGNORE INTO sites (host, status, why, sample, asked_at) VALUES (?, 'asked', ?, ?, ?)").bind(host, String(why).slice(0, 160), u.href, t).run();
-    return { read: false, website: host, reason: s?.status === "no" ? "The editors chose not to allow this website." : "Not allowed yet. The editors will be asked in the ideas email." };
+    return { read: false, website: host, reason: s?.status === "no" ? "The editors chose not to allow this website." : "Not allowed yet. The editors will be asked in the ideas email. In a scan, carry on without this page. When you are drafting a story an editor has chosen, open the page with your own web tool (WebFetch) instead: a draft must be checked at its source." };
   }
   try {
     const x = await documentText(env, u.href, () => openAllowed(db, u)); if (x.text.length < 200) throw new Error("Little or no text on the page");
