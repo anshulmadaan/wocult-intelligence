@@ -13,6 +13,8 @@ export const PEOPLE = { ash: { name: "Anshul", email: "ash@wocult.com" }, divya:
 export const SECTIONS = ["News brief", "Affairs (Long View)", "Signals", "Worklife Playbook", "Work Culture", "Unwind", "Legally Yours"];
 export const BASE = "https://wocult-claude.anmadaan.workers.dev";
 const MAX_WRONG = 5;
+// The hours the scheduled scan starts, at 40 minutes past, Indian time. Change them here when the task changes.
+const SCANS = [3, 7, 9, 11, 13, 15, 17, 19, 21, 23];
 const now = () => new Date().toISOString();
 const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const whoIs = (email) => Object.keys(PEOPLE).find((k) => PEOPLE[k].email === email);
@@ -374,8 +376,21 @@ export function desk(env) {
     return { ok: true, handled };
   }
 
+  // Warns both editors once when a scheduled scan has not finished 45 minutes after its start. Times are Indian time, as set on the task.
+  async function checkScan() {
+    const t = Date.now(), day = new Date(t + 330 * 60000).toISOString().slice(0, 10);
+    const slot = SCANS.flatMap((h) => [0, 1].map((back) => Date.parse(`${day}T${String(h).padStart(2, "0")}:40:00+05:30`) - back * 86400000)).filter((x) => x < t - 45 * 60000).sort((a, b) => b - a)[0];
+    if (t - slot > 105 * 60000) return;
+    const from = new Date(slot).toISOString(), done = await meta("scan_done");
+    if ((done && done > from) || (await meta("scan_warned")) === from || (await q("SELECT 1 FROM stories WHERE created_at > ? LIMIT 1", from).first())) return;
+    await setMeta("scan_warned", from);
+    const at = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(slot)), began = ((await meta("scan_seen")) || "") > from;
+    await mail(`Wocult desk: the ${at} scan has not finished`, () => `<h1>The ${at} scan has not finished</h1><p>${began ? "It started and began reading, but it sent no ideas and did not report that it had finished." : "There is no sign that it started reading."}</p><p><b>What to do</b></p><p>Open Claude, go to Scheduled tasks and open Wocult editorial desk. If the latest run is waiting for permission, take a screenshot and send it to Claude in the Wocult project. The next scan runs at its usual time either way.</p>`);
+  }
+
   async function tick() {
     await setup();
+    await checkScan().catch(() => {});
     await checkSources(db).then(() => readDocuments(db, env)).catch(() => {});
     // If a picture change was cut off, reopen the draft. Publishing still checks that it matches.
     await q("UPDATE stories SET status = 'with_editors' WHERE status = 'changing_picture' AND updated_at < ?", ago(5)).run();
@@ -753,12 +768,14 @@ export async function deskSite(request, env) {
     const [, who, sig] = parts;
     if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("sources", who)))) return gone();
     await checkSources(env.DESK_DB).then(() => readDocuments(env.DESK_DB, env)).catch(() => {});
-    const { results } = await d.q("SELECT s.*, (SELECT count(*) FROM source_items i WHERE i.source_id = s.id AND i.first = 0 AND i.found_at > ?) AS fresh, (SELECT title FROM source_items i WHERE i.source_id = s.id AND i.first = 0 ORDER BY found_at DESC LIMIT 1) AS latest FROM sources s WHERE active = 1 ORDER BY name COLLATE NOCASE", ago(60 * 24 * 7)).all();
+    const { results } = await d.q("SELECT s.*, (SELECT count(*) FROM source_items i WHERE i.source_id = s.id AND i.first = 0 AND i.found_at > ?) AS fresh, (SELECT title FROM source_items i WHERE i.source_id = s.id AND i.first = 0 ORDER BY found_at DESC LIMIT 1) AS latest FROM sources s WHERE active = 1 AND kind = 'original' ORDER BY name COLLATE NOCASE", ago(60 * 24 * 7)).all();
     const when = (t) => new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true });
     await d.setup();
     const { results: list } = await d.q("SELECT * FROM sites ORDER BY host").all(), siteRow = async (s) => { const a = s.status === "allowed" ? "no" : "allow"; return `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><b>${escapeHtml(s.host)}</b><br><small style="color:#6B665F">${{ allowed: s.problem ? "Allowed, but the last page could not be read" : "Allowed", no: "Not allowed", asked: "Waiting for your answer" }[s.status]}</small><br><a href="${BASE}/desk/site/${s.host}/${a}/${who}/${await d.sign("site", s.host, a, who)}">${a === "allow" ? "Always allow" : "Stop allowing"}</a></li>`; };
-    const sites = `<h2>Other websites a scan can open</h2><ul style="list-style:none;padding:0">${(await Promise.all(list.map(siteRow))).join("")}</ul>`;
-    const row = (s) => `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><a href="${escapeHtml(s.url)}"><b>${escapeHtml(s.name)}</b></a><br>${escapeHtml(s.what || "")}<br><small style="color:#6B665F">${s.fails > 2 || !s.ok_at ? "Our automatic check cannot read this page, so the scan searches the web for its news." : `Last read ${when(s.ok_at)} · ${s.fresh} new in 7 days${s.latest ? ` · Latest: ${escapeHtml(s.latest)}` : ""}`}</small></li>`;
+    const { results: media } = await d.q("SELECT name, ok_at, fails FROM sources WHERE active = 1 AND kind = 'media' ORDER BY name").all();
+    const feeds = media.length ? `<h2>Media houses</h2><p>We read the news feeds they publish, about every half hour. These give the exact time of each story.</p><ul>${media.map((m) => `<li>${escapeHtml(m.name)}${m.fails > 2 ? " (not working now)" : ""}</li>`).join("")}</ul>` : "";
+    const sites = `${feeds}<h2>Other websites a scan can open</h2><ul style="list-style:none;padding:0">${(await Promise.all(list.map(siteRow))).join("")}</ul>`;
+    const row = (s) => `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><a href="${escapeHtml(s.url)}"><b>${escapeHtml(s.name)}</b></a><br>${escapeHtml(s.what || "")}<br><small style="color:#6B665F">${s.fails > 2 || !s.ok_at ? `Our automatic check cannot read this page, so the scan searches the web for its news.${s.via ? ` Also covered by: ${escapeHtml(s.via)}.` : ""}` : `Last read ${when(s.ok_at)} · ${s.fresh} new in 7 days${s.latest ? ` · Latest: ${escapeHtml(s.latest)}` : ""}`}</small></li>`;
     return page(`<h1>Original sources we watch</h1><p>${results.length} sources. Pages we can read automatically are checked about every half hour. To add or remove one, tell Claude in the Wocult project.</p><ul style="list-style:none;padding:0">${results.map(row).join("")}</ul>${sites}`);
   }
   return gone();

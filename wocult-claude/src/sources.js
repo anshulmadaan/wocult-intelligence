@@ -3,9 +3,10 @@
 import { httpUrl } from "./lib.js";
 
 export const SOURCE_SCHEMA = [
-  "CREATE TABLE IF NOT EXISTS sources (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE, what TEXT, why TEXT, active INTEGER DEFAULT 1, added_at TEXT NOT NULL, checked_at TEXT, ok_at TEXT, fails INTEGER DEFAULT 0, problem TEXT)",
+  "CREATE TABLE IF NOT EXISTS sources (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE, what TEXT, why TEXT, active INTEGER DEFAULT 1, added_at TEXT NOT NULL, checked_at TEXT, ok_at TEXT, fails INTEGER DEFAULT 0, problem TEXT, kind TEXT DEFAULT 'original', via TEXT)",
   "CREATE TABLE IF NOT EXISTS source_items (source_id INTEGER NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, published TEXT, found_at TEXT NOT NULL, first INTEGER DEFAULT 0, PRIMARY KEY (source_id, key))",
   "CREATE INDEX IF NOT EXISTS source_items_found ON source_items (found_at)",
+  "CREATE INDEX IF NOT EXISTS source_items_url ON source_items (url)",
   "CREATE TABLE IF NOT EXISTS source_docs (url TEXT PRIMARY KEY, text TEXT, read_at TEXT NOT NULL, problem TEXT)"
 ];
 const EVERY = 30, NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "-", mdash: "-", rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', hellip: "..." };
@@ -23,8 +24,10 @@ export function readItems(text, base) {
   if (isFeed(text)) {
     for (const m of text.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/gi)) {
       const x = m[0], tag = (t) => x.match(new RegExp(`<${t}[^>]*>([\\s\\S]*?)</${t}>`, "i"))?.[1], at = Date.parse(plain(tag("pubDate") || tag("published") || tag("dc:date") || tag("updated")));
+      // Stock exchange feeds give only the company as the title. The subject is in the description.
+      const head = plain(tag("title")), more = plain(tag("description")), title = /(^|\.)(nseindia|bseindia)\.com$|(^|\.)sec\.gov$/.test(new URL(base).hostname) && more ? `${head}: ${more}`.slice(0, 300) : head;
       const url = tidyUrl(plain(tag("link")) || x.match(/<link[^>]*href="([^"]+)"/i)?.[1] || "", base);
-      add(url, { title: plain(tag("title")), url, published: Number.isNaN(at) ? null : new Date(at).toISOString() });
+      add(url, { title, url, published: Number.isNaN(at) ? null : new Date(at).toISOString() });
       if (out.size >= 100) break;
     }
     return [...out.values()];
@@ -49,7 +52,8 @@ export async function fetchItems(url) {
   const text = (await r.text()).slice(0, 1500000), items = readItems(text, r.url || url);
   // Some feeds hold only the last hour or two, so an empty feed is normal. An empty page is not.
   if (!items.length && !isFeed(text)) throw new Error("No headlines could be read on this page");
-  return items;
+  // An exchange lists every company. Only large employers matter to our readers.
+  return /(^|\.)(nseindia|bseindia)\.com$/.test(new URL(url).hostname) ? items.filter((i) => EMPLOYERS.test(i.title)) : items;
 }
 
 export async function checkSource(db, s) {
@@ -66,11 +70,27 @@ export async function checkSource(db, s) {
   } catch (e) { await db.prepare("UPDATE sources SET fails = fails + 1, problem = ? WHERE id = ?").bind(String(e.message || e).slice(0, 200), s.id).run(); return null; }
 }
 
+const EMPLOYERS = /tata consultancy|\btcs\b|infosys|wipro|hcl tech|tech mahindra|ltimindtree|\bltm\b|reliance|hdfc bank|icici bank|axis bank|kotak mahindra bank|state bank of india|larsen|adani|tata motors|tata steel|mahindra (&|and) mahindra|maruti|bharti airtel|vodafone idea|hindustan unilever|\bitc\b|eternal|swiggy|paytm|one 97|nykaa|persistent systems|coforge|mphasis|bajaj fin/i;
+
+// What the big media houses have run, from the news feeds they publish for other systems to read. Feeds give the exact time.
+export async function searchMedia(db, words, hours) {
+  const terms = words.map((w) => w.trim()).filter(Boolean).slice(0, 5);
+  const { results } = await db.prepare(`SELECT s.name AS outlet, i.title, i.url, i.published, i.found_at FROM source_items i JOIN sources s ON s.id = i.source_id WHERE s.kind = 'media' AND s.active = 1 AND i.found_at > ? ${terms.map(() => "AND i.title LIKE ? ESCAPE '\\'").join(" ")} ORDER BY coalesce(i.published, i.found_at) LIMIT 200`).bind(new Date(Date.now() - hours * 3600000).toISOString(), ...terms.map((t) => `%${t.replace(/[\\%_]/g, "\\$&")}%`)).all();
+  const seen = new Set(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0] }));
+}
+// The time a feed gave for one story.
+export async function feedTime(db, url) {
+  const u = tidyUrl(url, url); if (!u) return null;
+  return (await db.prepare("SELECT i.published FROM source_items i JOIN sources s ON s.id = i.source_id WHERE i.url = ? AND s.kind = 'media' AND i.published IS NOT NULL LIMIT 1").bind(u).first())?.published || null;
+}
+
 // Called every minute. Four pages at a time is enough to read 120 sources every half hour.
 export async function checkSources(db) {
   await db.batch(SOURCE_SCHEMA.map((x) => db.prepare(x)));
   const { results } = await db.prepare("SELECT * FROM sources WHERE active = 1 AND (checked_at IS NULL OR checked_at < ?) ORDER BY checked_at LIMIT 4").bind(new Date(Date.now() - EVERY * 60000).toISOString()).all();
   await Promise.all(results.map((s) => checkSource(db, s)));
+  // Media headlines are kept for 45 days.
+  if (new Date().getUTCMinutes() === 7) await db.prepare("DELETE FROM source_items WHERE found_at < ? AND source_id IN (SELECT id FROM sources WHERE kind != 'original')").bind(new Date(Date.now() - 45 * 86400000).toISOString()).run();
 }
 
 // The words inside each new document. A title can hide the story: the NFAP report on Amazon and Google held the fall at TCS and Infosys.
@@ -108,7 +128,7 @@ export async function documentText(env, url, get = open) {
 }
 // Two documents a minute, newest first. Each is tried once.
 export async function readDocuments(db, env) {
-  const { results } = await db.prepare("SELECT DISTINCT i.url FROM source_items i JOIN sources s ON s.id = i.source_id LEFT JOIN source_docs d ON d.url = i.url WHERE i.first = 0 AND s.active = 1 AND d.url IS NULL AND i.found_at > ? ORDER BY i.found_at DESC LIMIT 2").bind(new Date(Date.now() - 4 * 86400000).toISOString()).all();
+  const { results } = await db.prepare("SELECT DISTINCT i.url FROM source_items i JOIN sources s ON s.id = i.source_id LEFT JOIN source_docs d ON d.url = i.url WHERE i.first = 0 AND s.active = 1 AND s.kind = 'original' AND d.url IS NULL AND i.found_at > ? ORDER BY i.found_at DESC LIMIT 2").bind(new Date(Date.now() - 4 * 86400000).toISOString()).all();
   await Promise.all(results.map(async ({ url }) => {
     const take = await db.prepare("INSERT OR IGNORE INTO source_docs (url, read_at) VALUES (?, ?)").bind(url, new Date().toISOString()).run(); if (!take.meta.changes) return;
     try { const { text } = await documentText(env, url); if (text.length < 200) throw new Error("Little or no text on the page"); await db.prepare("UPDATE source_docs SET text = ? WHERE url = ?").bind(text, url).run(); }
