@@ -40,11 +40,12 @@ export function sameCompany(items, hours = 12) {
 }
 export const companyIn = (title) => title.match(COMPANY)?.[1].toLowerCase() || null;
 
+import { fromShelf } from "./shelf.js";
 export const RADAR_SCHEMA = ["CREATE TABLE IF NOT EXISTS radar (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, title TEXT NOT NULL, urls TEXT, first_at TEXT, second_at TEXT, at TEXT NOT NULL, story_id INTEGER, who TEXT)"];
 
 const HOUR = 3600000, ago = (h) => new Date(Date.now() - h * HOUR).toISOString();
 export async function mediaItems(db, hours) {
-  const { results } = await db.prepare("SELECT s.name AS outlet, i.title, i.url, coalesce(i.published, i.found_at) AS at, i.found_at FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 WHERE s.kind = 'media' AND s.active = 1 AND coalesce(i.published, i.found_at) > ?1 ORDER BY at DESC LIMIT 12000").bind(ago(hours)).all(); results.reverse();
+  const since = ago(hours), results = (await fromShelf(db, ["media"], since)).filter((r) => r.at > since).sort((a, b) => a.at.localeCompare(b.at)).slice(-12000);
   const seen = new Set(); return results.filter((r) => r.at < new Date(Date.now() + HOUR).toISOString() && !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0].replace(/ Profit$/, "") }));
 }
 // Stories we have already sent, so nobody hears about one twice.
@@ -90,7 +91,7 @@ export async function speed(db, days = 7) {
 const POLITICS = /\bBJP\b|\bCongress\b|\bAAP\b|\bTMC\b|\bBRS\b|\bDMK\b|\bAIADMK\b|\bMLAs?\b|\bMPs?\b|\bpolls?\b|elections?|by-?poll|\bCM\b|chief minister|governor|opposition|arrest|\bheld\b|accused|\bFIR\b|\bcops?\b|police|\bjail|assault|\bmolest|drug|smuggl|accident|crash|drown|\bdie[ds]?\b|\bbody\b|injured|gang|robber|theft|loot|\bGold (rate|price)|ransom|scam|lottery|result(s)? (today|live)|match\b|trophy/i;
 const LIFE = /metro|\bbus(es)?\b|traffic|commut|flyover|parking|airport|flight|train|rail|\broads?\b|toll|\bcabs?\b|\bauto(s|rickshaw)?\b|festival|\bfest\b|fair\b|\bmela\b|exhibition|concert|theatre|museum|heritage|\btrek|beach|\bpark\b|lake|\bfood\b|restaurant|cafe|street food|book|library|weekend|tourism|tourist|school|college|fees|hospital|health|clinic|dengue|air quality|\bAQI\b|pollution|water|power cut|electricity|\brent|housing|flats?\b|property tax|\bjobs?\b|hiring|salar|staff|employees|workers|\bIT\b|tech park|startup|co-?working|women|creche|night shift|wage|pension|heatwave|cold wave|rain|new year/i;
 export async function localFirst(db, hours = 40) {
-  const since = ago(hours), { results } = await db.prepare("SELECT s.name AS outlet, i.title, i.url, i.published, coalesce(i.published, i.found_at) AS at FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 WHERE s.kind = 'local' AND s.active = 1 AND (i.published IS NOT NULL OR i.first = 0) AND coalesce(i.published, i.found_at) > ?1 ORDER BY at DESC LIMIT 4000").bind(since).all();
+  const since = ago(hours), results = (await fromShelf(db, ["local"], since)).filter((r) => (r.published || !r.first) && r.at > since).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 4000);
   const national = await mediaItems(db, 96), seen = new Set(), mine = notPassed(await ours(db)), fresh = results.filter((r) => !seen.has(r.url) && seen.add(r.url) && !OTHER.test(r.title) && !POLITICS.test(r.title) && (LIFE.test(r.title) || WORK.test(r.title) || /[^\x00-\x7F]{8}/.test(r.title)));
   const each = new Map(), idf = weights([...national, ...fresh].map((i) => i.title)), where = new Map();
   national.forEach((i, n) => words(i.title).forEach((w) => where.set(w, [...(where.get(w) || []), n])));
@@ -99,6 +100,6 @@ export async function localFirst(db, hours = 40) {
 // Health tips and celebrity fitness fill the lifestyle feeds and are not Unwind stories.
 const BODY = /protein|workout|squat|plank|calf raise|kidney|heart|gut health|menopause|painful|fitness|diet\b|skin|weight loss|blood sugar|sleep target|parenting|symptom/i;
 export async function leisure(db, days = 10) {
-  const { results } = await db.prepare("SELECT s.name AS outlet, i.title, i.url, i.published FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 WHERE s.kind = 'unwind' AND s.active = 1 AND (i.published IS NOT NULL OR i.first = 0) AND coalesce(i.published, i.found_at) > ?1 ORDER BY coalesce(i.published, i.found_at) DESC LIMIT 400").bind(ago(days * 24)).all();
+  const since = ago(days * 24), results = (await fromShelf(db, ["unwind"], since)).filter((r) => (r.published || !r.first) && r.at > since).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 400);
   const seen = new Set(), each = new Map(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url) && !OTHER.test(r.title.replace(/wedding/i, "")) && !POLITICS.test(r.title) && !BODY.test(r.title)).filter((r) => { const n = (each.get(r.outlet) || 0) + 1; each.set(r.outlet, n); return n <= 14; }).slice(0, 130).map((r) => ({ ...r, outlet: r.outlet.replace(/^Unwind: /, "") }));
 }

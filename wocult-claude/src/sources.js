@@ -1,6 +1,7 @@
 // Original sources: the ministries, regulators, courts, researchers and companies that news comes from.
 // Plain code reads each page about every half hour and notes anything new. Claude is not involved.
 import { httpUrl } from "./lib.js";
+import { SHELF_SCHEMA, KEEP_DAYS, fromShelf, putOnShelf, fillShelf, tidyShelf } from "./shelf.js";
 
 export const SOURCE_SCHEMA = [
   "CREATE TABLE IF NOT EXISTS sources (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL UNIQUE, what TEXT, why TEXT, active INTEGER DEFAULT 1, added_at TEXT NOT NULL, checked_at TEXT, ok_at TEXT, fails INTEGER DEFAULT 0, problem TEXT, kind TEXT DEFAULT 'original', via TEXT)",
@@ -9,7 +10,8 @@ export const SOURCE_SCHEMA = [
   // Every search by time starts from the sources it needs, so it never reads old headlines (27 December 2026: re-reading them used up the free daily limit).
   "CREATE INDEX IF NOT EXISTS source_items_recent ON source_items (source_id, found_at)",
   "CREATE INDEX IF NOT EXISTS source_items_url ON source_items (url)",
-  "CREATE TABLE IF NOT EXISTS source_docs (url TEXT PRIMARY KEY, text TEXT, read_at TEXT NOT NULL, problem TEXT)"
+  "CREATE TABLE IF NOT EXISTS source_docs (url TEXT PRIMARY KEY, text TEXT, read_at TEXT NOT NULL, problem TEXT)",
+  ...SHELF_SCHEMA
 ];
 const EVERY = 30, MEDIA_EVERY = 10, NAMED = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", ndash: "-", mdash: "-", rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', hellip: "..." };
 const entities = (v) => v.replace(/&(#x?[\da-f]+|\w+);/gi, (m, e) => { try { return e[0] === "#" ? String.fromCodePoint(/^#x/i.test(e) ? parseInt(e.slice(2), 16) : Number(e.slice(1))) : NAMED[e.toLowerCase()] ?? m; } catch { return " "; } });
@@ -67,7 +69,8 @@ export async function checkSource(db, s) {
   try {
     const items = await fetchItems(s.url), first = s.ok_at ? 0 : 1;
     // Everything on the page at the first visit is old news, so it is kept but not reported.
-    if (items.length) await db.batch(items.map((i) => db.prepare("INSERT OR IGNORE INTO source_items (source_id, key, title, url, published, found_at, first) VALUES (?,?,?,?,?,?,?)").bind(s.id, i.key.slice(0, 900), i.title, i.url, i.published, t, first)));
+    const saved = items.length ? await db.batch(items.map((i) => db.prepare("INSERT OR IGNORE INTO source_items (source_id, key, title, url, published, found_at, first) VALUES (?,?,?,?,?,?,?)").bind(s.id, i.key.slice(0, 900), i.title, i.url, i.published, t, first))) : [];
+    items.fresh = items.filter((_, n) => saved[n].meta.changes).map((i) => ({ outlet: s.name, title: i.title, url: i.url, published: i.published, found_at: t, first }));
     await db.prepare("UPDATE sources SET ok_at = ?, fails = 0, problem = NULL WHERE id = ?").bind(t, s.id).run();
     return items;
   } catch (e) { await db.prepare("UPDATE sources SET fails = fails + 1, problem = ? WHERE id = ?").bind(String(e.message || e).slice(0, 200), s.id).run(); return null; }
@@ -78,7 +81,8 @@ const EMPLOYERS = /tata consultancy|\btcs\b|infosys|wipro|hcl tech|tech mahindra
 // What the big media houses have run, from the news feeds they publish for other systems to read. Feeds give the exact time.
 export async function searchMedia(db, words, hours) {
   const terms = words.map((w) => w.trim()).filter(Boolean).slice(0, 5);
-  const { results } = await db.prepare(`SELECT s.name AS outlet, i.title, i.url, i.published, i.found_at FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 WHERE s.kind IN ('media','local','unwind') AND s.active = 1 ${terms.map((_, n) => `AND i.title LIKE ?${n + 2} ESCAPE '\\'`).join(" ")} ORDER BY coalesce(i.published, i.found_at) LIMIT 200`).bind(new Date(Date.now() - hours * 3600000).toISOString(), ...terms.map((t) => `%${t.replace(/[\\%_]/g, "\\$&")}%`)).all();
+  const found = await fromShelf(db, ["media", "local", "unwind"], new Date(Date.now() - hours * 3600000).toISOString(), { words: terms });
+  const results = found.sort((a, b) => a.at.localeCompare(b.at)).slice(-200);
   const seen = new Set(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0] }));
 }
 // Sources that refuse our reader are followed through the media feeds instead, by the words their news always carries.
@@ -90,7 +94,7 @@ const WATCH = [
 ];
 const WORK = /\blayoffs?\b|laid off|job cuts?|\bhiring\b|\bhires?\b|\bjobs?\b|jobseekers?|\bsalar(y|ies)\b|pay (hike|cut|rise)|\bappraisals?\b|increments?|\bwages?\b|employees?|\bstaff\b|workforce|workplace|work from home|\bWFH\b|return to office|office days|hybrid work|notice period|resign|\bquit(s|ting)?\b|\bgratuity\b|provident fund|\bEPFO?\b|labou?r code|maternity|paternity|\bPOSH\b|harassment|moonlight|\bH-?1B\b|offshor|\bGCCs?\b|\bTCS\b|\bInfosys\b|\bWipro\b|HCLTech|Cognizant|Accenture|\bIT (firms?|companies|sector|services)\b|burnout|working hours|70-hour|four-day|freshers?|campus placement|\btechies?\b|professionals?\b|\bcareers?\b|\bHR\b|\bboss\b/i;
 async function recentMedia(db, hours, limit = 6000) {
-  const from = new Date(Date.now() - hours * 3600000).toISOString(), { results } = await db.prepare("SELECT s.name AS outlet, i.title, i.url, i.published FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 WHERE s.kind = 'media' AND s.active = 1 AND coalesce(i.published, i.found_at) > ?1 ORDER BY coalesce(i.published, i.found_at) DESC LIMIT ?2").bind(from, limit).all();
+  const from = new Date(Date.now() - hours * 3600000).toISOString(), results = (await fromShelf(db, ["media"], from, { enough: limit })).filter((r) => r.at > from).sort((a, b) => b.at.localeCompare(a.at)).slice(0, limit);
   const seen = new Set(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0] }));
 }
 export async function blockedInNews(db, blocked, hours) {
@@ -110,9 +114,12 @@ export async function feedTime(db, url) {
 export async function checkSources(db) {
   await db.batch(SOURCE_SCHEMA.map((x) => db.prepare(x)));
   const { results } = await db.prepare("SELECT * FROM sources WHERE active = 1 AND (checked_at IS NULL OR checked_at < CASE kind WHEN 'media' THEN ? WHEN 'local' THEN ? WHEN 'unwind' THEN ? ELSE ? END) ORDER BY checked_at LIMIT 8").bind(new Date(Date.now() - MEDIA_EVERY * 60000).toISOString(), new Date(Date.now() - 45 * 60000).toISOString(), new Date(Date.now() - 360 * 60000).toISOString(), new Date(Date.now() - EVERY * 60000).toISOString()).all();
-  await Promise.all(results.map((s) => checkSource(db, s)));
+  await fillShelf(db);
+  const read = await Promise.all(results.map((s) => checkSource(db, s)));
+  for (const kind of ["media", "local", "unwind"]) { const fresh = results.flatMap((s, n) => (s.kind === kind ? read[n]?.fresh || [] : [])); if (fresh.length) await putOnShelf(db, kind, fresh); }
   // Media headlines are kept for 45 days.
-  if (new Date().getUTCMinutes() === 7) await db.prepare("DELETE FROM source_items WHERE found_at < ? AND source_id IN (SELECT id FROM sources WHERE kind != 'original')").bind(new Date(Date.now() - 45 * 86400000).toISOString()).run();
+  if (new Date().getUTCMinutes() === 7) await db.prepare("DELETE FROM source_items WHERE found_at < ? AND source_id IN (SELECT id FROM sources WHERE kind != 'original')").bind(new Date(Date.now() - KEEP_DAYS * 86400000).toISOString()).run();
+  if (new Date().getUTCMinutes() === 8) await tidyShelf(db);
 }
 
 // The words inside each new document. A title can hide the story: the NFAP report on Amazon and Google held the fall at TCS and Infosys.
