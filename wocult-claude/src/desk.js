@@ -1,6 +1,7 @@
 // The editorial desk: ideas and drafts go out by email, and the two editors decide.
 // Claude's tools can pitch, draft and revise. They cannot publish. Publishing happens only in
 // publish() below, after an editor gives the 6-digit code, and only for the exact version they saw.
+import { reelForm, reelScript, readBrief } from "./reels.js";
 import { ToolError, need, hmac, sameSecret, escapeHtml, words, legalCheck } from "./lib.js";
 import { serveArt, makeArt, slideImages } from "./art.js";
 import { SPOTS, usual, place, canPick, offered } from "./places.js";
@@ -27,6 +28,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS social (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS instagram (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS reels (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS events_story ON events (story_id, type, at)",
   "CREATE INDEX IF NOT EXISTS stories_status ON stories (status, updated_at)",
   ...SITE_SCHEMA, ...RADAR_SCHEMA
@@ -38,7 +40,8 @@ const WAITING = `((status IN ('draft_requested','work_requested','changes_reques
 // ask and post are the first part of the button addresses. Links in old emails use them, so they never change.
 export const NETWORKS = {
   linkedin: { table: "social", log: "social", name: "LinkedIn", one: "Angle", ask: "social", post: "post", place: "Wocult's LinkedIn page" },
-  instagram: { table: "instagram", log: "insta", name: "Instagram", one: "Option", ask: "instagram", post: "instapost", place: "Wocult's Instagram" }
+  instagram: { table: "instagram", log: "insta", name: "Instagram", one: "Option", ask: "instagram", post: "instapost", place: "Wocult's Instagram" },
+  reel: { table: "reels", log: "reel", name: "Reel", one: "Reel", ask: "reel", post: "reelview", place: "Wocult's Instagram" }
 };
 const SOCIAL_WAITING = `(status IN ('requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?) AND tries < 4)`;
 
@@ -148,6 +151,15 @@ export function desk(env) {
     if (!r.meta.changes) return { changed: false, row: await social(id, net) };
     await log(id, who, `${NETWORKS[net].log}_requested`);
     return { changed: true, started: await wake().catch(() => "failed") };
+  }
+  // A reel starts with the editor's brief, kept in the story's history.
+  const reelBrief = async (id) => JSON.parse((await q("SELECT text FROM events WHERE story_id = ? AND type = 'reel_requested' ORDER BY id DESC LIMIT 1", id).first())?.text || "null");
+  async function askReel(id, who, brief) {
+    const r = await q("INSERT INTO reels (story_id, status, asked_by, updated_at) SELECT id, 'requested', ?, ? FROM stories WHERE id = ? AND status = 'published' ON CONFLICT(story_id) DO NOTHING", who, now(), id).run();
+    if (!r.meta.changes) return false;
+    await log(id, who, "reel_requested", JSON.stringify(brief));
+    await wake().catch(() => {});
+    return true;
   }
   async function changeSocial(id, version, who, text, net = "linkedin") {
     const r = await q(`UPDATE ${NETWORKS[net].table} SET status = 'changes_requested', claimed_at = NULL, tries = 0, updated_at = ? WHERE story_id = ? AND version = ? AND status IN ('with_editors','changes_requested')`, now(), id, version).run();
@@ -324,7 +336,7 @@ export function desk(env) {
   }
 
   // Says a story is live and offers one button for socials: LinkedIn first, then the same post for Instagram.
-  const sendLive = (s, by, problem, people, net) => mail(problem ? `${NETWORKS[net || "linkedin"].name} posts not made yet: ${s.title}` : `Live: ${s.title}`, async (who) => `<h1>${escapeHtml(s.title)}</h1>${problem ? richText(problem) : ""}<p>${by ? `${escapeHtml(PEOPLE[by].name)} approved this and it is now live.` : "This story is live."}</p>${s.placed ? `<p><b>Where it is:</b></p><ul>${s.placed.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${button(s.live_url, "Read it on wocult.com")}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Share it</h2><p>One click, and three LinkedIn posts come to you by email with their artwork, usually within 10 minutes. Once you post one, you can get the same post for Instagram. Nothing goes on LinkedIn without your code.</p>${net === "instagram" ? button(`${BASE}/desk/instagram/${s.id}/${who}/${await sign("instagram", s.id, who)}`, "Try Instagram again", true) : button(`${BASE}/desk/social/${s.id}/${who}/${await sign("social", s.id, who)}`, "Work on socials", true)}${button(`${BASE}/desk/story/${s.id}/${who}/${await sign("status", s.id, who)}`, "Open the story window")}</div>`, people);
+  const sendLive = (s, by, problem, people, net) => mail(problem ? `${NETWORKS[net || "linkedin"].name} ${net === "reel" ? "script" : "posts"} not made yet: ${s.title}` : `Live: ${s.title}`, async (who) => `<h1>${escapeHtml(s.title)}</h1>${problem ? richText(problem) : ""}<p>${by ? `${escapeHtml(PEOPLE[by].name)} approved this and it is now live.` : "This story is live."}</p>${s.placed ? `<p><b>Where it is:</b></p><ul>${s.placed.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${button(s.live_url, "Read it on wocult.com")}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Share it</h2><p>One click, and three LinkedIn posts come to you by email with their artwork, usually within 10 minutes. Once you post one, you can get the same post for Instagram. Nothing goes on LinkedIn without your code.</p>${net === "reel" ? button(`${BASE}/desk/reel/${s.id}/${who}/${await sign("reel", s.id, who)}`, "Change the reel brief", true) : net === "instagram" ? button(`${BASE}/desk/instagram/${s.id}/${who}/${await sign("instagram", s.id, who)}`, "Try Instagram again", true) : button(`${BASE}/desk/social/${s.id}/${who}/${await sign("social", s.id, who)}`, "Work on socials", true)}${button(`${BASE}/desk/story/${s.id}/${who}/${await sign("status", s.id, who)}`, "Open the story window")}</div>`, people);
 
   // Sends a live email that is due, once. If any copy fails, that person's copy is tried again a minute later, for up to an hour.
   async function sendDue(id) {
@@ -488,7 +500,7 @@ export function desk(env) {
     if (stale || slow) await wake(5).catch(() => {});
   }
 
-  return { keepPicture: (url) => keepPicture(env, url), db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
+  return { keepPicture: (url) => keepPicture(env, url), db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, askReel, reelBrief, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
 }
 
 export const storyDate = (s) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" }).format(new Date(s.published_at));
@@ -611,6 +623,7 @@ export const postText = (p, net = "linkedin") => (net === "instagram" ? `${p.hea
 const firstComment = (s) => `Full story: ${s.live_url}`;
 const artUrl = (key, name) => `${BASE}/desk/art/${key}${name ? `/${name}` : ""}`;
 const kind = (p, net) => (net === "instagram" ? (p.format === "carousel" ? `Carousel of ${p.slides} images` : "One image") : p.format === "carousel" ? `Carousel (PDF), ${p.slides} slides` : "Single image");
+export const reelEmail = async (d, s, r, who) => `<p class="m">#${s.id} · ${escapeHtml(s.section)} · Reel</p><h1>${escapeHtml(r.title)}</h1><p>The script for your reel is ready: ${r.scenes.length} scenes. Read it in the story window, and ask for changes there.</p>${button(BASE + await windowLink(d, s.id, who), "Read the script", true)}${r.note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Please read first</b></p>${richText(r.note)}</div>` : ""}`;
 export async function socialEmail(d, s, version, posts, note, who, net = "linkedin") {
   const { name, one, post } = NETWORKS[net], insta = net === "instagram";
   let html = `<p class="m">#${s.id} · ${escapeHtml(s.section)} · ${name}${version > 1 ? ` · Version ${version}` : ""}</p><h1>${escapeHtml(s.title)}</h1><p>${insta ? "Choose one image or a carousel. <b>Open the one you like on your phone</b>, because music can be added only in the Instagram app." : "Three angles, each with its own artwork. Open the one you like to post it."}</p>${button(BASE + await windowLink(d, s.id, who), "See them all in the story window")}${note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(note)}</div>` : ""}`;
@@ -675,7 +688,7 @@ const NEXT = {
   instagram: "The Instagram options, one image or a carousel, come to you and the other editor by email, usually within 10 minutes. Open the one you like on your phone. From there you save the pictures, add music in Instagram and share the post yourself."
 };
 // Browsers let a page close its own tab only in some cases, so the button also says it is safe to close.
-const CLOSE = `document.getElementById("close").onclick=()=>{window.close();setTimeout(()=>{document.getElementById("closed").textContent="All done. You can close this tab."},200)}`;
+const CLOSE = `{const r=document.getElementById("reel"),b=document.getElementById("brief");if(r)r.onclick=()=>{b.hidden=!b.hidden;r.setAttribute("aria-expanded",!b.hidden);if(!b.hidden)document.getElementById("story").focus()}}document.getElementById("close").onclick=()=>{window.close();setTimeout(()=>{document.getElementById("closed").textContent="All done. You can close this tab."},200)}`;
 const nonce = () => crypto.randomUUID().replace(/-/g, "");
 function page(body, status = 200, script = "") {
   const n = nonce();
@@ -718,6 +731,30 @@ export async function deskSite(request, env) {
     return Response.json(form ? await windowNote(d, env, s, who, form.get("note")) : await stateFor(d, s, who), { headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex" } });
   }
   if (parts[0] === "art" && [2, 3].includes(parts.length)) return serveArt(env, parts[1], parts[2]);
+  // A reel: the brief first, then the script to read and change.
+  if (parts[0] === "reel" && parts.length === 4) {
+    const [, id, who, sig] = parts;
+    if (!/^\d+$/.test(id) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("reel", Number(id), who)))) return gone();
+    const s = await d.story(Number(id)); if (!s || s.status !== "published") return gone();
+    await d.setup();
+    const row = await d.social(s.id, "reel");
+    if (!form) return row ? alone ? carryOn(s.id, who) : page("<h1>The reel is already being worked on</h1><p>You will find it in the story window.</p>") : page(`<h1>Make a reel from this story</h1><p>${escapeHtml(s.title)}</p>${reelForm("", await d.reelBrief(s.id) || {})}`);
+    const brief = readBrief(form, String(env.DESK_CODE || "").trim());
+    if (brief.story.length < 15) return page(`<h1>Please say a little more</h1><p>Tell us where the reel should start and the points it should make.</p>${reelForm("", brief)}`);
+    const made = await d.askReel(s.id, who, brief);
+    if (request.headers.get("Sec-Fetch-Dest") !== "iframe") return storyWindow(d, s, who);
+    return page(made ? `<h1>We have your brief</h1><p>${escapeHtml(s.title)}</p><p>We check the facts and write the reel scene by scene. It opens here when it is ready.</p>` : `<h1>A reel is already being written</h1><p>This brief was not sent, because ${escapeHtml(PEOPLE[row?.asked_by]?.name || "someone")} has already asked for a reel from this story. You can ask for changes when the script opens here.</p><textarea readonly>${escapeHtml(brief.story)}</textarea>`);
+  }
+  if (parts[0] === "reelview" && parts.length === 6) {
+    const [, id, version, n, who, sig] = parts;
+    if (![id, version, n].every((x) => /^\d+$/.test(x)) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("reelview", Number(id), Number(version), Number(n), who)))) return gone();
+    const s = await d.story(Number(id)), row = s && await d.social(s.id, "reel"), r = JSON.parse(row?.posts || "[]")[0]; if (!r) return gone();
+    if (alone && !form) return carryOn(s.id, who);
+    if (row.version !== Number(version)) return page("<h1>There is a newer script</h1><p>Please open the story window for the latest one.</p>");
+    const text = String(form?.get("comment") || "").trim().slice(0, 5000);
+    if (text) return (await d.changeSocial(s.id, row.version, who, text, "reel")) ? alone ? carryOn(s.id, who) : page("<h1>We have your changes</h1><p>We are changing the script now. The new one opens here.</p>") : page("<h1>This has moved on</h1><p>Please open the story window for the latest script.</p>");
+    return page(`<h1>${escapeHtml(r.title)}</h1>${r.note ? `<div style="background:#FFF6DC;border:1px solid #E3C766;border-radius:4px;padding:4px 16px 14px"><p><b>Please read first</b></p>${richText(r.note)}</div>` : ""}${reelScript(r)}<button type="button" id="copy">Copy the caption</button><form method="post" style="border-top:1px solid #CFC7BA;margin-top:32px"><label for="t">Want something changed?</label><textarea id="t" name="comment" maxlength="5000" required></textarea><button>Send changes</button></form><h2 class="part">Making the video</h2><p>The desk cannot make the video by itself yet. When the script is right, open Claude in the Wocult project and say: <b>Make the reel for story #${s.id}</b>.</p>`, 200, "document.getElementById('copy').onclick=async(e)=>{const t=document.getElementById('caption');try{await navigator.clipboard.writeText(t.value)}catch{t.select();document.execCommand('copy')}e.target.textContent='Copied'}");
+  }
   const net = Object.keys(NETWORKS).find((k) => [NETWORKS[k].ask, NETWORKS[k].post].includes(parts[0])), { name, one, ask, post: postPath } = NETWORKS[net] || {};
   if (net && parts[0] === ask && parts.length === 4) {
     const [, id, who, sig] = parts;
@@ -753,7 +790,8 @@ export async function deskSite(request, env) {
       if (x.ok) return new Response(null, { status: 303, headers: { Location: `${BASE}/desk/instapost/${s.id}/${x.version}/${x.n}/${who}/${await d.sign("instapost", s.id, x.version, x.n, who)}`, "Cache-Control": "no-store" } });
       return page(x.status === "posted" ? `<h1>${escapeHtml(PEOPLE[x.who]?.name || "Someone")} has already posted this story on Instagram</h1><p>${escapeHtml(s.title)}</p><p>Nothing else is needed. You can close this tab.</p>` : x.status ? `<h1>Instagram posts are already being made</h1><p>${escapeHtml(s.title)}</p><p>They were asked for earlier and will come to both of you by email. You can close this tab.</p>` : `<h1>The Instagram version is not ready</h1><p>${escapeHtml(x.reason || "Something went wrong.")}</p><form method="post"><input type="hidden" name="instagram" value="yes"><button>Try again</button></form>`);
     }
-    const instagramChoice = `<div style="border-top:1px solid #CFC7BA;margin-top:28px;padding-top:4px"><h2 class="part">Do you want it for Instagram too?</h2><p>You get the same post with the pictures and caption ready to use. This can take up to half a minute.</p><form method="post"><input type="hidden" name="instagram" value="yes"><button>Download for Instagram</button> <button type="button" id="close" style="background:#fff;border:1px solid #6B665F;margin-left:8px">Close</button></form><p id="closed" role="status"></p></div>`;
+    const hasReel = net === "linkedin" && await d.social(s.id, "reel").catch(() => null), plainButton = 'style="background:#fff;border:1px solid #6B665F;margin-right:8px"';
+    const instagramChoice = `<div style="border-top:1px solid #CFC7BA;margin-top:28px;padding-top:4px"><h2 class="part">Now Instagram: a post or a reel?</h2><p><b>A post</b> uses these same pictures and words, ready in about half a minute. <b>A reel</b> is a short video. You tell us the story it should tell, and we write it scene by scene for you to check.</p><form method="post"><input type="hidden" name="instagram" value="yes"><button style="margin-right:8px">Create a post</button>${hasReel ? "" : ` <button type="button" id="reel" aria-expanded="false" aria-controls="brief" ${plainButton}>Create a reel</button>`} <button type="button" id="close" ${plainButton}>Close</button></form><p id="closed" role="status"></p>${hasReel ? "" : `<div id="brief" hidden style="border-top:1px solid #CFC7BA;margin-top:24px">${reelForm(`${BASE}/desk/reel/${s.id}/${who}/${await d.sign("reel", s.id, who)}`, await d.reelBrief(s.id) || {})}</div>`}</div>`;
     const code = form?.get("code");
     let error = "";
     if (code !== null && code !== undefined && (net === "linkedin" || (await d.meta("instagram_auto")) === "1")) {

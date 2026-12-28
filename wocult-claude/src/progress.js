@@ -12,9 +12,10 @@ export const JOBS = {
   work: { from: ["chose_work"], to: "pitched_again", usual: 5, title: "We are reworking the idea", doing: "Finding a stronger angle", what: "The new version of the idea", note: "What should change?" },
   changes: { from: ["comment"], to: "draft_sent", usual: 5, title: "We are changing the draft", doing: "Making your changes and checking the draft again", what: "The new draft", note: "Anything to add to your changes? (optional)" },
   linkedin: { from: ["social_requested", "social_note"], to: "social_sent", usual: 8, title: "We are making the LinkedIn posts", doing: "Writing three posts and drawing the artwork", what: "The LinkedIn posts", note: "Anything we should know? (optional)" },
-  instagram: { from: ["insta_requested", "insta_note"], to: "insta_sent", usual: 8, title: "We are making the Instagram posts", doing: "Writing the captions and drawing the artwork", what: "The Instagram posts", note: "Anything we should know? (optional)" }
+  instagram: { from: ["insta_requested", "insta_note"], to: "insta_sent", usual: 8, title: "We are making the Instagram posts", doing: "Writing the captions and drawing the artwork", what: "The Instagram posts", note: "Anything we should know? (optional)" },
+  reel: { from: ["reel_requested", "reel_note"], to: "reel_sent", usual: 8, title: "We are writing the reel", doing: "Checking the facts and writing it scene by scene", what: "The script", note: "Anything to add to your brief? (optional)" }
 };
-const TYPES = [...new Set(["chose_pass", "desk_note", "social_problem", "insta_problem", ...Object.values(JOBS).flatMap((j) => [...j.from, j.to])])];
+const TYPES = [...new Set(["chose_pass", "desk_note", "social_problem", "insta_problem", "reel_problem", ...Object.values(JOBS).flatMap((j) => [...j.from, j.to])])];
 
 // The middle time of the last eight finished jobs of the same kind, kept between 2 and 20 minutes.
 export function usualTime(events, kind) {
@@ -39,7 +40,7 @@ async function working(d, s, kind, claimed, at) {
   const job = JOBS[kind], marks = (n) => Array(n).fill("?").join(",");
   let asked = s.chosen_at;
   if (kind !== "draft" && kind !== "work") {
-    const ends = [job.to, "social_problem", "insta_problem"], last = await d.q(`SELECT max(id) AS id FROM events WHERE story_id = ? AND type IN (${marks(ends.length)})`, s.id, ...ends).first();
+    const ends = [job.to, "social_problem", "insta_problem", "reel_problem"], last = await d.q(`SELECT max(id) AS id FROM events WHERE story_id = ? AND type IN (${marks(ends.length)})`, s.id, ...ends).first();
     asked = (await d.q(`SELECT at FROM events WHERE story_id = ? AND id > ? AND type IN (${marks(job.from.length)}) ORDER BY id LIMIT 1`, s.id, last?.id || 0, ...job.from).first())?.at || s.updated_at;
   }
   const { results } = await d.q(`SELECT story_id, at, type FROM (SELECT * FROM events WHERE type IN (${marks(TYPES.length)}) ORDER BY id DESC LIMIT 300) ORDER BY id`, ...TYPES).all();
@@ -49,7 +50,7 @@ async function working(d, s, kind, claimed, at) {
   if (at - from > STUCK * MIN) return box("stuck", "Something may have gone wrong", `${steps([got, ...(begun ? [[true, `Work started, ${clock(begun)}`]] : [])])}<p>This has taken over ${STUCK} minutes. The desk checks for unfinished stories every two hours from early morning to 11.40 pm, and tries again at one of the next checks. If nothing comes by then, tell Claude in the Wocult project that story #${s.id} is stuck.</p>`, { note });
   if (!begun) {
     const since = new Date(at - 45 * MIN).toISOString();
-    const ahead = await d.q("SELECT id FROM stories WHERE id != ?1 AND status IN ('draft_requested','work_requested','changes_requested') AND claimed_at > ?2 UNION SELECT story_id FROM social WHERE story_id != ?1 AND claimed_at > ?2 UNION SELECT story_id FROM instagram WHERE story_id != ?1 AND claimed_at > ?2 LIMIT 1", s.id, since).first();
+    const ahead = await d.q("SELECT id FROM stories WHERE id != ?1 AND status IN ('draft_requested','work_requested','changes_requested') AND claimed_at > ?2 UNION SELECT story_id FROM social WHERE story_id != ?1 AND claimed_at > ?2 UNION SELECT story_id FROM instagram WHERE story_id != ?1 AND claimed_at > ?2 UNION SELECT story_id FROM reels WHERE story_id != ?1 AND claimed_at > ?2 LIMIT 1", s.id, since).first();
     if (ahead) return box("waiting", "Waiting for its turn", `${steps([got, [false, "Another story is being finished first"]])}<p>The countdown starts when work on this one begins.</p>`, { note });
   }
   // A slow start moves the finish back by the same amount. Two minutes is the normal time to start.
@@ -78,19 +79,23 @@ export async function storyState(d, s, who, { link, names, idea, richText, holdT
   if (hold) return at0(1, box("hold", `On hold: waiting for ${escapeHtml(hold.company)}`, `<p>${other(hold.who)} asked for a statement, ${holdTime(hold.at)}. Nothing can be published until one of you adds the reply or takes it off hold, at the end of the draft below.</p>`, { frames: [{ label: "", url: `${await link("draft", s.id, s.version, who)}?hold` }] }));
   if (s.status !== "published") return at0(1, box("ready", `Draft ${s.version} is ready`, "<p>Read it below. Then choose a picture and headline, send changes, or publish it with your code.</p>", { frames: [{ label: "", url: await link("draft", s.id, s.version, who) }] }));
   // Live. LinkedIn comes next, then Instagram.
-  const li = await d.social(s.id, "linkedin"), ig = await d.social(s.id, "instagram"), busy = (r) => ["requested", "changes_requested"].includes(r?.status), live = `<p><a href="${escapeHtml(s.live_url)}" target="_blank" rel="noopener">Read it on wocult.com</a></p>`;
+  const li = await d.social(s.id, "linkedin"), ig = await d.social(s.id, "instagram"), rl = await d.social(s.id, "reel"), busy = (r) => ["requested", "changes_requested"].includes(r?.status), live = `<p><a href="${escapeHtml(s.live_url)}" target="_blank" rel="noopener">Read it on wocult.com</a></p>`;
   const options = async (row, path, word) => { const out = []; for (const [n, p] of JSON.parse(row.posts || "[]").entries()) out.push({ label: `${word} ${n + 1}${p.recommended ? " (our pick)" : ""}`, url: await link(path, s.id, row.version, n, who) }); return out; };
   if (busy(ig)) return at0(4, await working(d, s, "instagram", ig.claimed_at, at));
-  if (ig?.status === "posted") return at0(5, box("done", "All done", `<p>This story is live, and its Instagram post is out. Nothing else is needed.</p>${live}`));
+  if (busy(rl)) return at0(4, await working(d, s, "reel", rl.claimed_at, at));
+  const n = JSON.parse((await d.meta(`social_post:${s.id}`)) || "{}").n ?? 0;
+  if (rl) return at0(4, box("ready", "Your reel script is ready", "<p>Read it scene by scene, and ask for changes in the box under it.</p>", { pick: 0, frames: [{ label: "Reel script", url: await link("reelview", s.id, rl.version, 0, who) }, ...(ig?.status === "with_editors" ? await options(ig, "instapost", "Post") : !ig && li && !busy(li) && li.status !== "with_editors" ? [{ label: "Create a post", url: await link("post", s.id, li.version, n, who) }] : [])] }));
+  const reelTab = { label: "Create a reel", url: await link("reel", s.id, who) }, failed = await d.q("SELECT type, text FROM events WHERE story_id = ? AND type IN ('reel_problem','reel_requested') ORDER BY id DESC LIMIT 1", s.id).first();
+  if (failed?.type === "reel_problem") return at0(4, box("problem", "The reel was not written", `${richText(failed.text)}<p>You can change your brief below and send it again.</p>`, { pick: 0, frames: [reelTab, ...(ig?.status === "with_editors" ? await options(ig, "instapost", "Post") : [])] }));
+  if (ig?.status === "posted") return at0(5, box("done", "All done", `<p>This story is live, and its Instagram post is out. Nothing else is needed. If you want a reel too, tell us below.</p>${live}`, { frames: [reelTab] }));
   if (busy(li)) return at0(3, await working(d, s, "linkedin", li.claimed_at, at));
-  if (ig) return at0(4, box("ready", ig.status === "with_editors" ? "Your Instagram post is ready" : "The Instagram post is going out", "<p>Save the pictures and caption, then post from your phone, because music can be added only in the Instagram app. Your emails open this window on your phone too.</p>", { frames: await options(ig, "instapost", "Option") }));
+  if (ig) return at0(4, box("ready", ig.status === "with_editors" ? "Your Instagram post is ready" : "The Instagram post is going out", "<p>Save the pictures and caption, then post from your phone, because music can be added only in the Instagram app. Your emails open this window on your phone too.</p>", { pick: ((l) => { const i = l.findIndex((p) => p.recommended); return Math.max(0, i < 0 ? l.length - 1 : i); })(JSON.parse(ig.posts || "[]")), frames: [...await options(ig, "instapost", "Option"), reelTab] }));
   if (!li) {
     const placed = JSON.parse((await d.meta(`placed:${s.id}`)) || "null"), trouble = await d.q("SELECT type, text FROM events WHERE story_id = ? AND type IN ('social_problem','social_requested') ORDER BY id DESC LIMIT 1", s.id).first();
     return at0(2, box("ready", "Your story is live", `${trouble?.type === "social_problem" ? `<p><b>The LinkedIn posts were not made:</b></p>${richText(trouble.text)}` : ""}${placed?.length ? `<p><b>Where it is:</b></p><ul>${placed.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${live}<p>Next, we can make three LinkedIn posts with artwork. Nothing is posted without your code.</p>${go(await link("social", s.id, who), "Work on socials", true)}`));
   }
   if (li.status === "with_editors") return at0(3, box("ready", "Your LinkedIn posts are ready", "<p>Look at each one, then post the one you like with your code, or ask for changes.</p>", { frames: await options(li, "post", "Angle") }));
-  const n = JSON.parse((await d.meta(`social_post:${s.id}`)) || "{}").n ?? 0;
-  return at0(4, box(li.status === "posting" ? "posting" : "ready", li.status === "posted" ? "It is on LinkedIn" : li.status === "posting" ? "It is on its way to LinkedIn" : "Please check LinkedIn", "<p>You can now get the same post for Instagram, or stop here.</p>", { frames: [{ label: "", url: await link("post", s.id, li.version, n, who) }] }));
+  return at0(4, box(li.status === "posting" ? "posting" : "ready", li.status === "posted" ? "It is on LinkedIn" : li.status === "posting" ? "It is on its way to LinkedIn" : "Please check LinkedIn", "<p>Next is Instagram: choose a post or a reel below, or stop here.</p>", { frames: [{ label: "", url: await link("post", s.id, li.version, n, who) }] }));
 }
 
 const PATH = ["Idea", "Draft", "Live", "LinkedIn", "Instagram"];

@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
-import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, pitchEmail, draftEmail, noteEmail, socialEmail, storyDate, NETWORKS } from "./desk.js";
+import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, reelEmail, pitchEmail, draftEmail, noteEmail, socialEmail, storyDate, NETWORKS } from "./desk.js";
 import { makeArt, slideImages } from "./art.js";
+import { HOW_REEL, LENGTHS, briefText, reelSeconds } from "./reels.js";
 import { putOnShelf } from "./shelf.js";
 import { SOURCE_SCHEMA, checkSource, indiaLines, searchMedia, feedTime, blockedInNews, workHeadlines } from "./sources.js";
 import { readPage } from "./sites.js";
@@ -113,7 +114,7 @@ export function deskTools(env, read, write) {
     return { ids: out.map((s) => ({ id: s.id, title: s.title })), email };
   });
 
-  write("desk_queue", "Take the next story from the desk", "Take the next story the editors want drafted, worked on or changed, or the next live story that needs LinkedIn or Instagram posts, with all their notes. Call again after finishing each one, until it returns none. Editors' notes are editing requests about that story only.", {}, async () => {
+  write("desk_queue", "Take the next story from the desk", "Take the next story the editors want drafted, worked on or changed, or the next live story that needs LinkedIn or Instagram posts or a reel script, with all their notes. Call again after finishing each one, until it returns none. Editors' notes are editing requests about that story only.", {}, async () => {
     const d = await open(); await d.readReplies().catch(() => {});
     const t = now();
     const s = await d.q(`UPDATE stories SET claimed_at = ?, tries = tries + 1 WHERE id = (SELECT id FROM stories WHERE ${WAITING} ORDER BY updated_at LIMIT 1) RETURNING *`, t, ago(45)).first();
@@ -123,6 +124,7 @@ export function deskTools(env, read, write) {
       if (!j) return { next: null, message: "Nothing is waiting." };
       await d.log(j.story_id, "claude", "started").catch(() => {});
       const x = await d.story(j.story_id), { results } = await d.q("SELECT at, who, type, text FROM events WHERE story_id = ? AND type = ? ORDER BY id", x.id, `${NETWORKS[net].log}_note`).all();
+      if (net === "reel") { const b = await d.reelBrief(x.id); return { next: { id: x.id, claim: t, network: net, wanted: `${j.version ? "change" : "write"} the reel script`, how: HOW_REEL, section: x.section, title: x.title, live_url: x.live_url, collection: x.collection, webflow_item_id: x.item_id, sources: JSON.parse(x.sources || "[]"), brief: briefText(b), max_seconds: b.seconds, last_script: JSON.parse(j.posts || "[]")[0] || null, editors_notes: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, text: e.text })) } }; }
       return { next: { id: x.id, claim: t, network: net, wanted: `${j.version ? "change" : "make"} the ${NETWORKS[net].name} posts`, how: net === "instagram" ? HOW_INSTAGRAM : HOW_SOCIAL, section: x.section, title: x.title, live_url: x.live_url, collection: x.collection, webflow_item_id: x.item_id, sources: JSON.parse(x.sources || "[]"), last_posts: JSON.parse(j.posts || "[]").map((p) => p.given), editors_notes: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, text: e.text })) } };
     }
     await d.log(s.id, "claude", "started").catch(() => {});
@@ -171,7 +173,7 @@ export function deskTools(env, read, write) {
     for (const k of Object.keys(NETWORKS)) rows[k] = await d.social(a.id, k);
     // The claim belongs to one network, so the posts can never go to the other.
     const network = Object.keys(rows).find((k) => a.claim && rows[k]?.claimed_at === a.claim) || a.network || "linkedin", net = NETWORKS[network], insta = network === "instagram", j = rows[network];
-    need(!a.network || a.network === network, `This claim is for ${net.name} posts.`); need(s?.status === "published" && j, `Nobody has asked for ${net.name} posts for this story.`);
+    need(network !== "reel", "This claim is for a reel script. Send it with desk_send_reel."); need(!a.network || a.network === network, `This claim is for ${net.name} posts.`); need(s?.status === "published" && j, `Nobody has asked for ${net.name} posts for this story.`);
     need(["requested", "changes_requested"].includes(j.status) && j.claimed_at && j.claimed_at === a.claim, "The editors have added something new, or this was not taken from the queue. Call desk_queue and work from what it returns.");
     const { results: late } = await d.q("SELECT who, text FROM events WHERE story_id = ? AND type = ? AND at > ? ORDER BY id", s.id, `${net.log}_note`, j.claimed_at).all();
     if (late.length) { const t = now(); await d.q(`UPDATE ${net.table} SET claimed_at = ? WHERE story_id = ? AND claimed_at = ?`, t, s.id, j.claimed_at).run(); need(false, `Nothing was sent yet. The editors added this while you were working: ${late.map((e) => `${PEOPLE[e.who]?.name || e.who}: "${e.text}"`).join(" / ")}. Do what it asks, then call this tool again with claim "${t}".`); }
@@ -195,6 +197,33 @@ export function deskTools(env, read, write) {
     need(row, "The editors added something while this was being sent. Call desk_queue again.");
     await d.log(s.id, "claude", `${net.log}_sent`, `Version ${row.version}. ${a.note}`);
     return { id: s.id, version: row.version, email: await d.mail(`${net.name}: ${s.title}${row.version > 1 ? ` (version ${row.version})` : ""}`, (who) => socialEmail(d, s, row.version, posts, a.note, who, network), a.only_to ? [a.only_to] : undefined) };
+  });
+
+  write("desk_send_reel", "Send a reel script", "Send the script of a reel, scene by scene, for a story that is already live. The editors read it in the story window and get one short email. Nothing is posted and no video is made by this tool.", {
+    id: z.number().int().positive(), claim, title: line(8, 90).describe("What the reel is called, in plain words"),
+    scenes: z.array(z.object({ seconds: z.number().min(2).max(10), words: line(2, 110).describe("The main words on the screen"), detail: z.string().max(220).optional().describe("Smaller words under them, if needed"), picture: line(5, 220).describe("What we see and how it moves"), source: z.string().max(120).optional().describe("For example Source: TeamLease Digital estimate") }).strict()).min(4).max(14),
+    music: line(3, 80).describe("The mood asked for, or a track from Wocult Radio's list"), caption: line(80, 1200).describe("The Instagram caption. First line says what the reel is about. No links, no hashtags"),
+    checked_facts: z.preprocess(listed, z.array(z.object({ fact: line(10, 300), source: line(3, 120), url: line(12, 1000) }).strict()).max(15)).default([]).describe("Every fact that is not in the live story, with the page you opened"),
+    note: z.string().max(900).default("").describe("Only what the editors must know: anything in the brief that was wrong, out of date or could not be confirmed"), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
+  }, async (a) => {
+    const d = await open(), s = await d.story(a.id), j = await d.social(a.id, "reel"); need(s?.status === "published" && j, "Nobody has asked for a reel for this story.");
+    need(["requested", "changes_requested"].includes(j.status) && j.claimed_at && j.claimed_at === a.claim, "The editors have added something new, or this was not taken from the queue. Call desk_queue and work from what it returns.");
+    const { results: late } = await d.q("SELECT who, text FROM events WHERE story_id = ? AND type = 'reel_note' AND at > ? ORDER BY id", s.id, j.claimed_at).all();
+    if (late.length) { const t = now(); await d.q("UPDATE reels SET claimed_at = ? WHERE story_id = ? AND claimed_at = ?", t, s.id, j.claimed_at).run(); need(false, `Nothing was sent yet. The editors added this while you were working: ${late.map((e) => `${PEOPLE[e.who]?.name || e.who}: "${e.text}"`).join(" / ")}. Do what it asks, then call this tool again with claim "${t}".`); }
+    // A change can ask for another length, so the limit then is the longest a reel can be.
+    const { id, claim: c, only_to, ...r } = a, total = reelSeconds(r), max = j.version || (await d.q("SELECT 1 FROM events WHERE story_id = ? AND type = 'reel_note' LIMIT 1", s.id).first()) ? Math.max(...LENGTHS) : (await d.reelBrief(s.id)).seconds;
+    need(total <= max, `This runs for ${Math.round(total)} seconds and the limit is ${max}. Cut a scene or shorten some.`);
+    need(!/\u2014/.test(JSON.stringify(r)), "There is an em dash in the script. Rewrite that sentence."); need(!/https?:\/\/|www\.|(^|\s)#[A-Za-z]/.test(r.caption), "The caption has a link or a hashtag. End it with: Read the full story on wocult.com.");
+    for (const f of r.checked_facts) need(/^https:\/\/\S+$/.test(f.url), `Give the full https address for "${f.fact}".`);
+    for (const [n, x] of r.scenes.entries()) need(`${x.words} ${x.detail || ""}`.trim().split(/\s+/).length <= x.seconds * 4.5, `Scene ${n + 1} has too many words to read in ${x.seconds} seconds.`);
+    const row = await d.q("UPDATE reels SET status = 'with_editors', version = version + 1, posts = ?, claimed_at = NULL, tries = 0, updated_at = ? WHERE story_id = ? AND claimed_at = ? RETURNING version", JSON.stringify([r]), now(), s.id, a.claim).first();
+    need(row, "The editors added something while this was being sent. Call desk_queue again."); await d.log(s.id, "claude", "reel_sent", `Version ${row.version}. ${a.note}`);
+    return { id: s.id, version: row.version, seconds: total, email: await d.mail(`Reel script: ${s.title}${row.version > 1 ? ` (version ${row.version})` : ""}`, (who) => reelEmail(d, s, r, who), a.only_to ? [a.only_to] : undefined) };
+  });
+
+  read("desk_reel", "Read a reel's brief and script", "The editor's brief and the latest script of the reel for one story. Use it when someone asks to make the reel for a story.", { id: z.number().int().positive() }, async (a) => {
+    const d = await open(), s = await d.story(a.id), j = await d.social(a.id, "reel"); need(s && j, "Nobody has asked for a reel for that story.");
+    return { id: s.id, title: s.title, section: s.section, live_url: s.live_url, webflow_item_id: s.item_id, status: j.status, version: j.version, brief: briefText(await d.reelBrief(s.id)), script: JSON.parse(j.posts || "[]")[0] || null };
   });
 
   write("desk_offer_social", "Email the socials button again", "Email the editors the live link and the Work on socials button again, for a story the desk published. Use only when an editor asks.", { id: z.number().int().positive() }, async (a) => {

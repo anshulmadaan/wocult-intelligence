@@ -1,0 +1,49 @@
+<!doctype html><meta charset="utf-8"><style>
+@font-face{font-family:M;font-weight:900;src:url(serif.woff2)}@font-face{font-family:D;font-weight:500;src:url(sans.woff2)}@font-face{font-family:D;font-weight:700;src:url(sansBold.woff2)}
+*{margin:0;box-sizing:border-box}body{width:1080px;height:1920px;overflow:hidden;background:#000;position:relative}
+.sc{position:absolute;inset:0;overflow:hidden;font:700 50px/1.3 D;color:var(--f);background:var(--b)}
+.sc:after{content:"";position:absolute;inset:0;background:url(speck.png) 0 0/540px;opacity:.5;pointer-events:none}
+.tx{position:absolute;left:80px;right:110px;z-index:2}
+h1{font:900 142px/1.08 M;letter-spacing:-.02em}
+.w{display:inline-block;overflow:hidden;vertical-align:top;padding:0 .06em .16em 0;margin-bottom:-.16em}.w i{display:inline-block;font-style:normal;will-change:transform}
+.il{position:absolute;z-index:1;-webkit-mask:linear-gradient(transparent,#000 1.5%,#000 100%)}
+.pill{display:inline-block;border-radius:22px;padding:26px 38px}
+.big{font:900 330px/.95 M;letter-spacing:-.01em}
+.bar{position:absolute;left:80px;right:110px;top:300px;display:flex;gap:14px;z-index:3}.bar b{flex:1;height:12px;border-radius:6px;background:color-mix(in srgb,var(--f) 26%,transparent);overflow:hidden}.bar b i{display:block;height:100%;background:var(--f);border-radius:6px}
+.head{position:absolute;left:80px;top:214px;font:700 44px/1.3 D;z-index:3}
+svg.st{position:absolute;left:-10px;top:1110px;width:1100px;height:1100px;z-index:1}
+</style><body><script>
+const INK="#15161a",CR="#f7ecd2",SUN="#ffc93c",BL="#1f4eb0",RED="#d93a24",MI="#a9dfc3",PI="#f7b3c2",W="#ffffff";
+const BT=60/80.05,F=1/30;
+const S=[["hook",5],["show",6],["long",4],["s0",4],["s1",4],["s2",4],["s3",4],["s4",4],["home",4],["end",4.4]];let q=0;const T={};for(const[k,n]of S){T[k]=[q*BT,(q+n)*BT];q+=n}window.DUR=q*BT;
+const songs=[["Hiyo","Tetseo Sisters, Nagaland","Sung while pounding grain",RED,W,SUN],["Eki Bhai","Kohinoor Begum, West Bengal","A beedi roller asks for fair pay",MI,INK,RED],["A grindmill song","Gangubai Ambore, Maharashtra","Sita cries, and the thorn trees comfort her",BL,W,SUN],["Riniki Riniki","Five friends in Jorhat, Assam","Sung in a paddy field at noon",PI,INK,BL],["The hidden treasures of her heart","Singers from Kachchh and Ahmedabad","For the work that goes unseen",SUN,INK,RED]];
+const words=(s)=>s.split(" ").map(w=>`<span class="w"><i>${w}</i></span>`).join(" ");
+// A grindstone that is also a record
+const stone=(a,b,c)=>`<svg class="st" viewBox="-550 -550 1100 1100"><g class="seeds">${[...Array(34)].map((_,i)=>`<ellipse rx="${12+i%3*4}" ry="${7+i%2*3}" fill="${[a,b,c][i%3]}"/>`).join("")}</g><g class="rot"><circle r="430" fill="${INK}"/>${[...Array(11)].map((_,i)=>`<circle r="${405-i*22}" fill="none" stroke="#fff3df" stroke-opacity="${i%3?.2:.42}" stroke-width="${i%3?3:5}" stroke-dasharray="${[620,900,380][i%3]} ${[60,30,90][i%3]}" stroke-dashoffset="${i*173}"/>`).join("")}<circle r="150" fill="${a}"/><path d="M-150 0A150 150 0 0 1 150 0Z" fill="${b}"/><circle r="20" fill="#fff3df"/><g transform="translate(0 -335)"><circle r="54" fill="${b}"/><circle r="34" fill="${a}"/></g></g></svg>`;
+let h=`<section class="sc" id="hook" style="--b:#f4e8cd;--f:${INK}"><div class="head">Unwind</div><div class="tx" style="top:290px"><h1 style="font-size:132px">${words("Women’s work songs, live on stage in Pune")}</h1><p class="sub" style="margin-top:34px"><span class="pill" style="background:${RED};color:#fff;padding:20px 34px;font:900 62px/1.2 M">Saturday 2 January</span></p></div><img class="il" src="a.jpg" style="height:935px;top:985px;left:0"></section>
+<section class="sc" id="long" style="--b:#fdf8ec;--f:${INK}"><div class="tx" style="top:230px"><h1 style="font-size:122px">${words("Long before headphones, women sang to get through the work")}</h1></div><img class="il" src="b.jpg" style="height:960px;top:950px;left:-313px"></section>
+<section class="sc" id="show" style="--b:${SUN};--f:${INK}"><div class="head a0" style="top:200px;font:900 76px/1.2 M">Hiyo: Voices at Work</div><div class="tx a1" style="top:330px;display:flex;align-items:baseline;gap:34px"><span class="big n13">13</span><h1>songs</h1></div><div class="tx a2" style="top:670px;display:flex;align-items:baseline;gap:34px"><span class="big n12">12</span><h1>singers</h1></div><div class="tx a3" style="top:1060px"><span class="pill" style="background:${RED};color:#fff;font:900 82px/1.15 M">2 January, Pune</span><p style="margin-top:36px;font:500 46px/1.35 D">Check the venue and time before you go: we could not confirm them.</p></div>${stone(RED,PI,BL).replace('class="st"','class="st" style="top:1500px"')}</section>`;
+songs.forEach(([t,who,l,b,f,ac],i)=>{const o=[SUN,PI,MI,RED,BL].filter(x=>x!==b);h+=`<section class="sc" id="s${i}" style="--b:${b};--f:${f}"><div class="head">Not in Pune? Five to hear at home</div><div class="bar">${songs.map((_,k)=>`<b><i data-k="${k}"></i></b>`).join("")}</div><div class="tx" style="top:372px"><h1 style="font-size:${i===4?112:i===2?146:178}px">${words(t)}</h1><p class="who" style="margin-top:32px;font-size:54px">${who}</p><p class="ln" style="margin-top:26px"><span class="pill" style="background:${ac};color:${ac===SUN?INK:W};font-size:48px">${l}</span></p></div>${stone(o[0],o[1],o[2])}</section>`});
+h+=`<section class="sc" id="home" style="--b:#f4e9d0;--f:${INK}"><div class="tx" style="top:250px"><h1 style="font-size:134px;white-space:nowrap">${words("Pick a chore.")}<br>${words("Press play.")}</h1><p class="sub" style="margin-top:28px;font-size:54px;color:${BL}">All five are free online</p></div><img class="il" src="c.jpg" style="height:1010px;top:880px;left:-355px"></section>
+<section class="sc" id="end" style="--b:${BL};--f:#fff"><div class="tx" style="top:430px"><h1>${words("Read the full story on wocult.com")}</h1><img class="mk" src="markLight.png" style="width:470px;margin-top:80px;display:block"></div><p class="tx cr" style="top:1240px;font:500 34px/1.5 D">Music: ‘With These Hands’ by Scott Buckley, CC BY 4.0<br>Illustrations by Wocult</p></section>`;
+document.body.innerHTML=h;const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const cl=(x)=>Math.max(0,Math.min(1,x)),out=(x)=>1-Math.pow(1-cl(x),3.4),back=(x)=>{x=cl(x);const c=1.5;return 1+(c+1)*Math.pow(x-1,3)+c*Math.pow(x-1,2)},io=(x)=>{x=cl(x);return x*x*(3-2*x)};
+const rise=(e,p,d=60)=>{e.style.opacity=cl(p*2.2);e.style.transform=`translateY(${(1-out(p))*d}px)`};
+window.render=(t)=>{
+ const pulse=Math.exp(-((t%BT)/BT)*5);
+ S.forEach(([k],i)=>{const e=document.getElementById(k),[a,z]=T[k],on=t>=a-.12&&t<z+.45;e.style.display=on?"":"none";if(!on)return;
+  const u=t-a,song=/^s\d$/.test(k),lead=.12;e.style.zIndex=i;
+  // Each scene opens out of the stone, on the beat
+  if(i===0)e.style.clipPath="none";else{const r=2150*io((u+lead)/.5);e.style.clipPath=r>2140?"none":`circle(${r}px at 540px 1660px)`}
+  $$(".w i",e).forEach((w,n)=>{const p=k==="hook"?(u+.28-n*.13)/.42:(u-.1-n*(k==="long"?.12:.09))/.45;w.style.transform=`translateY(${(1-out(p))*118}%)`});
+  if(k==="hook"){rise($(".sub",e),(u-.9)/.4);const im=$(".il",e);im.style.transform=`translateX(${-8-566*io(u/4)}px)`}
+  if(k==="long"){$(".il",e).style.transform=`scale(${1+.012*pulse+.05*u/3}) rotate(${Math.sin(u*2)*.35}deg)`}
+  if(k==="show"){rise($(".a0",e),(u-.1)/.4);for(const[s,d,n]of[["1",BT*.5,13],["2",BT*1.5,12]]){const p=(u-d)/.5,x=$(".a"+s,e);x.style.opacity=cl(p*4);x.style.transform=`translateX(${(1-back(p))*-260}px)`;$(".n"+n,e).textContent=Math.max(1,Math.round(n*out((u-d)/.6)))}rise($(".a3",e),(u-BT*2.5)/.45,90)}
+  if(song||k==="show"){const n=song?+k[1]:9;if(song){$$(".bar i",e).forEach((b,j)=>b.style.width=(j<n?100:j>n?0:100*cl(u/(4*BT)))+"%");rise($(".who",e),(u-.42)/.4);rise($(".ln",e),(u-.72)/.4)}
+   $(".rot",e).setAttribute("transform",`rotate(${(t*62)%360}) scale(${1+.014*pulse})`);
+   $$(".seeds ellipse",e).forEach((s,j)=>{const ph=((t*.42+j*.381)%1),an=j*2.399+t*.35,r=430+ph*(120+j%5*34);s.setAttribute("transform",`translate(${Math.cos(an)*r} ${Math.sin(an)*r}) rotate(${an*57+t*90})`);s.setAttribute("opacity",cl((1-ph)*2))})}
+  if(k==="home"){rise($(".sub",e),(u-.9)/.4);$(".il",e).style.transform=`scale(${1+.045*u/3}) translateY(${-6*pulse}px)`}
+  if(k==="end"){rise($(".mk",e),(u-.7)/.5);rise($(".cr",e),(u-1)/.5)}
+ })};render(0);
+window.ready=Promise.all([document.fonts.ready,document.fonts.load("900 40px M"),document.fonts.load("500 40px D"),document.fonts.load("700 40px D"),...[...document.images].map(i=>i.decode())]);
+</script>
