@@ -12,7 +12,7 @@ export const DELAY_SCHEMA = [
   "CREATE TABLE IF NOT EXISTS kinds (id INTEGER PRIMARY KEY AUTOINCREMENT, label TEXT NOT NULL UNIQUE, about TEXT NOT NULL, event TEXT NOT NULL, newsrooms INTEGER NOT NULL DEFAULT 2, why TEXT NOT NULL, starts_at TEXT, story_id INTEGER, added_at TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1)",
   "CREATE TABLE IF NOT EXISTS delays (story_id INTEGER PRIMARY KEY, title TEXT NOT NULL, hours REAL NOT NULL, had_it_at TEXT, cause TEXT NOT NULL, detail TEXT NOT NULL, kind_id INTEGER, status TEXT NOT NULL, fix TEXT, at TEXT NOT NULL, fixed_at TEXT)"
 ];
-const HOUR = 3600000, LATE = 3, now = () => new Date().toISOString(), ago = (h) => new Date(Date.now() - h * HOUR).toISOString();
+const HOUR = 3600000, LATE = 3, RACE = 120, now = () => new Date().toISOString(), ago = (h) => new Date(Date.now() - h * HOUR).toISOString();
 // Share tips and daily price lists carry the same names and are never the story.
 const NOISE = /shares? (price|jump|rall|rocket|surge|slip|fall|gain|in focus|to buy)|stocks? (to|in|market)|\bsensex\b|\bnifty\b|technical chart|target price|multibagger|(gold|silver) (rate|price)|answer key|horoscope|quote of the day/i;
 const START = [
@@ -46,8 +46,8 @@ export async function replay(db, list, hours = 72) {
 async function timeOne(db, s, media, list) {
   const cover = JSON.parse(s.coverage || "[]").filter((c) => String(c.published).length > 10).sort((a, b) => Date.parse(a.published) - Date.parse(b.published)), sent = Date.parse(s.created_at);
   if (cover.length < 2 || s.section === "Unwind") return null;
-  // A story that first ran more than three days ago was not a race. We chose it for its angle.
-  const second = Date.parse(cover[1].published), hours = Math.round((sent - second) / HOUR * 10) / 10; if (hours < LATE || sent - Date.parse(cover[0].published) > 72 * HOUR) return null;
+  // A story that first ran more than five days ago was not a race. We chose it for its angle. (Three days was too short: Yes Bank began three days before we sent it.)
+  const second = Date.parse(cover[1].published), hours = Math.round((sent - second) / HOUR * 10) / 10; if (hours < LATE || sent - Date.parse(cover[0].published) > RACE * HOUR) return null;
   const { shelf, idf } = await media(), urls = new Set(cover.map((c) => c.url)), heads = cover.map((c) => c.headline || "").filter(Boolean);
   const mine = shelf.filter((r) => seenAt(r) < s.created_at && (urls.has(r.url) || heads.some((h) => alike(h, r.title, idf) >= 0.45))), had = hadIt(mine), one = hadIt(mine, 1), match = list.find((k) => k.added_at < (had || s.created_at) && mine.some((r) => k.fits(r.title)));
   const wait = had ? Math.round((sent - Date.parse(had)) / HOUR * 10) / 10 : 0, slow = had ? Math.round((Date.parse(had) - second) / HOUR * 10) / 10 : 0;
@@ -61,7 +61,7 @@ async function timeOne(db, s, media, list) {
   return r.meta.changes ? row : null;
 }
 export async function timeStories(db, stories) {
-  let kept; const media = async () => kept || (kept = await (async () => { const since = ago(96), shelf = (await fromShelf(db, ["media", "local"], since)).filter((r) => r.at > since).map((r) => ({ ...r, outlet: r.outlet.split(":")[0].replace(/ Profit$/, "") })); return { shelf, idf: weights(shelf.map((r) => r.title)) }; })());
+  let kept; const media = async () => kept || (kept = await (async () => { const since = ago(RACE + 12), shelf = (await fromShelf(db, ["media", "local"], since)).filter((r) => r.at > since).map((r) => ({ ...r, outlet: r.outlet.split(":")[0].replace(/ Profit$/, "") })); return { shelf, idf: weights(shelf.map((r) => r.title)) }; })());
   const list = await kinds(db), out = []; for (const s of stories) { const row = await timeOne(db, s, media, list); if (row) out.push(row); } return out;
 }
 export const openDelays = async (db, limit = 3) => (await db.prepare("SELECT d.*, s.coverage FROM delays d JOIN stories s ON s.id = d.story_id WHERE d.status = 'open' ORDER BY d.hours DESC LIMIT ?").bind(limit).all()).results.map((d) => ({ story_id: d.story_id, title: d.title, hours_late: d.hours, why: d.detail, headlines: JSON.parse(d.coverage || "[]").map((c) => `${c.outlet}: ${c.headline || c.url}`) }));
@@ -92,7 +92,7 @@ export async function newsOfFixes(db) {
 // Is the gap getting smaller? Hours from the second newsroom to our email, for news that was a race.
 export async function gap(db, from, to) {
   const { results } = await db.prepare("SELECT coverage, created_at, section FROM stories WHERE created_at > ? AND created_at <= ?").bind(from, to).all(), all = [];
-  for (const s of results) { const c = JSON.parse(s.coverage || "[]").filter((x) => String(x.published).length > 10).map((x) => Date.parse(x.published)).sort((a, b) => a - b), t = Date.parse(s.created_at); if (c.length > 1 && s.section !== "Unwind" && t - c[0] < 72 * HOUR) all.push(Math.max(0, (t - c[1]) / HOUR)); }
+  for (const s of results) { const c = JSON.parse(s.coverage || "[]").filter((x) => String(x.published).length > 10).map((x) => Date.parse(x.published)).sort((a, b) => a - b), t = Date.parse(s.created_at); if (c.length > 1 && s.section !== "Unwind" && t - c[0] < RACE * HOUR) all.push(Math.max(0, (t - c[1]) / HOUR)); }
   all.sort((a, b) => a - b); const late = (await db.prepare("SELECT count(*) AS n, coalesce(sum(cause = 'repeat'), 0) AS again FROM delays WHERE at > ? AND at <= ?").bind(from, to).first());
   return { stories: all.length, typical: all.length ? Math.round(all[Math.floor(all.length / 2)] * 10) / 10 : null, late: late.n, again: late.again };
 }
