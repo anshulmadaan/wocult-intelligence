@@ -136,8 +136,9 @@ export const publishedAt = (html) => {
   if (!m) return null;
   return m[2] && m[3] ? `${m[1]}T${m[2]}${m[3] === "Z" || m[3].includes(":") ? m[3] : `${m[3].slice(0, 3)}:${m[3].slice(3)}`}` : m[1];
 };
-export async function documentText(env, url, get = open) {
-  const r = await get(url); if (!r.ok) throw new Error(`The site answered ${r.status}`);
+export async function documentText(env, page, get = open) {
+  // arXiv's own page holds only the summary, so read the paper.
+  const url = String(page).replace(/^(https?:\/\/(?:www\.)?arxiv\.org)\/abs\//, "$1/pdf/"), r = await get(url); if (!r.ok) throw new Error(`The site answered ${r.status}`);
   if (Number(r.headers.get("content-length")) > MAX_FILE) throw new Error("The file is too large to read");
   const type = r.headers.get("content-type") || "", bytes = await r.arrayBuffer(); if (bytes.byteLength > MAX_FILE) throw new Error("The file is too large to read");
   if (/pdf/i.test(type) || new TextDecoder().decode(bytes.slice(0, 5)) === "%PDF-") {
