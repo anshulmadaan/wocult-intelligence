@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
-import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, reelEmail, pitchEmail, draftEmail, noteEmail, ruleEmail, socialEmail, storyDate, postText, NETWORKS } from "./desk.js";
+import { BASE, desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, reelEmail, reelProblemEmail, pitchEmail, draftEmail, noteEmail, ruleEmail, socialEmail, storyDate, postText, NETWORKS } from "./desk.js";
 import { makeArt, slideImages } from "./art.js";
-import { EMOTIONS, HOW_REEL, LENGTHS, briefText, reelSeconds } from "./reels.js";
+import { EMOTIONS, HOW_REEL, HOW_VIDEO, LENGTHS, briefText, reelSeconds } from "./reels.js";
 import { EVERY, lessons, suggestRule } from "./learn.js";
 import { reportsNews, untold } from "./original.js";
 import { putOnShelf } from "./shelf.js";
@@ -135,13 +135,23 @@ export function deskTools(env, read, write) {
     return { ids: out.map((s) => ({ id: s.id, title: s.title })), email };
   });
 
-  write("desk_queue", "Take the next story from the desk", "Take the next story the editors want drafted, worked on or changed, or the next live story that needs LinkedIn or Instagram posts or a reel script, with all their notes. Call again after finishing each one, until it returns none. Editors' notes are editing requests about that story only.", {}, async () => {
+  const uploadCommand = async (d, id, version) => `curl --fail-with-body -X PUT -H "Content-Type: video/mp4" -H "X-Music-Credit: <the credit line>" --data-binary @reel.mp4 "${BASE}/desk/reelvideo/${id}/${version}/${await d.sign("reelvideo", id, version)}"`;
+  write("desk_queue", "Take the next story from the desk", "Take the next story the editors want drafted, worked on or changed, or the next live story that needs LinkedIn or Instagram posts, a reel script or a reel video, with all their notes. Call again after finishing each one, until it returns none. Editors' notes are editing requests about that story only.", {}, async () => {
     const d = await open(); await d.readReplies().catch(() => {});
     const t = now(), learned = (x) => lessons(env.DESK_DB, x, (w) => PEOPLE[w]?.name || w, ist).catch(() => undefined);
     const s = await d.q(`UPDATE stories SET claimed_at = ?, tries = tries + 1 WHERE id = (SELECT id FROM stories WHERE ${WAITING} ORDER BY updated_at LIMIT 1) RETURNING *`, t, ago(45)).first();
     if (!s) {
       let j, net;
       for (net of Object.keys(NETWORKS)) if ((j = await d.q(`UPDATE ${NETWORKS[net].table} SET claimed_at = ?, tries = tries + 1 WHERE story_id = (SELECT story_id FROM ${NETWORKS[net].table} WHERE ${SOCIAL_WAITING} ORDER BY updated_at LIMIT 1) RETURNING *`, t, ago(45)).first())) break;
+      if (!j) {
+        // A script an editor has approved, waiting for its video.
+        const v = await d.q("UPDATE reels SET claimed_at = ?, tries = tries + 1 WHERE story_id = (SELECT story_id FROM reels WHERE status = 'video_requested' AND (claimed_at IS NULL OR claimed_at < ?) AND tries < 3 ORDER BY updated_at LIMIT 1) RETURNING *", t, ago(75)).first();
+        if (v) {
+          await d.log(v.story_id, "claude", "started").catch(() => {});
+          const x = await d.story(v.story_id), { video, ...script } = JSON.parse(v.posts)[0], { results: said } = await d.q("SELECT at, who, text FROM events WHERE story_id = ? AND type = 'reel_note' AND at > coalesce((SELECT max(at) FROM events WHERE story_id = ?1 AND type = 'reel_sent'), '') ORDER BY id", x.id).all();
+          return { next: { id: x.id, claim: t, network: "reel", wanted: `${video ? "change" : "make"} the reel video`, how: HOW_VIDEO, title: x.title, section: x.section, live_url: x.live_url, script, ...(video && { last_video: artUrl(video.key) }), editors_notes: said.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, text: e.text })), upload: await uploadCommand(d, x.id, v.version) } };
+        }
+      }
       if (!j) return { next: null, message: "Nothing is waiting." };
       await d.log(j.story_id, "claude", "started").catch(() => {});
       const x = await d.story(j.story_id), { results } = await d.q("SELECT at, who, type, text FROM events WHERE story_id = ? AND type = ? ORDER BY id", x.id, `${NETWORKS[net].log}_note`).all();
@@ -287,9 +297,11 @@ export function deskTools(env, read, write) {
     for (const net of s.status === "published" && a.claim ? Object.keys(NETWORKS) : []) {
       const j = await d.social(s.id, net), { table, log } = NETWORKS[net];
       if (j?.claimed_at !== a.claim) continue;
+      const filming = j.status === "video_requested";
       await d.log(s.id, "claude", `${log}_problem`, a.message);
       if (j.version) await d.q(`UPDATE ${table} SET status = 'with_editors', claimed_at = NULL WHERE story_id = ?`, s.id).run();
       else await d.q(`DELETE FROM ${table} WHERE story_id = ?`, s.id).run();
+      if (filming) return { email: await d.mail(`The reel was not made: ${s.title}`, (who) => reelProblemEmail(d, s, a.message, who)) };
       return { email: await d.sendLive(s, null, a.message, undefined, net) };
     }
     held(s, a.claim); await lateNotes(d, s);

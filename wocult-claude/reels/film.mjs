@@ -1,6 +1,7 @@
-import {createRequire} from "module";import {spawn} from "child_process";const require=createRequire(import.meta.url);
+import {createRequire} from "module";import {spawn} from "child_process";import {existsSync} from "fs";const require=createRequire(import.meta.url);
 const {chromium}=(await import("playwright-core"));
-const b=await chromium.launch({executablePath:"/usr/bin/google-chrome",args:["--allow-file-access-from-files"]}),p=await b.newPage({viewport:{width:1080,height:1920}});
+const own=["/usr/bin/google-chrome","/usr/bin/chromium"].find(existsSync);
+const b=await chromium.launch({...(own?{executablePath:own}:{}),args:["--allow-file-access-from-files"]}),p=await b.newPage({viewport:{width:1080,height:1920}});
 p.on("pageerror",e=>console.log("ERR",e.message));await p.goto("file://" + process.cwd() + "/reel.html");await p.evaluate(()=>window.ready.then(()=>1));
 const D=await p.evaluate(()=>DUR);console.log("dur",D);
 if(process.argv[2]==="stills"){for(const t of process.argv[3].split(",")){await p.evaluate(t=>render(t),+t);await p.screenshot({path:`st_${t}.jpg`,type:"jpeg",quality:92})}await b.close();process.exit()}

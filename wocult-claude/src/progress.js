@@ -13,7 +13,8 @@ export const JOBS = {
   changes: { from: ["comment"], to: "draft_sent", usual: 5, title: "We are changing the draft", doing: "Making your changes and checking the draft again", what: "The new draft", note: "Anything to add to your changes? (optional)" },
   linkedin: { from: ["social_requested", "social_note"], to: "social_sent", usual: 8, title: "We are making the LinkedIn posts", doing: "Writing three posts and drawing the artwork", what: "The LinkedIn posts", note: "Anything we should know? (optional)" },
   instagram: { from: ["insta_requested", "insta_note"], to: "insta_sent", usual: 8, title: "We are making the Instagram posts", doing: "Writing the captions and drawing the artwork", what: "The Instagram posts", note: "Anything we should know? (optional)" },
-  reel: { from: ["reel_requested", "reel_note"], to: "reel_sent", usual: 8, title: "We are writing the reel", doing: "Checking the facts and writing it scene by scene", what: "The script", note: "Anything to add to your brief? (optional)" }
+  reel: { from: ["reel_requested", "reel_note"], to: "reel_sent", usual: 8, title: "We are writing the reel", doing: "Checking the facts and writing it scene by scene", what: "The script", note: "Anything to add to your brief? (optional)" },
+  video: { from: ["reel_go"], to: "reel_video", usual: 30, most: 50, stuck: 75, title: "We are making your reel", doing: "Drawing the scenes, filming them and adding the music", what: "The video", note: "Anything to add? (optional)" }
 };
 const TYPES = [...new Set(["chose_pass", "desk_note", "social_problem", "insta_problem", "reel_problem", ...Object.values(JOBS).flatMap((j) => [...j.from, j.to])])];
 
@@ -29,7 +30,7 @@ export function usualTime(events, kind) {
   const last = took.slice(-8).sort((a, b) => a - b);
   if (last.length < 3) return job.usual * MIN;
   const mid = last.length >> 1, middle = last.length % 2 ? last[mid] : (last[mid - 1] + last[mid]) / 2;
-  return Math.min(20 * MIN, Math.max(2 * MIN, middle));
+  return Math.min((job.most || 20) * MIN, Math.max(2 * MIN, middle));
 }
 
 const steps = (list) => `<ul class="steps">${list.map(([done, text]) => `<li class="${done ? "done" : "now"}"><span aria-hidden="true">${done ? "✓" : "●"}</span> ${text}</li>`).join("")}</ul>`;
@@ -47,7 +48,7 @@ async function working(d, s, kind, claimed, at) {
   const usual = usualTime(results, kind), from = Date.parse(asked);
   const begun = (await d.q("SELECT at FROM events WHERE story_id = ? AND type = 'started' AND at >= ? ORDER BY id LIMIT 1", s.id, asked).first())?.at || claimed;
   const got = [true, `Request received, ${clock(from)}`], note = job.note;
-  if (at - from > STUCK * MIN) return box("stuck", "Something may have gone wrong", `${steps([got, ...(begun ? [[true, `Work started, ${clock(begun)}`]] : [])])}<p>This has taken over ${STUCK} minutes. The desk checks for unfinished stories every two hours from early morning to 11.40 pm, and tries again at one of the next checks. If nothing comes by then, tell Claude in the Wocult project that story #${s.id} is stuck.</p>`, { note });
+  if (at - from > (job.stuck || STUCK) * MIN) return box("stuck", "Something may have gone wrong", `${steps([got, ...(begun ? [[true, `Work started, ${clock(begun)}`]] : [])])}<p>This has taken over ${job.stuck || STUCK} minutes. The desk checks for unfinished stories every two hours from early morning to 11.40 pm, and tries again at one of the next checks. If nothing comes by then, tell Claude in the Wocult project that story #${s.id} is stuck.</p>`, { note });
   if (!begun) {
     const since = new Date(at - 45 * MIN).toISOString();
     const ahead = await d.q("SELECT id FROM stories WHERE id != ?1 AND status IN ('draft_requested','work_requested','changes_requested') AND claimed_at > ?2 UNION SELECT story_id FROM social WHERE story_id != ?1 AND claimed_at > ?2 UNION SELECT story_id FROM instagram WHERE story_id != ?1 AND claimed_at > ?2 UNION SELECT story_id FROM reels WHERE story_id != ?1 AND claimed_at > ?2 LIMIT 1", s.id, since).first();
@@ -83,8 +84,11 @@ export async function storyState(d, s, who, { link, names, idea, richText, holdT
   const options = async (row, path, word) => { const out = []; for (const [n, p] of JSON.parse(row.posts || "[]").entries()) out.push({ label: `${word} ${n + 1}${p.recommended ? " (our pick)" : ""}`, url: await link(path, s.id, row.version, n, who) }); return out; };
   if (busy(ig)) return at0(4, await working(d, s, "instagram", ig.claimed_at, at));
   if (busy(rl)) return at0(4, await working(d, s, "reel", rl.claimed_at, at));
+  if (rl?.status === "video_requested") return at0(4, await working(d, s, "video", rl.claimed_at, at));
   const n = JSON.parse((await d.meta(`social_post:${s.id}`)) || "{}").n ?? 0;
-  if (rl) return at0(4, box("ready", "Your reel script is ready", "<p>Read it scene by scene, and ask for changes in the box under it.</p>", { pick: 0, frames: [{ label: "Reel script", url: await link("reelview", s.id, rl.version, 0, who) }, ...(ig?.status === "with_editors" ? await options(ig, "instapost", "Post") : !ig && li && !busy(li) && li.status !== "with_editors" ? [{ label: "Create a post", url: await link("post", s.id, li.version, n, who) }] : [])] }));
+  const stop = rl ? await d.q("SELECT type, text FROM events WHERE story_id = ? AND type IN ('reel_problem','reel_sent','reel_go','reel_video') ORDER BY id DESC LIMIT 1", s.id).first() : null;
+  const [head, tell, tab] = rl?.status === "posted" ? ["The reel is on Instagram", "<p>Nothing else is needed.</p>", "The reel"] : rl?.status === "video_ready" ? ["Your reel is ready", "<p>Watch it, then save it and post it from your phone, or ask for changes.</p>", "The reel"] : stop?.type === "reel_problem" ? ["The reel was not made", `${richText(stop.text)}<p>You can change the script below, or give the go-ahead again.</p>`, "Reel script"] : ["Your reel script is ready", "<p>Read it scene by scene. At the end, give the go-ahead for the video or ask for changes.</p>", "Reel script"];
+  if (rl) return at0(4, box(rl.status === "posted" ? "done" : stop?.type === "reel_problem" ? "problem" : "ready", head, tell, { pick: 0, frames: [{ label: tab, url: await link("reelview", s.id, rl.version, 0, who) }, ...(ig?.status === "with_editors" ? await options(ig, "instapost", "Post") : !ig && li && !busy(li) && li.status !== "with_editors" ? [{ label: "Create a post", url: await link("post", s.id, li.version, n, who) }] : [])] }));
   const reelTab = { label: "Create a reel", url: await link("reel", s.id, who) }, failed = await d.q("SELECT type, text FROM events WHERE story_id = ? AND type IN ('reel_problem','reel_requested') ORDER BY id DESC LIMIT 1", s.id).first();
   if (failed?.type === "reel_problem") return at0(4, box("problem", "The reel was not written", `${richText(failed.text)}<p>You can change your brief below and send it again.</p>`, { pick: 0, frames: [reelTab, ...(ig?.status === "with_editors" ? await options(ig, "instapost", "Post") : [])] }));
   if (ig?.status === "posted") return at0(5, box("done", "All done", `<p>This story is live, and its Instagram post is out. Nothing else is needed. If you want a reel too, tell us below.</p>${live}`, { frames: [reelTab] }));

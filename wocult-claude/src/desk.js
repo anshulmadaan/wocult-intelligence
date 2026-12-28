@@ -1,7 +1,7 @@
 // The editorial desk: ideas and drafts go out by email, and the two editors decide.
 // Claude's tools can pitch, draft and revise. They cannot publish. Publishing happens only in
 // publish() below, after an editor gives the 6-digit code, and only for the exact version they saw.
-import { reelForm, reelScript, readBrief, voicePart } from "./reels.js";
+import { reelForm, reelScript, reelVideo, readBrief, voicePart } from "./reels.js";
 import { ToolError, need, hmac, sameSecret, escapeHtml, words, legalCheck } from "./lib.js";
 import { serveArt, makeArt, slideImages } from "./art.js";
 import { SPOTS, usual, place, canPick, offered } from "./places.js";
@@ -168,6 +168,39 @@ export function desk(env) {
     if (!r.meta.changes) return false;
     await log(id, who, `${NETWORKS[net].log}_note`, text);
     await wake().catch(() => {});
+    return true;
+  }
+
+  // The go-ahead for a reel, or changes to a finished video. Only an editor's button starts this (Anshul, 28 December 2026).
+  async function goReel(id, version, who, note = "") {
+    const r = await q("UPDATE reels SET status = 'video_requested', claimed_at = NULL, tries = 0, updated_at = ? WHERE story_id = ? AND version = ? AND status IN ('with_editors','video_ready')", now(), id, version).run();
+    if (!r.meta.changes) return false;
+    if (note) await log(id, who, "reel_note", note);
+    await log(id, who, "reel_go"); await wake().catch(() => {});
+    return true;
+  }
+  // The finished file, sent by the task that made it. The address is signed for one story and one script.
+  async function saveReelVideo(id, version, bytes, credit) {
+    const s = await story(id), row = await social(id, "reel"), size = bytes.byteLength, no = (status, text) => ({ status, text });
+    if (!s || !row || row.version !== version || row.status !== "video_requested") return no(409, "This reel is not waiting for a video. Call desk_queue again.");
+    if (size > 60e6) return no(413, "The file is over 60 MB. Film it again with a higher crf.");
+    if (size < 50000 || new TextDecoder().decode(bytes.slice(4, 8)) !== "ftyp") return no(400, "This is not an MP4 file.");
+    const { results: late } = row.claimed_at ? await q("SELECT who, text FROM events WHERE story_id = ? AND type = 'reel_note' AND at > ? ORDER BY id", id, row.claimed_at).all() : { results: [] };
+    if (late.length) { await q("UPDATE reels SET claimed_at = ? WHERE story_id = ?", now(), id).run(); return no(409, `Not saved yet. The editors added this while you were working: ${late.map((e) => `${PEOPLE[e.who]?.name || e.who}: "${e.text}"`).join(" / ")}. Do what it asks, then send the file again.`); }
+    const key = `${[...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 43)}.mp4`;
+    await env.DESK_ART.put(key, bytes, { httpMetadata: { contentType: "video/mp4" } });
+    const posts = JSON.parse(row.posts || "[]"), old = posts[0]?.video?.key, line = String(credit || "").replace(/\s+/g, " ").trim().slice(0, 200);
+    posts[0].video = { key, size, at: now() }; if (line && !/Scott Buckley/.test(posts[0].caption)) posts[0].caption += `\n\n${line}`;
+    await q("UPDATE reels SET status = 'video_ready', posts = ?, claimed_at = NULL, tries = 0, updated_at = ? WHERE story_id = ?", JSON.stringify(posts), now(), id).run();
+    if (old) await env.DESK_ART.delete(old).catch(() => {});
+    await log(id, "claude", "reel_video", `${Math.round(size / 1e5) / 10} MB`);
+    await mail(`Your reel is ready: ${s.title}`, async (who) => `<h1>Your reel is ready</h1><p>${escapeHtml(posts[0].title)}</p><p>Watch it in the story window. Then save it and post it from your phone, or ask for changes. Nothing has been posted.</p>${button(BASE + await windowLink({ sign }, id, who), "Watch the reel", true)}`);
+    return no(200, "Saved. Both editors have been told.");
+  }
+  async function reelPosted(id, version, who) {
+    const r = await q("UPDATE reels SET status = 'posted', updated_at = ? WHERE story_id = ? AND version = ? AND status = 'video_ready'", now(), id, version).run(); if (!r.meta.changes) return false;
+    const s = await story(id); await log(id, who, "reel_posted");
+    await mail(`The reel is on Instagram: ${s.title}`, () => `<h1>The reel is on Instagram</h1><p>${escapeHtml(PEOPLE[who].name)} has posted it. You do not need to do anything.</p>`, Object.keys(PEOPLE).filter((w) => w !== who)).catch(() => {});
     return true;
   }
 
@@ -513,7 +546,7 @@ export function desk(env) {
     if (stale || slow) await wake(5).catch(() => {});
   }
 
-  return { keepPicture: (url) => keepPicture(env, url), db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, askReel, reelBrief, reelVoice, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
+  return { keepPicture: (url) => keepPicture(env, url), db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, askReel, goReel, saveReelVideo, reelPosted, reelBrief, reelVoice, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
 }
 
 export const storyDate = (s) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" }).format(new Date(s.published_at));
@@ -663,7 +696,8 @@ const tagList = (p) => {
 };
 const artUrl = (key, name) => `${BASE}/desk/art/${key}${name ? `/${name}` : ""}`;
 const kind = (p, net) => (net === "instagram" ? (p.format === "carousel" ? `Carousel of ${p.slides} images` : "One image") : p.format === "carousel" ? `Carousel (PDF), ${p.slides} slides` : "Single image");
-export const reelEmail = async (d, s, r, who) => `<p class="m">#${s.id} · ${escapeHtml(s.section)} · Reel</p><h1>${escapeHtml(r.title)}</h1><p>The script for your reel is ready: ${r.scenes.length} scenes. Read it in the story window, and ask for changes there.</p>${button(BASE + await windowLink(d, s.id, who), "Read the script", true)}${r.note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Please read first</b></p>${richText(r.note)}</div>` : ""}`;
+export const reelEmail = async (d, s, r, who) => `<p class="m">#${s.id} · ${escapeHtml(s.section)} · Reel</p><h1>${escapeHtml(r.title)}</h1><p>The script for your reel is ready: ${r.scenes.length} scenes. Read it in the story window. There you give the go-ahead for the video, or ask for changes.</p>${button(BASE + await windowLink(d, s.id, who), "Read the script", true)}${r.note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Please read first</b></p>${richText(r.note)}</div>` : ""}`;
+export const reelProblemEmail = async (d, s, text, who) => `<p class="m">#${s.id} · ${escapeHtml(s.section)} · Reel</p><h1>The reel was not made</h1>${richText(text)}<p>In the story window you can change the script or give the go-ahead again.</p>${button(BASE + await windowLink(d, s.id, who), "Open the story window", true)}`;
 export async function socialEmail(d, s, version, posts, note, who, net = "linkedin") {
   const { name, one, post } = NETWORKS[net], insta = net === "instagram";
   let html = `<p class="m">#${s.id} · ${escapeHtml(s.section)} · ${name}${version > 1 ? ` · Version ${version}` : ""}</p><h1>${escapeHtml(s.title)}</h1><p>${insta ? "Choose one image or a carousel. <b>Open the one you like on your phone</b>, because music can be added only in the Instagram app." : "Three angles, each with its own artwork. Open the one you like to post it."}</p>${button(BASE + await windowLink(d, s.id, who), "See them all in the story window")}${note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(note)}</div>` : ""}`;
@@ -717,7 +751,7 @@ async function windowNote(d, env, s, who, raw) {
     if (by !== who) return { ok: false, message: `${PEOPLE[by]?.name || "Someone"} is working on this one. You can add your changes when it is ready.` };
     await d.addNote(s.id, who, note); return { ok: true, message: "We have your note and will use it." };
   }
-  for (const net of s.status === "published" ? Object.keys(NETWORKS) : []) if (["requested", "changes_requested"].includes((await d.social(s.id, net))?.status)) { await d.socialNote(s.id, who, note, net); return { ok: true, message: "We have your note and will use it." }; }
+  for (const net of s.status === "published" ? Object.keys(NETWORKS) : []) if (["requested", "changes_requested", "video_requested"].includes((await d.social(s.id, net))?.status)) { await d.socialNote(s.id, who, note, net); return { ok: true, message: "We have your note and will use it." }; }
   return { ok: false, message: "The work is already finished, so this was not sent. Use the box for changes instead." };
 }
 
@@ -733,12 +767,19 @@ const CLOSE = `{const r=document.getElementById("reel"),b=document.getElementByI
 const nonce = () => crypto.randomUUID().replace(/-/g, "");
 function page(body, status = 200, script = "") {
   const n = nonce();
-  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Wocult desk</title><style>body{font:16px/1.55 Arial,sans-serif;background:#FAF7F2;color:#2E2E30;margin:0}main{max-width:520px;margin:0 auto;padding:40px 20px}h1{font:700 26px/1.3 Merriweather,Georgia,serif}label{display:block;font-weight:700;margin:22px 0 6px}textarea,input[type=text],input[type=password]{width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid #6B665F;border-radius:4px;background:#fff}textarea{min-height:130px}img{max-width:100%;height:auto;display:block;border-radius:4px}a.go{display:inline-block;margin-top:14px;padding:12px 20px;font-weight:700;background:#FFC500;color:#2E2E30;border-radius:4px;text-decoration:none}button{margin-top:12px;padding:12px 20px;font:inherit;font-weight:700;background:#FFC500;color:#2E2E30;border:0;border-radius:4px;cursor:pointer}form+form{border-top:1px solid #CFC7BA;margin-top:32px}.check{font-weight:400}fieldset{border:0;padding:0;margin:26px 0 0}legend{font-weight:700;padding:0;margin-bottom:8px}.pick{display:flex;gap:12px;align-items:flex-start;font-weight:400;margin:0 0 8px;padding:12px;background:#fff;border:1px solid #CFC7BA;border-radius:4px;cursor:pointer}.pick:has(:checked){border-color:#2E2E30;box-shadow:inset 0 0 0 1px #2E2E30}.pick input{margin:4px 0 0;flex:none;accent-color:#2E2E30}.pick small{display:block;color:#6B665F;margin-top:3px}h2.part{font:700 20px/1.35 Merriweather,Georgia,serif;margin:28px 0 0}</style><main>${body}</main><script nonce="${n}">document.addEventListener("submit",e=>{const b=e.target.querySelector("button:not([type=button])");if(b)setTimeout(()=>{b.disabled=true;b.textContent="One moment..."})});addEventListener("pageshow",e=>{if(e.persisted)location.reload()});${script}</script></html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex", "Content-Security-Policy": `default-src 'none'; img-src https:; connect-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-${n}'; form-action 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'` } });
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Wocult desk</title><style>body{font:16px/1.55 Arial,sans-serif;background:#FAF7F2;color:#2E2E30;margin:0}main{max-width:520px;margin:0 auto;padding:40px 20px}h1{font:700 26px/1.3 Merriweather,Georgia,serif}label{display:block;font-weight:700;margin:22px 0 6px}textarea,input[type=text],input[type=password]{width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid #6B665F;border-radius:4px;background:#fff}textarea{min-height:130px}img{max-width:100%;height:auto;display:block;border-radius:4px}a.go{display:inline-block;margin-top:14px;padding:12px 20px;font-weight:700;background:#FFC500;color:#2E2E30;border-radius:4px;text-decoration:none}button{margin-top:12px;padding:12px 20px;font:inherit;font-weight:700;background:#FFC500;color:#2E2E30;border:0;border-radius:4px;cursor:pointer}form+form{border-top:1px solid #CFC7BA;margin-top:32px}.check{font-weight:400}fieldset{border:0;padding:0;margin:26px 0 0}legend{font-weight:700;padding:0;margin-bottom:8px}.pick{display:flex;gap:12px;align-items:flex-start;font-weight:400;margin:0 0 8px;padding:12px;background:#fff;border:1px solid #CFC7BA;border-radius:4px;cursor:pointer}.pick:has(:checked){border-color:#2E2E30;box-shadow:inset 0 0 0 1px #2E2E30}.pick input{margin:4px 0 0;flex:none;accent-color:#2E2E30}.pick small{display:block;color:#6B665F;margin-top:3px}h2.part{font:700 20px/1.35 Merriweather,Georgia,serif;margin:28px 0 0}</style><main>${body}</main><script nonce="${n}">document.addEventListener("submit",e=>{const b=e.target.querySelector("button:not([type=button])");if(b)setTimeout(()=>{b.disabled=true;b.textContent="One moment..."})});addEventListener("pageshow",e=>{if(e.persisted)location.reload()});${script}</script></html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Frame-Options": "SAMEORIGIN", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex", "Content-Security-Policy": `default-src 'none'; img-src https:; media-src https:; connect-src 'self'; style-src 'unsafe-inline'; script-src 'nonce-${n}'; form-action 'self'; frame-src 'self'; frame-ancestors 'self'; base-uri 'none'` } });
 }
 const gone = () => page("<h1>This link does not work</h1><p>Use the buttons in the newest desk email.</p>", 404);
 
 export async function deskSite(request, env) {
   const parts = new URL(request.url).pathname.split("/").slice(2);
+  // The task that filmed a reel sends the file here. The address is signed, and works only while that reel is waited for.
+  if (request.method === "PUT" && parts[0] === "reelvideo" && parts.length === 4) {
+    const d = desk(env), [, id, version, sig] = parts, say = (r) => new Response(`${r.text}\n`, { status: r.status, headers: { "Content-Type": "text/plain" } });
+    if (![id, version].every((n) => /^\d+$/.test(n)) || !(await sameSecret(sig, await d.sign("reelvideo", Number(id), Number(version))))) return say({ status: 404, text: "This address does not work." });
+    if (Number(request.headers.get("content-length")) > 60e6) return say({ status: 413, text: "The file is over 60 MB. Film it again with a higher crf." });
+    return say(await d.saveReelVideo(Number(id), Number(version), await request.arrayBuffer(), request.headers.get("X-Music-Credit")));
+  }
   if (!["GET", "POST"].includes(request.method)) return new Response("Method not allowed", { status: 405 });
   // A page opened on its own, from an email or an older tab, becomes the story window, so every step follows in one tab.
   const alone = request.headers.get("Sec-Fetch-Dest") === "document", carryOn = async (id, who, pick) => storyWindow(d, await d.story(id), who, pick);
@@ -773,7 +814,7 @@ export async function deskSite(request, env) {
     if (parts[0] === "story") return storyWindow(d, s, who);
     return Response.json(form ? await windowNote(d, env, s, who, form.get("note")) : await stateFor(d, s, who), { headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex" } });
   }
-  if (parts[0] === "art" && [2, 3].includes(parts.length)) return serveArt(env, parts[1], parts[2]);
+  if (parts[0] === "art" && [2, 3].includes(parts.length)) return serveArt(env, parts[1], parts[2], request);
   // A reel: the brief first, then the script to read and change.
   if (parts[0] === "reel" && parts.length === 4) {
     const [, id, who, sig] = parts;
@@ -794,10 +835,16 @@ export async function deskSite(request, env) {
     const s = await d.story(Number(id)), row = s && await d.social(s.id, "reel"), r = JSON.parse(row?.posts || "[]")[0]; if (!r) return gone();
     if (alone && !form) return carryOn(s.id, who);
     if (row.version !== Number(version)) return page("<h1>There is a newer script</h1><p>Please open the story window for the latest one.</p>");
-    const text = String(form?.get("comment") || "").trim().slice(0, 5000);
-    if (text) return (await d.changeSocial(s.id, row.version, who, text, "reel")) ? alone ? carryOn(s.id, who) : page("<h1>We have your changes</h1><p>We are changing the script now. The new one opens here.</p>") : page("<h1>This has moved on</h1><p>Please open the story window for the latest script.</p>");
+    const text = String(form?.get("comment") || "").trim().slice(0, 5000), ready = ["video_ready", "posted"].includes(row.status) && r.video, moved = page("<h1>This has moved on</h1><p>Please open the story window for the latest version.</p>");
+    const then = (ok, title, body) => (ok ? alone ? carryOn(s.id, who) : page(`<h1>${title}</h1><p>${body}</p>`) : moved);
+    if (form?.get("posted")) return then(await d.reelPosted(s.id, row.version, who), "Thank you, noted", "The other editor gets an email, so it is not posted twice.");
+    if (form?.get("go")) { const ok = await d.goReel(s.id, row.version, who); if (ok) await d.log(s.id, who, "reel_voice", "no"); return then(ok, "We are making your reel", "It opens here when it is ready, usually in 20 to 40 minutes, and comes by email. You can close this tab."); }
+    if (text) return ready ? then(await d.goReel(s.id, row.version, who, text), "We have your changes", "We are changing the video now. The new one opens here.") : then(await d.changeSocial(s.id, row.version, who, text, "reel"), "We have your changes", "We are changing the script now. The new one opens here.");
     const voice = String(form?.get("voice") || ""); if (["yes", "no"].includes(voice)) await d.log(s.id, who, "reel_voice", voice);
-    return page(`<h1>${escapeHtml(r.title)}</h1>${r.note ? `<div style="background:#FFF6DC;border:1px solid #E3C766;border-radius:4px;padding:4px 16px 14px"><p><b>Please read first</b></p>${richText(r.note)}</div>` : ""}${reelScript(r)}<button type="button" id="copy">Copy the caption</button><form method="post" style="border-top:1px solid #CFC7BA;margin-top:32px"><label for="t">Want something changed?</label><textarea id="t" name="comment" maxlength="5000" required></textarea><button>Send changes</button></form>${voicePart(r, s.id, await d.reelVoice(s.id))}`, 200, "document.getElementById('copy').onclick=async(e)=>{const t=document.getElementById('caption');try{await navigator.clipboard.writeText(t.value)}catch{t.select();document.execCommand('copy')}e.target.textContent='Copied'}" + (voice ? ";document.getElementById('voice').scrollIntoView()" : ""));
+    const note = r.note && !ready ? `<div style="background:#FFF6DC;border:1px solid #E3C766;border-radius:4px;padding:4px 16px 14px"><p><b>Please read first</b></p>${richText(r.note)}</div>` : "", change = row.status === "posted" ? "" : `<form method="post" style="border-top:1px solid #CFC7BA;margin-top:32px"><label for="t">Want something changed?</label><textarea id="t" name="comment" maxlength="5000" required></textarea><button style="background:#fff;border:1px solid #2E2E30">Send changes</button></form>`;
+    const making = row.status === "video_requested" ? "<p role=\"alert\"><b>The video is being made.</b> It opens in the story window when it is ready.</p>" : "";
+    const inner = ready ? `${s.legal ? "<p><b>This story explains the law.</b> Please make sure Ajay is happy with the reel before you post it.</p>" : ""}${reelVideo(r, artUrl(r.video.key), row.status === "posted")}${change}` : `${reelScript(r)}<button type="button" id="copy">Copy the caption</button>${making || voicePart(r, s.id, await d.reelVoice(s.id), s.legal) + change}`;
+    return page(`<h1>${escapeHtml(r.title)}</h1>${note}${inner}`, 200, "document.getElementById('copy').onclick=async(e)=>{const t=document.getElementById('caption');try{await navigator.clipboard.writeText(t.value)}catch{t.select();document.execCommand('copy')}e.target.textContent='Copied'}" + (voice ? ";document.getElementById('voice')?.scrollIntoView()" : ""));
   }
   const net = Object.keys(NETWORKS).find((k) => [NETWORKS[k].ask, NETWORKS[k].post].includes(parts[0])), { name, one, ask, post: postPath } = NETWORKS[net] || {};
   if (net && parts[0] === ask && parts.length === 4) {

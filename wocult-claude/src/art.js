@@ -79,11 +79,20 @@ export async function makeArt(env, section, date, a, network = "linkedin") {
   return network === "instagram" ? { preview } : { preview, file: await draw(env, "pdf", artHtml(list), { width: 1080, height: 1350 }) };
 }
 
-export async function serveArt(env, key, name) {
-  if (!/^[\w-]{43}\.(jpg|pdf)$/.test(key)) return new Response("Not found", { status: 404 });
-  const o = await env.DESK_ART.get(key);
+export async function serveArt(env, key, name, request) {
+  if (!/^[\w-]{43}\.(jpg|pdf|mp4)$/.test(key)) return new Response("Not found", { status: 404 });
+  // iPhones ask for a video in pieces and will not play it otherwise.
+  const part = key.endsWith(".mp4") && /^bytes=\d*-\d*$/.test(request?.headers.get("range") || "") && request.headers.get("range") !== "bytes=-";
+  const o = await env.DESK_ART.get(key, part ? { range: request.headers } : undefined);
   if (!o) return new Response("Not found", { status: 404 });
   const headers = { "Content-Type": o.httpMetadata?.contentType || "application/octet-stream", "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex" };
   if (name) headers["Content-Disposition"] = `attachment; filename="${name.replace(/[^\w-]/g, "")}.${key.split(".")[1]}"`;
+  if (key.endsWith(".mp4")) headers["Accept-Ranges"] = "bytes";
+  if (part && o.range) {
+    const from = o.range.suffix ? Math.max(0, o.size - o.range.suffix) : o.range.offset || 0, length = o.range.suffix ? o.size - from : o.range.length ?? o.size - from;
+    headers["Content-Range"] = `bytes ${from}-${from + length - 1}/${o.size}`; headers["Content-Length"] = String(length);
+    return new Response(o.body, { status: 206, headers });
+  }
+  headers["Content-Length"] = String(o.size);
   return new Response(o.body, { headers });
 }
