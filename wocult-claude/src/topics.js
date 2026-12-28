@@ -12,6 +12,11 @@ export const MOST_NOW = 8, A_DAY = 12, EACH_A_DAY = 4;
 const HOUR = 3600000, now = () => new Date().toISOString(), ago = (h) => new Date(Date.now() - h * HOUR).toISOString();
 // Share tips and daily price lists carry the same names and are never the story.
 const NOISE = /shares? (price|jump|rall|rocket|surge|slip|fall|gain|in focus|to buy)|stocks? (to|in|market)|\bsensex\b|\bnifty\b|technical chart|target price|multibagger|(gold|silver) (rate|price)|answer key|horoscope|quote of the day|\bquiz\b|photos?:|in pics/i;
+// For alerts only (Anshul, 28 December 2026). The scans still see all of these and may suggest one with a good angle.
+const MARKET = /dalal street|(stock|share|equity) markets?(?!.*(scam|fraud|cheat|dup))|\bIPO\b|brokerage|investors? (bet|eye|cheer)/i, VIDEO = /\/(videoshow|videos?)\//i;
+// The 8th Pay Commission is told only when something happens: a date, a notice, a decision, a reply in Parliament or a union's demand.
+const HAPPENED = { "8th Pay Commission": { on: /\b(notif|notice|announc|approv|cabinet|minist|parliament|lok sabha|rajya sabha|memorand|submi|meets?\b|meeting|panel|consult|more time|extend|extension|delay|deadline|timeline|dates?\b|unions\b|union (demand|leader|write|seek)|employees'? union|federation|staff side|jcm\b|demand|terms of reference|gazette|questionnaire|portal|chairperson|centre (says|clears|sets|rejects)|govt (says|clears|sets|rejects)|government (says|clears|sets|rejects))/i, skip: /calculat|scenario|estimat|project(ed|ion)|how much|expected salary|fiscal deficit|analyst|morgan|motilal|axis bank|jefferies/i } };
+const alertable = (t, i) => { const h = HAPPENED[t.name]; return t.fits(i.title) && !MARKET.test(i.title) && !VIDEO.test(i.url || "") && (!h || (h.on.test(i.title) && !h.skip.test(i.title))); };
 const T = (name, shelf, question, about, event, skip, starts_at, search, due = null) => ({ name, shelf, question, about, event, skip, starts_at, search, due });
 const START = [
   T("Bank and cyber attacks", "now", "Is my salary account safe, and who pays if money goes?", ["bank", "upi", "npci", "rbi", "cert-in", "paytm", "phonepe", "aadhaar", "digilocker", "epfo", "cyberattack", "cyber attack", "cybersecurity", "cyber fraud"], ["cyber", "hacker", "hacked", "breach", "ransomware", "data leak", "deepfake", "phishing", "digital arrest", "dark web", "unauthorised transfer"], ["district", "cricket", "election", "inflation", "smallcap", "share market", "gun sales", "singapore", "china", "france", "asia nations", "coinbase"], "Banks tell the stock exchanges. CERT-In and the RBI warn the public.", ["bank cyber attack India customers", "CERT-In advisory", "RBI bank cyber incident"]),
@@ -41,14 +46,15 @@ export const topicById = async (db, id) => { const r = await db.prepare("SELECT 
 // Alerts for a dated event start a week before it.
 export const awake = (list) => list.filter((t) => t.status === "on" && (t.shelf === "now" || !t.due || Date.parse(t.due) - Date.now() < 7 * 24 * HOUR));
 const seenAt = (i) => (i.found_at && !i.first && i.found_at > i.at ? i.found_at : i.at);
-// Which topic a group of headlines belongs to. Only what appeared after the topic was put on the list counts as news.
-export const topicOf = (g, list) => list.find((t) => g.items.some((i) => seenAt(i) > (t.on_at || "")) && g.items.filter((i) => t.fits(i.title)).length * 3 >= g.items.length) || null;
+// What is new in a group for a topic: seen in the last three hours, after the topic went on the list, and worth an alert by itself.
+export const newFor = (g, t) => g.items.filter((i) => seenAt(i) > (t.on_at || "") && seenAt(i) > ago(3) && alertable(t, i)).sort((a, b) => a.at.localeCompare(b.at));
+export const topicOf = (g, list) => list.find((t) => newFor(g, t).length && g.items.filter((i) => t.fits(i.title)).length * 3 >= g.items.length) || null;
 
 // New documents on our original sources about a topic, before any newsroom has them.
 export async function fromTheSource(db, list) {
   if (!list.length) return [];
   const { results } = await db.prepare("SELECT s.name AS outlet, i.title, i.url, i.published, i.found_at FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 WHERE i.first = 0 AND s.active = 1 AND s.kind = 'original' ORDER BY i.found_at LIMIT 200").bind(ago(3)).all();
-  const mine = results.filter((i) => !i.published || i.published > ago(48)).map((i) => ({ ...i, at: i.found_at, topic: list.find((t) => i.found_at > (t.on_at || "") && t.fits(i.title)) })).filter((i) => i.topic);
+  const mine = results.filter((i) => !i.published || i.published > ago(48)).map((i) => ({ ...i, at: i.found_at, topic: list.find((t) => i.found_at > (t.on_at || "") && alertable(t, i)) })).filter((i) => i.topic);
   return (await unsent(db, mine.map((i) => ({ items: [i], outlets: [i.outlet], kind: i.topic, second_at: null, source: true }))));
 }
 
