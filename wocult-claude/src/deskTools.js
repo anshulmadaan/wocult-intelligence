@@ -169,7 +169,7 @@ export function deskTools(env, read, write) {
 
   write("desk_send_social", "Email LinkedIn or Instagram posts", "Email three LinkedIn or Instagram posts, each with artwork, for a story that is already live. The desk draws the artwork from its fixed template; you supply the words and a photo. Nothing is posted by this tool. Use preview first to see the artwork without sending.", {
     id: z.number().int().positive(), claim, network: z.enum(["linkedin", "instagram"]).optional().describe("Not needed: the desk knows it from the claim"), preview: z.boolean().describe("true draws the artwork and returns the addresses to look at. false emails the editors"),
-    posts: z.array(z.object({ angle: line(5, 70).describe("What this angle is, in a few plain words"), recommended: z.boolean().default(false), headline: line(10, 110).describe("The first line of the post. The desk makes it bold on LinkedIn"), text: line(80, 1600).describe("The rest of the post in short paragraphs separated by blank lines. No links and no hashtags"), alt: line(10, 300).describe("What the artwork shows, for people who cannot see it"), format: z.enum(["photo", "number", "carousel"]), ...artwork }).strict()).length(3),
+    posts: z.array(z.object({ angle: line(5, 70).describe("What this angle is, in a few plain words"), recommended: z.boolean().default(false), headline: line(10, 110).describe("The first line of the post. The desk makes it bold on LinkedIn"), text: line(80, 1600).describe("The rest of the post in short paragraphs separated by blank lines. No links and no hashtags"), alt: line(10, 300).describe("What the artwork shows, for people who cannot see it"), format: z.enum(["photo", "number", "carousel"]), comment_links: z.array(z.object({ label: line(3, 60).describe("For example Book tickets"), url: line(12, 500) }).strict()).max(2).optional().describe("LinkedIn only: more links for the first comment, after the story link, when an editor asks for them"), ...artwork }).strict()).length(3),
     note: z.string().max(800).default("").describe("Only what the editors need to know"), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
     const d = await open(), s = await d.story(a.id), rows = {};
@@ -189,6 +189,7 @@ export function deskTools(env, read, write) {
       need(!/\u2014/.test(all), `Post ${n + 1} has an em dash. Rewrite that sentence.`);
       need(!/https?:\/\/|www\.|(^|\s)#[A-Za-z]/.test(`${p.headline} ${p.text}`), `Post ${n + 1} has a link or a hashtag. ${insta ? "The desk ends the caption with the name of the site." : "The link goes in the first comment, which the desk adds."}`);
       need(!insta || !/first comment|link in (the )?(bio|comments)/i.test(all), `Post ${n + 1} points to a comment or the bio. On Instagram, say: Full story on wocult.com.`);
+      for (const x of p.comment_links || []) need(/^https:\/\/\S+$/.test(x.url), `Give the full https address for "${x.label}".`);
       for (const x of p.slides || []) need(x.paragraphs?.length || x.rows?.length, `The slide "${x.title}" is empty.`);
     }
     for (const u of new Set(a.posts.filter((p) => p.format !== "number").map((p) => p.photo_url))) await d.checkPicture({ url: u }, "posts");
