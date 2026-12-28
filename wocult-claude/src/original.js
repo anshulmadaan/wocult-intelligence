@@ -1,5 +1,5 @@
 // Original ideas: stories that start from a document, data or an official page, not from a media house (Anshul, 28 December 2026).
-import { WORK, alike, mediaItems, weights, words } from "./radar.js";
+import { WORK, alike, index, mediaItems, weights } from "./radar.js";
 import { indiaLines } from "./sources.js";
 import { siteOf } from "./sites.js";
 
@@ -21,15 +21,14 @@ const NAMES = /Reserve Bank of India|(All India|Indian?) (Financial|Overseas) (I
 // Things already on a page when we began to watch it count too, if the page gives a recent date. A study can wait longer than an order.
 export async function untold(db) {
   const since = new Date(Date.now() - DAYS * day).toISOString();
-  const { results } = await db.prepare("SELECT i.rowid AS item, s.name AS source, i.title, i.url, i.published, i.found_at, substr(d.text, 1, 60000) AS text FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 LEFT JOIN source_docs d ON d.url = i.url WHERE s.active = 1 AND s.kind = 'original' AND (i.first = 0 OR i.published > ?2) ORDER BY coalesce(i.published, i.found_at) DESC LIMIT 1500").bind(since, new Date(Date.now() - STUDY_DAYS * day).toISOString()).all();
+  const { results } = await db.prepare("SELECT i.rowid AS item, s.name AS source, i.title, i.url, i.published, i.found_at, substr(d.text, 1, 15000) AS text FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 LEFT JOIN source_docs d ON d.url = i.url WHERE s.active = 1 AND s.kind = 'original' AND (i.first = 0 OR i.published > ?2) ORDER BY coalesce(i.published, i.found_at) DESC LIMIT 1500").bind(since, new Date(Date.now() - STUDY_DAYS * day).toISOString()).all();
   const seen = new Set(), pool = results.filter((i) => !seen.has(i.url) && seen.add(i.url) && !under(hostOf(i.url), REPORTS_NEWS)); if (!pool.length) return [];
   const mine = (await db.prepare("SELECT title, source_url FROM stories WHERE created_at > ?").bind(new Date(Date.now() - 30 * day).toISOString()).all()).results;
-  const media = await mediaItems(db, 24 * 7), idf = weights([...media, ...pool].map((i) => i.title)), where = new Map();
-  media.forEach((m, n) => { for (const w of words(m.title)) { const l = where.get(w); if (l) l.push(n); else where.set(w, [n]); } });
-  const told = (i) => { const count = new Map(); for (const w of words(i.title)) for (const n of where.get(w) || []) count.set(n, (count.get(n) || 0) + 1); return [...count].some(([n, c]) => c > 1 && alike(i.title, media[n].title, idf) >= 0.5); };
+  const media = await mediaItems(db, 24 * 7), idf = weights([...media, ...pool].map((i) => i.title)), near = index(media.map((m) => m.title)), sent = index(mine.map((m) => m.title)), links = new Set(mine.map((m) => m.source_url));
+  const told = (i) => near(i.title).some((n) => alike(i.title, media[n].title, idf) >= 0.5);
   const each = new Map();
   return pool.map((i) => { const india = indiaLines(`${i.title}.\n${i.text || ""}`.replace(NAMES, ""), 4), work = WORK.test(i.title) || WORK.test((i.text || "").slice(0, 1500)); return { ...i, india, score: (india.length ? 2 : 0) + (work ? 2 : 0) }; })
-    .filter((i) => i.score && !mine.some((s) => s.source_url === i.url || alike(i.title, s.title, idf) >= 0.5) && !told(i))
+    .filter((i) => i.score && !links.has(i.url) && !sent(i.title).some((n) => alike(i.title, mine[n].title, idf) >= 0.5) && !told(i))
     .sort((a, b) => b.score - a.score)
     .filter((i) => { const n = (each.get(i.source) || 0) + 1; each.set(i.source, n); return n <= 10; }).slice(0, MOST);
 }

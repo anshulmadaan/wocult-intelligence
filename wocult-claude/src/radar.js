@@ -4,26 +4,41 @@ export const WORK = /\blayoffs?\b|laid[- ]off|lay(s|ing)? off|job (cuts?|loss(es
 const OTHER = /\bmurder|behead|severed|\brap(e|ed|ist)\b|sexually|suicide|stabb|\bkill(s|ed|ing)?\b|\bdies\b|\bdead\b|\bbody found|missile|airstrike|hezbollah|hamas|\bcricket|\bIPL\b|\bodi\b|\bT20\b|\bwicket|\bactor\b|\bactress|box office|bollywood|wedding|chief of staff|horoscope|\bbless\b/i;
 const STOP = new Set("a an and are as at be been but by can could did do does for from had has have he her here his how if in into is it its may more most new no not now of off on one or our out over own say says said she should so some than that the their them then there these they this to too up us was we were what when where which who why will with would you your after against amid among all also about before during between check know need full list details explained explains live updates update top big key latest news india indian year years day days month months week 2026 2027 2025 crore lakh rs per cent first just get gets make makes take takes use still even much many who's here's what's india's report reports via vs through under while without next back told gives give set sets see sees two three four five".split(" "));
 const stem = (w) => w.replace(/'s$/, "").replace(/(ies)$/, "y").replace(/(sses|shes|ches|xes)$/, (m) => m.slice(0, -2)).replace(/([a-z]{3,})(ations?|ions?|ments?|ing|ed|s)$/, "$1");
-export const words = (title) => [...new Set(title.normalize("NFKC").toLowerCase().replace(/[’‘]/g, "'").replace(/h-1b/g, "h1b").replace(/([a-z])-([a-z])/g, "$1 $2").match(/[a-z0-9][a-z0-9']+/g) || [])].filter((w) => !STOP.has(w) && !/^\d{1,2}$/.test(w)).map(stem).filter((w) => w.length > 1);
+const split = (title) => [...new Set(title.normalize("NFKC").toLowerCase().replace(/[’‘]/g, "'").replace(/h-1b/g, "h1b").replace(/([a-z])-([a-z])/g, "$1 $2").match(/[a-z0-9][a-z0-9']+/g) || [])].filter((w) => !STOP.has(w) && !/^\d{1,2}$/.test(w)).map(stem).filter((w) => w.length > 1);
+
+// Taking a headline apart is the slow part, and the free plan stops anything that runs long, so each headline is taken
+// apart once and kept (28 December 2026: desk_gaps and desk_local were cut off in every scan that day).
+const KEPT = new Map(), MOST_KEPT = 30000;
+function parts(title) {
+  let p = KEPT.get(title);
+  if (!p) { if (KEPT.size >= MOST_KEPT) KEPT.clear(); const list = split(title); p = { list, set: new Set(list) }; KEPT.set(title, p); }
+  return p;
+}
+export const words = (title) => parts(title).list;
+// Which headlines hold a word. Only headlines that share two words can be the same story.
+export function index(titles) {
+  const where = new Map(); titles.forEach((t, n) => { for (const w of words(t)) { const l = where.get(w); if (l) l.push(n); else where.set(w, [n]); } });
+  return (title) => { const count = new Map(), out = []; for (const w of words(title)) for (const n of where.get(w) || []) { const c = (count.get(n) || 0) + 1; count.set(n, c); if (c === 2) out.push(n); } return out; };
+}
 
 export function weights(titles) {
-  const df = new Map(); for (const t of titles) for (const w of new Set(words(t))) df.set(w, (df.get(w) || 0) + 1);
+  const df = new Map(); for (const t of titles) for (const w of words(t)) df.set(w, (df.get(w) || 0) + 1);
   const n = Math.max(titles.length, 200); return (w) => Math.log(1 + n / (1 + (df.get(w) || 0)));
 }
 export function alike(a, b, idf) {
-  const A = new Set(words(a)), B = new Set(words(b)), shared = [...A].filter((w) => B.has(w)); if (shared.length < 2) return 0;
-  const sum = (s) => [...s].reduce((x, w) => x + idf(w), 0); return sum(shared) / Math.min(sum(A), sum(B));
+  const A = parts(a), B = parts(b), shared = A.list.filter((w) => B.set.has(w)); if (shared.length < 2) return 0;
+  const sum = (s) => { let x = 0; for (const w of s) x += idf(w); return x; }; return sum(shared) / Math.min(sum(A.list), sum(B.list));
 }
 // items: { outlet, title, url, at }. Returns groups of the same story, the widest first.
 export function group(items, idf, near = 0.4, hours = 30) {
-  const list = [...items].sort((a, b) => a.at.localeCompare(b.at)).map((i) => { const w = words(i.title); return { ...i, w, sum: w.reduce((x, t) => x + idf(t), 0) }; }), where = new Map(), groups = [];
+  const list = [...items].sort((a, b) => a.at.localeCompare(b.at)).map((i) => { const w = words(i.title); return { ...i, w, ms: Date.parse(i.at), sum: w.reduce((x, t) => x + idf(t), 0) }; }), where = new Map(), groups = [];
   list.forEach((i, n) => {
-    const shared = new Map(); for (const t of i.w) for (const m of where.get(t) || []) { const s = shared.get(m) || [0, 0]; shared.set(m, [s[0] + 1, s[1] + idf(t)]); }
-    const by = new Map(); for (const [m, [count, sum]] of shared) if (count > 1 && Date.parse(i.at) - Date.parse(list[m].at) < hours * 3600000) { const g = list[m].g; by.set(g, [...(by.get(g) || []), sum / Math.min(i.sum, list[m].sum)]); }
+    const shared = new Map(); for (const t of i.w) { const weight = idf(t); for (const m of where.get(t) || []) { const s = shared.get(m); if (s) { s[0]++; s[1] += weight; } else shared.set(m, [1, weight]); } }
+    const by = new Map(); for (const [m, [count, sum]] of shared) if (count > 1 && i.ms - list[m].ms < hours * 3600000) { const g = list[m].g, v = sum / Math.min(i.sum, list[m].sum), l = by.get(g); if (l) l.push(v); else by.set(g, [v]); }
     let best = null, score = near;
     for (const [g, s] of by) { s.sort((x, y) => y - x); const v = groups[g].length > 2 ? (s[0] + (s[1] || 0)) / 2 : s[0]; if (v >= score) { score = v; best = g; } }
     if (best === null) { best = groups.length; groups.push([]); }
-    i.g = best; groups[best].push(i); for (const t of i.w) where.set(t, [...(where.get(t) || []), n]);
+    i.g = best; groups[best].push(i); for (const t of i.w) { const l = where.get(t); if (l) l.push(n); else where.set(t, [n]); }
   });
   return groups.map((g) => ({ items: g.map(({ outlet, title, url, at }) => ({ outlet, title, url, at })), outlets: [...new Set(g.map((x) => x.outlet))] })).sort((a, b) => b.outlets.length - a.outlets.length);
 }
@@ -79,7 +94,7 @@ export async function breaking(db) {
 // Everything three or more newsrooms are running that we have not sent, on any subject, for an editor's eye in each scan.
 export async function notCovered(db, hours = 30) {
   const items = await mediaItems(db, 72), idf = weights(items.map((i) => i.title)), mine = notPassed(await ours(db)), day = items.filter((i) => i.at > ago(hours));
-  return group(day, idf).filter((g) => !haveIt(g, mine, idf) && (aboutWork(g) ? g.outlets.length > 1 : g.outlets.length > 2 && !offTopic(g))).slice(0, 60).map((g) => ({ outlets: g.outlets, first: g.items[0].at, latest: g.items.at(-1).at, headlines: g.items.slice(0, 5).map((i) => ({ outlet: i.outlet, title: i.title, url: i.url })) }));
+  return group(day, idf).filter((g) => g.outlets.length > 1 && (aboutWork(g) || (g.outlets.length > 2 && !offTopic(g))) && !haveIt(g, mine, idf)).slice(0, 60).map((g) => ({ outlets: g.outlets, first: g.items[0].at, latest: g.items.at(-1).at, headlines: g.items.slice(0, 5).map((i) => ({ outlet: i.outlet, title: i.title, url: i.url })) }));
 }
 // How long after the second newsroom each of our stories went out.
 export async function speed(db, days = 7) {
@@ -93,9 +108,8 @@ const LIFE = /metro|\bbus(es)?\b|traffic|commut|flyover|parking|airport|flight|t
 export async function localFirst(db, hours = 40) {
   const since = ago(hours), results = (await fromShelf(db, ["local"], since)).filter((r) => (r.published || !r.first) && r.at > since).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 4000);
   const national = await mediaItems(db, 96), seen = new Set(), mine = notPassed(await ours(db)), fresh = results.filter((r) => !seen.has(r.url) && seen.add(r.url) && !OTHER.test(r.title) && !POLITICS.test(r.title) && (LIFE.test(r.title) || WORK.test(r.title) || /[^\x00-\x7F]{8}/.test(r.title)));
-  const each = new Map(), idf = weights([...national, ...fresh].map((i) => i.title)), where = new Map();
-  national.forEach((i, n) => words(i.title).forEach((w) => where.set(w, [...(where.get(w) || []), n])));
-  return fresh.filter((i) => { const count = new Map(); for (const w of words(i.title)) for (const n of where.get(w) || []) count.set(n, (count.get(n) || 0) + 1); return ![...count].some(([n, c]) => c > 1 && national[n].url !== i.url && alike(i.title, national[n].title, idf) >= 0.45) && !mine.some((s) => s.urls.has(i.url) || alike(i.title, s.title, idf) >= 0.45); }).filter((i) => { const n = (each.get(i.outlet) || 0) + 1; each.set(i.outlet, n); return n <= (/\(\w+\)/.test(i.outlet) ? 10 : 7); }).slice(0, 260);
+  const each = new Map(), idf = weights([...national, ...fresh].map((i) => i.title)), near = index(national.map((i) => i.title)), sent = index(mine.map((s) => s.title)), links = new Set(mine.flatMap((s) => [...s.urls]));
+  return fresh.filter((i) => !links.has(i.url) && !near(i.title).some((n) => national[n].url !== i.url && alike(i.title, national[n].title, idf) >= 0.45) && !sent(i.title).some((n) => alike(i.title, mine[n].title, idf) >= 0.45)).filter((i) => { const n = (each.get(i.outlet) || 0) + 1; each.set(i.outlet, n); return n <= (/\(\w+\)/.test(i.outlet) ? 10 : 7); }).slice(0, 260);
 }
 // Health tips and celebrity fitness fill the lifestyle feeds and are not Unwind stories.
 const BODY = /protein|workout|squat|plank|calf raise|kidney|heart|gut health|menopause|painful|fitness|diet\b|skin|weight loss|blood sugar|sleep target|parenting|symptom/i;
