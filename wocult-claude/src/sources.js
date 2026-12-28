@@ -105,9 +105,9 @@ export async function blockedInNews(db, blocked, hours) {
 export const workHeadlines = async (db, hours) => (await recentMedia(db, hours)).filter((r) => WORK.test(r.title)).slice(0, 200);
 
 // The time a feed gave for one story.
-export async function feedTime(db, url) {
+export async function feedItem(db, url) {
   const u = tidyUrl(url, url); if (!u) return null;
-  return (await db.prepare("SELECT i.published FROM source_items i JOIN sources s ON s.id = i.source_id WHERE i.url = ? AND s.kind IN ('media','local','unwind') AND i.published IS NOT NULL LIMIT 1").bind(u).first())?.published || null;
+  return await db.prepare("SELECT i.published, i.title FROM source_items i JOIN sources s ON s.id = i.source_id WHERE i.url = ? AND s.kind IN ('media','local','unwind') AND i.published IS NOT NULL LIMIT 1").bind(u).first();
 }
 
 // Called every minute, eight pages at a time: media every 10 minutes, original sources every 30, state and city papers every 45, leisure titles every six hours.

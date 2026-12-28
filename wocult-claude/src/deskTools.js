@@ -4,8 +4,8 @@ import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHa
 import { makeArt, slideImages } from "./art.js";
 import { EMOTIONS, HOW_REEL, LENGTHS, briefText, reelSeconds } from "./reels.js";
 import { putOnShelf } from "./shelf.js";
-import { SOURCE_SCHEMA, checkSource, indiaLines, searchMedia, feedTime, blockedInNews, workHeadlines } from "./sources.js";
-import { readPage } from "./sites.js";
+import { SOURCE_SCHEMA, checkSource, indiaLines, searchMedia, feedItem, blockedInNews, workHeadlines } from "./sources.js";
+import { readPage, sitesAsked, sitesToAsk } from "./sites.js";
 import { notCovered, speed, localFirst, leisure, alike, weights } from "./radar.js";
 import { KINDS, pictureRule, checkKinds } from "./pictures.js";
 import { bufferReady, wocultPage } from "./buffer.js";
@@ -60,12 +60,12 @@ export function deskTools(env, read, write) {
       id: z.number().int().positive().optional(), claim, section: z.enum(SECTIONS), kind: z.enum(["brief", "editorial"]), title: z.string().min(8).max(200),
       angle: z.string().min(30).max(900).describe("The story and why it matters, in plain English. Two or three short paragraphs separated by blank lines"), source_name: z.string().min(2).max(200), source_url: z.string().max(1000),
       story_time: z.string().max(60).describe("When the story broke, Indian time"), recommended: z.boolean().default(false), local: z.boolean().default(false).describe("True for a state or city story that could matter to readers across India"), whats_new: z.string().max(300).default("").describe("Only for a story an editor passed in the last 24 hours, or for our pick when we have pitched the subject before: the real news since then"), needs_ajay: z.boolean().default(false),
-      coverage: z.array(z.object({ outlet: z.string().min(2).max(60).describe("For example Business Standard"), url: z.string().max(1000), published: z.string().regex(/^\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d))?$/).describe("When that outlet published it, read from its own page: 2026-12-26T14:13+05:30. Give the date alone if the page shows no time. Never guess a time") }).strict()).max(5).optional().describe("Needed for every new idea: the four or five biggest outlets that have already covered this story, from different newsrooms. An empty list means you searched and found none. Leave it out for a sharper version of an idea to keep the earlier list")
+      coverage: z.array(z.object({ outlet: z.string().min(2).max(60).describe("For example Business Standard"), url: z.string().max(1000), headline: z.string().trim().max(300).default("").describe("That outlet's own headline, copied exactly from its page, the feed or the search result. Never rewrite it or make one up. If it is not in English, add the meaning in English in brackets after it. Leave empty only for a link that desk_media lists: the desk fills it in"), published: z.string().regex(/^\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d))?$/).describe("When that outlet published it, read from its own page: 2026-12-26T14:13+05:30. Give the date alone if the page shows no time. Never guess a time") }).strict()).max(5).optional().describe("Needed for every new idea: the four or five biggest outlets that have already covered this story, from different newsrooms. An empty list means you searched and found none. Leave it out for a sharper version of an idea to keep the earlier list")
     }).strict()).min(1).max(10), no_unwind: z.string().max(300).default("").describe("Only when an Unwind idea is due and there is truly none worth sending: where you looked and why"), no_local: z.string().max(300).default("").describe("Only when there is truly no state or city story worth sending: where you looked and why"), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
     const d = await open(), out = [];
     // The exact time from the outlet's own feed is better than a date from search.
-    for (const p of a.pitches) for (const c of p.coverage || []) { const t = await feedTime(env.DESK_DB, c.url).catch(() => null); if (t && Date.parse(t) < Date.now()) c.published = t.replace(/\.\d+Z$/, "Z"); }
+    for (const p of a.pitches) for (const c of p.coverage || []) { const i = await feedItem(env.DESK_DB, c.url).catch(() => null), t = i?.published; if (t && Date.parse(t) < Date.now()) c.published = t.replace(/\.\d+Z$/, "Z"); if (!c.headline && i?.title) c.headline = i.title.slice(0, 300); }
     // One scan is one email. Sharper versions of ideas an editor asked us to work on may go at any time.
     if (a.pitches.some((p) => !p.id)) {
       const last = await d.q("SELECT created_at FROM stories WHERE created_at > ? AND id NOT IN (SELECT story_id FROM radar WHERE story_id IS NOT NULL) LIMIT 1", ago(60)).first();
@@ -88,6 +88,7 @@ export function deskTools(env, read, write) {
     for (const p of a.pitches) {
       need(httpUrl(p.source_url), `The source link for "${p.title}" must be a full web address.`);
       need(p.id || p.coverage, `Add coverage for "${p.title}": which big outlets have already run it, with dates and times. Send an empty list if you searched and found none.`);
+      for (const c of p.coverage || []) need(c.headline, `Add the headline ${c.outlet} used under "${p.title}", copied exactly.`);
       for (const c of p.coverage || []) need(httpUrl(c.url) && Date.parse(c.published) < Date.now() + 600000, `Check the link and the time for ${c.outlet} under "${p.title}".`);
       if (p.id) { const s = await d.story(p.id); need(s && ["work_requested", "pitched"].includes(s.status), `Idea ${p.id} is not waiting for more work.`); held(s, p.claim); await lateNotes(d, s); }
       else {
@@ -108,8 +109,10 @@ export function deskTools(env, read, write) {
     out.sort((x, y) => y.recommended - x.recommended || (x.section === "Unwind") - (y.section === "Unwind"));
     if (a.no_unwind || a.no_local) await d.setMeta("scan_without", `${now()} ${a.no_unwind} ${a.no_local}`.slice(0, 700));
     const subject = out.length === 1 ? `[Wocult #${out[0].id} v0] ${out[0].title}` : `Wocult story ideas: ${emailTime()} (${out.length} ideas)`;
+    const asked = out.length > 1 && !a.only_to ? (await sitesToAsk(env.DESK_DB)).map((s) => s.host) : [];
     const email = await d.mail(subject, (who) => pitchEmail(d, out, who), a.only_to ? [a.only_to] : undefined);
-    // A website that refuses our reader is mentioned once, not in every email.
+    // A website is asked about once, and one that refuses our reader is mentioned once, not in every email.
+    if (asked.length) await sitesAsked(env.DESK_DB, asked);
     if (out.length > 1 && !a.only_to) await d.q("UPDATE sites SET told = 1 WHERE status = 'allowed' AND problem IS NOT NULL AND ok_at IS NULL").run();
     return { ids: out.map((s) => ({ id: s.id, title: s.title })), email };
   });
