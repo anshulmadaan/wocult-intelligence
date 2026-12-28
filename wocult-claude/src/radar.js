@@ -91,6 +91,14 @@ export async function breaking(db, watched = () => null) {
   }
   return found;
 }
+// For the topics we follow (topics.js). Give groups to keep those we have not sent, or nothing to get every unsent story of the last hours.
+export async function unsent(db, groups, hours = 30) {
+  if (groups && !groups.length) return [];
+  const mine = await ours(db); let idf;
+  if (!groups) { const items = await mediaItems(db, hours); idf = weights(items.map((i) => i.title)); groups = group(items, idf); } else idf = await commonWords(db);
+  const told = new Set((await db.prepare("SELECT urls FROM radar WHERE at > ?").bind(ago(96)).all()).results.flatMap((r) => JSON.parse(r.urls || "[]")));
+  return groups.filter((g) => !g.items.some((i) => told.has(i.url)) && !haveIt(g, mine, idf));
+}
 // Everything three or more newsrooms are running that we have not sent, on any subject, for an editor's eye in each scan.
 export async function notCovered(db, hours = 30) {
   const items = await mediaItems(db, 72), idf = weights(items.map((i) => i.title)), mine = notPassed(await ours(db)), day = items.filter((i) => i.at > ago(hours));

@@ -11,6 +11,7 @@ import { RADAR_SCHEMA, breaking, speed, localFirst, leisure } from "./radar.js";
 import { SITE_SCHEMA, readPage, answerSite, siteAnswer, sitesToAsk, sitesWaiting, sitesRefusing } from "./sites.js";
 import { LEARN_SCHEMA, allRules, answerRule, changesAStory, ruleOf } from "./learn.js";
 import { DELAY_SCHEMA, gap, kindOf, kinds, replay, startKinds } from "./delays.js";
+import { A_DAY, EACH_A_DAY, TOPIC_SCHEMA, addTopic, allTopics, answerTopic, awake, collectTrends, fromTheSource, startTopics, topicById, topicOf, tryTopics } from "./topics.js";
 import { OUTBOX_SCHEMA, batchOf, outboxPage, sendOutbox } from "./outbox.js";
 import { keepPicture, isOurs } from "./pictures.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
@@ -34,7 +35,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS reels (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS events_story ON events (story_id, type, at)",
   "CREATE INDEX IF NOT EXISTS stories_status ON stories (status, updated_at)",
-  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...DELAY_SCHEMA
+  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...DELAY_SCHEMA, ...TOPIC_SCHEMA
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
 const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
@@ -481,19 +482,31 @@ export function desk(env) {
   async function alertBreaking() {
     if ((new Date().getUTCMinutes() % 5 && !(await meta("radar_now"))) || (await meta("radar_off")) === "1") return;
     await q("DELETE FROM meta WHERE key = 'radar_now'").run();
-    const today = await q("SELECT count(*) AS n FROM radar WHERE kind = 'alert' AND at > ?", ago(1440)).first();
+    const today = await q("SELECT count(*) AS n FROM radar WHERE kind = 'alert' AND who IS NULL AND at > ?", ago(1440)).first();
     await startKinds(db); const known = await kinds(db);
     // A switch for seeing what the watched kinds would have raised in three days, without telling anyone.
     if (await meta("kinds_try")) { await q("DELETE FROM meta WHERE key = 'kinds_try'").run(); await setMeta("kinds_out", JSON.stringify(await replay(db, known))); }
     const watch = (await meta("kinds_off")) === "1" ? [] : known;
-    for (const g of (await breaking(db, (x) => kindOf(x, watch))).slice(0, Math.max(0, Math.min(3, 15 - today.n)))) {
+    // Topics we follow: told at the first newsroom, or from the source itself. They have their own daily limit and never use up the other alerts.
+    await startTopics(db); const topics = await allTopics(db);
+    if (await meta("topics_try")) { await q("DELETE FROM meta WHERE key = 'topics_try'").run(); await setMeta("topics_out", JSON.stringify(await tryTopics(db, topics))); }
+    const live = (await meta("topics_off")) === "1" ? [] : awake(topics), counts = new Map((await q("SELECT who, count(*) AS n FROM radar WHERE kind = 'alert' AND who LIKE 'topic:%' AND at > ? GROUP BY who", ago(1440)).all()).results.map((r) => [r.who, r.n]));
+    let left = Math.max(0, Math.min(3, 15 - today.n)), soon = 3, all = [...counts.values()].reduce((a, n) => a + n, 0); const send = [];
+    for (const g of [...(await breaking(db, (x) => topicOf(x, live) || kindOf(x, watch))), ...(await fromTheSource(db, live).catch(() => []))]) {
+      const topic = g.kind?.fits && g.kind.shelf ? g.kind : null, key = topic && `topic:${topic.id}`;
+      if (topic && soon > 0 && all < A_DAY && (counts.get(key) || 0) < EACH_A_DAY) { soon--; all++; counts.set(key, (counts.get(key) || 0) + 1); send.push({ ...g, topic }); continue; }
+      // Over a topic's limit, a story still goes out if the older rules would have sent it.
+      const kind = topic ? (g.outlets.length > 1 ? kindOf(g, watch) : null) : g.kind; if (topic && !kind) continue;
+      if (left > 0) { left--; send.push({ ...g, kind }); }
+    }
+    for (const g of send) {
       const first = new Map(); for (const i of g.items) if (!first.has(i.outlet)) first.set(i.outlet, i);
       const list = [...first.values()].slice(0, 5), lead = list[0], t = now(), title = (g.items.find((i) => /[a-z]{3}/.test(i.title) && i.title.length > 30 && i.title.length < 150) || lead).title.slice(0, 200), legal = legalCheck({ headlines: g.items.map((i) => i.title) }).blocked ? 1 : 0;
-      const angle = `${list.map((i) => i.outlet).join(list.length > 2 ? ", " : " and ")} ${list.length > 1 ? "have" : "has"} this story, and we have not sent it to you before.${g.kind ? ` It is a kind of news the desk now watches for: ${g.kind.label.toLowerCase()}.` : ""}\n\nThis alert is automatic, so nobody has checked the story or found our angle yet. The headline above is from the media, not ours. If you click Draft it, Claude opens the original source, checks the facts and writes our version.`;
-      const s = await q("INSERT INTO stories (section, kind, title, angle, source_name, source_url, story_time, recommended, coverage, legal, status, created_at, updated_at) VALUES ('News brief','brief',?,?,?,?,?,0,?,?,'pitched',?,?) RETURNING *", title, angle, `${lead.outlet}, the first we saw`, lead.url, `First published ${new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(lead.at))}`, JSON.stringify(list.map((i) => ({ outlet: i.outlet, url: i.url, published: i.at, headline: i.title }))), legal, t, t).first();
-      await q("INSERT INTO radar (kind, title, urls, first_at, second_at, at, story_id) VALUES ('alert',?,?,?,?,?,?)", title, JSON.stringify(g.items.map((i) => i.url)), lead.at, g.second_at, t, s.id).run();
+      const angle = `${list.map((i) => i.outlet).join(list.length > 2 ? ", " : " and ")} ${g.source ? "has" : list.length > 1 ? "have" : "has"} ${g.source ? "just published this. It comes straight from the source, and we have not seen it in the media yet" : "this story, and we have not sent it to you before"}.${g.topic ? `${list.length === 1 && !g.source ? " **Only one outlet has it so far, so it may change or turn out to be wrong.**" : ""}\n\nOn your topic list: ${g.topic.name}. What our reader wants to know: ${g.topic.question}` : g.kind ? ` It is a kind of news the desk now watches for: ${g.kind.label.toLowerCase()}.` : ""}\n\nThis alert is automatic, so nobody has checked the story or found our angle yet. The headline above is from the media, not ours. If you click Draft it, Claude opens the original source, checks the facts and writes our version.`;
+      const s = await q("INSERT INTO stories (section, kind, title, angle, source_name, source_url, story_time, recommended, coverage, legal, status, created_at, updated_at) VALUES ('News brief','brief',?,?,?,?,?,0,?,?,'pitched',?,?) RETURNING *", title, angle, g.source ? lead.outlet : `${lead.outlet}, the first we saw`, lead.url, `First published ${new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(lead.at))}`, g.source ? null : JSON.stringify(list.map((i) => ({ outlet: i.outlet, url: i.url, published: i.at, headline: i.title }))), legal, t, t).first();
+      await q("INSERT INTO radar (kind, title, urls, first_at, second_at, at, story_id, who) VALUES ('alert',?,?,?,?,?,?,?)", title, JSON.stringify(g.items.map((i) => i.url)), lead.at, g.second_at, t, s.id, g.topic ? `topic:${g.topic.id}` : null).run();
       await log(s.id, "claude", "breaking_alert", `${g.outlets.length} newsrooms`);
-      await mail(`[Wocult #${s.id} v0] Breaking: ${title}`, (who) => pitchEmail({ db, q, sign }, [s], who)).catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
+      await mail(`[Wocult #${s.id} v0] ${g.topic ? g.topic.name : "Breaking"}: ${title}`, (who) => pitchEmail({ db, q, sign }, [s], who)).catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
     }
   }
 
@@ -528,6 +541,7 @@ export function desk(env) {
     await checkSources(db).then(() => readDocuments(db, env)).catch(() => {});
     // A switch for checking the state news and Unwind lists on live headlines.
     if (await meta("local_now")) { await q("DELETE FROM meta WHERE key = 'local_now'").run(); const line = (i) => `${i.outlet} | ${i.title}`; await setMeta("local_out", JSON.stringify({ local: (await localFirst(db)).map(line), unwind: (await leisure(db)).map(line) })); }
+    await collectTrends(db).catch(() => {});
     await alertBreaking().catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
     // If a picture change was cut off, reopen the draft. Publishing still checks that it matches.
     await q("UPDATE stories SET status = 'with_editors' WHERE status = 'changing_picture' AND updated_at < ?", ago(5)).run();
@@ -622,6 +636,16 @@ export function richText(raw) {
 }
 
 const ruleLink = async (d, id, a, who) => `${BASE}/desk/rule/${id}/${a}/${who}/${await d.sign("rule", id, a, who)}`, rulesLink = async (d, who) => `${BASE}/desk/rules/${who}/${await d.sign("rules", who)}`;
+const topicsLink = async (d, who) => `${BASE}/desk/topics/${who}/${await d.sign("topics", who)}`, topicLink = async (d, id, a, who) => `${BASE}/desk/topic/${id}/${a}/${who}/${await d.sign("topic", id, a, who)}`;
+const day = (v) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "long" }).format(new Date(`${v}T12:00:00+05:30`));
+// Suggestions for the list of topics, and big stories the desk has started to follow by itself.
+export async function topicsEmail(d, { ask, begun }, who) {
+  const block = async (t, about, yes, no) => `<div style="border-top:1px solid #CFC7BA;padding:18px 0 8px"><h2>${escapeHtml(t.name)}</h2><p>${escapeHtml(about)}</p>${t.question ? `<p><b>What our reader wants to know:</b> ${escapeHtml(t.question)}</p>` : ""}${button(await topicLink(d, t.id, yes[0], who), yes[1], true)}${button(await topicLink(d, t.id, no[0], who), no[1])}</div>`;
+  let html = `<h1>Topics we follow</h1><p>For a topic on this list, you hear as soon as one outlet or the source itself has something new. The first answer from either of you counts.</p>`;
+  for (const t of begun) html += await block(t, `${t.added_by === "claude" ? "This is big, so the desk is already following it." : "You asked for this one. The desk has set it up and is following it."} ${t.why || ""}`, ["yes", "Keep following"], ["no", "Stop"]);
+  for (const t of ask) html += t.drop_why ? await block(t, `Suggested to stop: ${t.drop_why}`, ["no", "Stop following"], ["yes", "Keep it"]) : await block(t, `Suggested to add${t.due ? `, for ${day(t.due)}` : ""}: ${t.why || ""}`, ["yes", "Follow this topic"], ["no", "No"]);
+  return `${html}<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${await topicsLink(d, who)}">See the whole list, or add a topic</a></p>`;
+}
 export const ruleEmail = async (d, r, proof, who) => `<h1>Should this be a rule?</h1><p>You have asked for the same thing on ${new Set(proof.map((e) => e.story_id)).size} stories, so the desk suggests a rule for ${r.section === "Every section" ? "every section" : escapeHtml(r.section)}:</p><p style="background:#fff;border:1px solid #CFC7BA;padding:14px;border-radius:4px"><b>${escapeHtml(r.text)}</b></p><h2>What you asked for</h2>${proof.map((e) => `<p>#${e.story_id} ${escapeHtml(e.title)}<br><i>${escapeHtml(e.text.slice(0, 300))}${e.text.length > 300 ? "..." : ""}</i><br><small>${escapeHtml(PEOPLE[e.who].name)}</small></p>`).join("")}${button(await ruleLink(d, r.id, "yes", who), "Make it a rule", true)}${button(await ruleLink(d, r.id, "no", who), "No, just those times")}<p><small>The first answer from either of you counts. Nothing changes until one of you answers. <a href="${await rulesLink(d, who)}">See all rules</a></small></p>`;
 export const outboxEmail = async (d, batch, rows, why, who) => `<h1>${rows.length === 1 ? "An email is" : `${rows.length} emails are`} ready to go out</h1><p>${escapeHtml(why)}</p><p>From desk@wocult.com, to:</p><ul>${rows.map((r) => `<li><b>${escapeHtml(r.firm)}</b>: ${escapeHtml(JSON.parse(r.recipients).join(", "))}</li>`).join("")}</ul>${button(`${BASE}/desk/outbox/${batch}/${who}/${await d.sign("outbox", batch, who)}`, "Read and send", true)}<p>Nothing is sent until you or the other editor gives the 6-digit code.</p>`;
 const weekEmail = async (d, w, b, rules, from, who, [g, old] = []) => {
@@ -676,7 +700,7 @@ export async function pitchEmail(d, stories, who, none = "", late = null) {
   if (stories.length > 1) html += await sitesHtml(d, who);
   const { results: waiting } = stories.length > 1 ? await d.q("SELECT s.id, s.title, m.value FROM meta m JOIN stories s ON m.key = 'hold:' || s.id WHERE s.status != 'published' ORDER BY s.id").all() : { results: [] };
   if (waiting.length) { html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><h2>On hold</h2>`; for (const w of waiting) { const h = JSON.parse(w.value); html += `<p style="margin:0 0 10px"><a href="${BASE}${await windowLink(d, w.id, who)}">${escapeHtml(w.title)}</a><br><span class="m">Waiting for ${escapeHtml(h.company)} since ${holdTime(h.at)}</span></p>`; } html += "</div>"; }
-  return html + (stories.length > 1 ? `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${BASE}/desk/sources/${who}/${await d.sign("sources", who)}">Original sources we watch</a> · <a href="${BASE}/desk/missed/${who}/${await d.sign("missed", who)}">Tell us about a story we missed</a></p>` : "");
+  return html + (stories.length === 1 ? `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${await topicsLink(d, who)}">Topics we follow</a></p>` : `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${await topicsLink(d, who)}">Topics we follow</a> · <a href="${BASE}/desk/sources/${who}/${await d.sign("sources", who)}">Original sources we watch</a> · <a href="${BASE}/desk/missed/${who}/${await d.sign("missed", who)}">Tell us about a story we missed</a></p>`);
 }
 
 // Sent when a story could not be drafted as asked. Says so first, then why, then what they can do.
@@ -1021,6 +1045,26 @@ export async function deskSite(request, env) {
     if (!form) return page(`<h1>Saving your answer</h1>${text}<form method="post" id="f"><noscript><button>Save</button></noscript></form>`, 200, "document.getElementById('f').submit()");
     await answerRule(d.db, r.id, action, who);
     return page(action === "yes" ? `<h1>It is a rule now</h1>${text}<p>The desk follows it from the next story.</p>${all}` : `<h1>It is not a rule</h1>${text}<p>The desk will not suggest it again.</p>${all}`);
+  }
+  if (parts[0] === "topic" && parts.length === 5) {
+    const [, id, action, who, sig] = parts;
+    if (!["yes", "no"].includes(action) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("topic", id, action, who)))) return gone();
+    await d.setup(); const t = await topicById(d.db, Number(id)); if (!t) return gone();
+    const all = `<p><a href="${await topicsLink(d, who)}">See all topics</a></p><p>You can close this tab.</p>`, settled = t.answered_by && !t.drop_why && t.status !== "asked" && new URL(request.url).searchParams.get("change") !== "1";
+    if (settled) return page(`<h1>${t.status === "off" ? "We are not following this" : "We are following this"}</h1><p>${escapeHtml(t.name)}</p><p>${t.answered_by === who ? "You" : escapeHtml(PEOPLE[t.answered_by]?.name || "An editor")} answered this on ${holdTime(t.answered_at)}. To change it, open the list.</p>${all}`);
+    if (!form) return page(`<h1>Saving your answer</h1><p>${escapeHtml(t.name)}</p><form method="post" id="f"><noscript><button>Save</button></noscript></form>`, 200, "document.getElementById('f').submit()");
+    await answerTopic(d.db, t.id, action, who);
+    return page(action === "yes" ? `<h1>We are following this</h1><p>${escapeHtml(t.name)}</p>${all}` : `<h1>We have stopped following this</h1><p>${escapeHtml(t.name)}</p><p>Its news can still come up in the usual scans.</p>${all}`);
+  }
+  if (parts[0] === "topics" && parts.length === 3) {
+    const [, who, sig] = parts; if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("topics", who)))) return gone();
+    await d.setup(); await startTopics(d.db); let said = "";
+    const name = String(form?.get("name") || "").replace(/\s+/g, " ").trim().slice(0, 80), note = String(form?.get("note") || "").trim().slice(0, 400);
+    if (form && name.length > 2) said = `<p role="status"><b>${escapeHtml(name)} is on the list.</b> ${(await addTopic(d.db, name, note, who)) === "new" ? "The next scan sets it up, and you get an email when it is ready. Scans run every two hours from 7:40 am to 11:40 pm." : "The desk is following it."}</p>`;
+    const list = await allTopics(d.db), { results: sent } = await d.q("SELECT who, count(*) AS n FROM radar WHERE kind = 'alert' AND who LIKE 'topic:%' AND at > ? GROUP BY who", ago(1440 * 7)).all(), n = (t) => sent.find((x) => x.who === `topic:${t.id}`)?.n || 0;
+    const row = async (t) => `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><b>${escapeHtml(t.name)}</b>${t.due ? ` · ${day(t.due)}` : ""}<br>${escapeHtml(t.question || t.why || "")}<br><small style="color:#6B665F">${t.status === "on" ? `${n(t)} alert${n(t) === 1 ? "" : "s"} in the last week${t.starts_at ? ` · Its news begins with: ${escapeHtml(t.starts_at)}` : ""}` : t.answered_by ? `${escapeHtml(PEOPLE[t.answered_by]?.name || "")}, ${holdTime(t.answered_at)}` : ""}</small><br>${t.status !== "on" && t.status !== "new" ? `<a href="${await topicLink(d, t.id, "yes", who)}?change=1">Follow</a> ` : ""}${t.status !== "off" ? `<a href="${await topicLink(d, t.id, "no", who)}?change=1">${t.status === "asked" ? "No" : "Stop"}</a>` : ""}</li>`;
+    const part = async (title, some) => some.length ? `<h2>${title}</h2><ul style="list-style:none;padding:0">${(await Promise.all(some.map(row))).join("")}</ul>` : "";
+    return page(`<h1>Topics we follow</h1>${said}<p>For these, you hear as soon as one outlet or the source itself has something new, up to ${EACH_A_DAY} alerts a topic and ${A_DAY} in all each day. Every scan checks them too. This is on top of everything else the desk looks for.</p>${await part("Waiting for your answer", list.filter((t) => t.status === "asked"))}${await part("Being set up", list.filter((t) => t.status === "new"))}${await part("Happening now", list.filter((t) => t.status === "on" && t.shelf === "now"))}${await part("Coming up", list.filter((t) => t.status === "on" && t.shelf === "soon"))}<h2>Add a topic</h2><form method="post"><label for="n">Topic</label><input type="text" id="n" name="name" required minlength="3" maxlength="80"><label for="w">What should readers know about it? You can leave this empty</label><textarea id="w" name="note" rows="3" maxlength="400"></textarea><button>Add it</button></form>${await part("Not followed", list.filter((t) => t.status === "off"))}`);
   }
   if (parts[0] === "rules" && parts.length === 3) {
     const [, who, sig] = parts; if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("rules", who)))) return gone();
