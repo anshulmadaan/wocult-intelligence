@@ -14,19 +14,21 @@ export async function reportsNews(db, url) {
   return results.some((r) => { const h = hostOf(r.url).replace(/^(feeds?|rss)\./, ""); return h.includes(".") && !/google|feedburner|feedspot/.test(h) && (host === h || host.endsWith(`.${h}`)); });
 }
 
-const DAYS = 21, MOST = 60, day = 86400000;
+const DAYS = 21, STUDY_DAYS = 75, MOST = 60, day = 86400000;
+// A name that holds the word India says nothing about what the document is about.
+const NAMES = /Reserve Bank of India|(All India|Indian?) (Financial|Overseas) (Institutions?|Bank)|Embassy( and Consulates)? in India|Supreme Court of India|Government of India/gi;
 // What our original sources published in three weeks that no media feed we read has run and we have not sent.
-// Things already on a page when we began to watch it count too, if the page gives a recent date.
+// Things already on a page when we began to watch it count too, if the page gives a recent date. A study can wait longer than an order.
 export async function untold(db) {
   const since = new Date(Date.now() - DAYS * day).toISOString();
-  const { results } = await db.prepare("SELECT i.rowid AS item, s.name AS source, i.title, i.url, i.published, i.found_at, substr(d.text, 1, 60000) AS text FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 LEFT JOIN source_docs d ON d.url = i.url WHERE s.active = 1 AND s.kind = 'original' AND (i.first = 0 OR i.published > ?1) ORDER BY coalesce(i.published, i.found_at) DESC LIMIT 1500").bind(since).all();
+  const { results } = await db.prepare("SELECT i.rowid AS item, s.name AS source, i.title, i.url, i.published, i.found_at, substr(d.text, 1, 60000) AS text FROM sources s CROSS JOIN source_items i ON i.source_id = s.id AND i.found_at > ?1 LEFT JOIN source_docs d ON d.url = i.url WHERE s.active = 1 AND s.kind = 'original' AND (i.first = 0 OR i.published > ?2) ORDER BY coalesce(i.published, i.found_at) DESC LIMIT 1500").bind(since, new Date(Date.now() - STUDY_DAYS * day).toISOString()).all();
   const seen = new Set(), pool = results.filter((i) => !seen.has(i.url) && seen.add(i.url) && !under(hostOf(i.url), REPORTS_NEWS)); if (!pool.length) return [];
   const mine = (await db.prepare("SELECT title, source_url FROM stories WHERE created_at > ?").bind(new Date(Date.now() - 30 * day).toISOString()).all()).results;
   const media = await mediaItems(db, 24 * 7), idf = weights([...media, ...pool].map((i) => i.title)), where = new Map();
   media.forEach((m, n) => { for (const w of words(m.title)) { const l = where.get(w); if (l) l.push(n); else where.set(w, [n]); } });
   const told = (i) => { const count = new Map(); for (const w of words(i.title)) for (const n of where.get(w) || []) count.set(n, (count.get(n) || 0) + 1); return [...count].some(([n, c]) => c > 1 && alike(i.title, media[n].title, idf) >= 0.5); };
   const each = new Map();
-  return pool.map((i) => { const india = indiaLines(`${i.title}.\n${i.text || ""}`, 4), work = WORK.test(i.title) || WORK.test((i.text || "").slice(0, 1500)); return { ...i, india, score: (india.length ? 2 : 0) + (work ? 2 : 0) }; })
+  return pool.map((i) => { const india = indiaLines(`${i.title}.\n${i.text || ""}`.replace(NAMES, ""), 4), work = WORK.test(i.title) || WORK.test((i.text || "").slice(0, 1500)); return { ...i, india, score: (india.length ? 2 : 0) + (work ? 2 : 0) }; })
     .filter((i) => i.score && !mine.some((s) => s.source_url === i.url || alike(i.title, s.title, idf) >= 0.5) && !told(i))
     .sort((a, b) => b.score - a.score)
     .filter((i) => { const n = (each.get(i.source) || 0) + 1; each.set(i.source, n); return n <= 10; }).slice(0, MOST);
