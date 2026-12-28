@@ -11,7 +11,7 @@ export const LEARN_SCHEMA = [
 export const EVERY = "Every section";
 const TYPES = ["note", "comment", "social_note", "insta_note", "reel_note"], ASKED_A_DAY = 2;
 // A company's statement also arrives as a change. Those are its words, not an editor's taste, so the desk never learns from them.
-const theirs = (text) => /has replied to our request for a statement|^Add one line to the story: Wocult asked /.test(text);
+const theirs = (text) => /has replied to our request for a statement|^Write it from this angle: |^Add one line to the story: Wocult asked /.test(text);
 const plain = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 async function feedback(db) {

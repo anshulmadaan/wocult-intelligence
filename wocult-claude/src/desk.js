@@ -24,7 +24,7 @@ const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const whoIs = (email) => Object.keys(PEOPLE).find((k) => PEOPLE[k].email === email);
 
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS stories (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, section TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, angle TEXT NOT NULL, source_name TEXT, source_url TEXT, story_time TEXT, recommended INTEGER DEFAULT 0, legal INTEGER DEFAULT 0, status TEXT NOT NULL, chosen_by TEXT, chosen_at TEXT, claimed_at TEXT, tries INTEGER DEFAULT 0, collection TEXT, item_id TEXT, hash TEXT, version INTEGER DEFAULT 0, sources TEXT, desk_note TEXT, wrong_codes INTEGER DEFAULT 0, live_url TEXT, published_at TEXT, coverage TEXT, local INTEGER DEFAULT 0)`,
+  `CREATE TABLE IF NOT EXISTS stories (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, section TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, angle TEXT NOT NULL, source_name TEXT, source_url TEXT, story_time TEXT, recommended INTEGER DEFAULT 0, legal INTEGER DEFAULT 0, status TEXT NOT NULL, chosen_by TEXT, chosen_at TEXT, claimed_at TEXT, tries INTEGER DEFAULT 0, collection TEXT, item_id TEXT, hash TEXT, version INTEGER DEFAULT 0, sources TEXT, desk_note TEXT, wrong_codes INTEGER DEFAULT 0, live_url TEXT, published_at TEXT, coverage TEXT, local INTEGER DEFAULT 0, original TEXT)`,
   `CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, story_id INTEGER, at TEXT NOT NULL, who TEXT, type TEXT NOT NULL, text TEXT, message_id TEXT UNIQUE)`,
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS social (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
@@ -597,11 +597,22 @@ async function sitesHtml(d, who) {
   return html + "</div>";
 }
 
-export async function pitchEmail(d, stories, who) {
+// What makes an idea original, and the ways to tell it. Each angle can be drafted with one click.
+export function originalHtml(raw, draft) {
+  if (!raw) return "";
+  const o = JSON.parse(raw);
+  return `<p style="margin:0 0 10px"><b>Why it would be ours:</b> ${escapeHtml(o.why_ours)}</p><p style="margin:0 0 4px"><b>Ways to tell it</b></p><ol style="margin:0 0 14px;padding-left:22px">${o.angles.map((x, n) => `<li style="margin:0 0 10px"><b>${escapeHtml(x.angle)}</b><br>${escapeHtml(x.how)}${draft ? `<br><a href="${escapeHtml(draft)}?angle=${n + 1}">Draft this one</a>` : ""}</li>`).join("")}</ol><p class="m" style="margin:0 0 8px">How we checked: ${escapeHtml(o.checked)}</p>`;
+}
+export async function pitchEmail(d, stories, who, none = "") {
   let html = `<h1>${stories.length === 1 ? "One story idea" : `${stories.length} story ideas`}</h1><p>Hi ${escapeHtml(PEOPLE[who].name)}, one click is enough. The first answer from either of you counts.</p>`;
-  for (const s of stories) {
+  // Original ideas have their own section, first (Anshul, 28 December 2026).
+  const first = stories.filter((s) => s.original), split = stories.length > 1 && (first.length || none), part = (title, text) => `<div style="border-top:3px solid #2E2E30;margin-top:26px;padding-top:16px"><h1 style="margin:0 0 6px">${title}</h1><p style="margin:0 0 14px">${text}</p></div>`;
+  if (split) html += part("Original ideas", first.length ? "These start from a document, data or an official page, not from a media house. We searched and found no outlet that has run them." : `None this time. ${escapeHtml(none)}`);
+  const order = split ? [...first, ...stories.filter((s) => !s.original)] : stories;
+  for (const [n, s] of order.entries()) {
+    if (split && n === first.length) html += part("More story ideas", "Other outlets may already have run these. Each one says who has.");
     const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
-    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.local ? " · State or city news" : ""}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}</div>`;
+    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.local ? " · State or city news" : ""}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${s.original ? originalHtml(s.original, await link("draft")) : coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}</div>`;
   }
   if (stories.length > 1) html += await sitesHtml(d, who);
   const { results: waiting } = stories.length > 1 ? await d.q("SELECT s.id, s.title, m.value FROM meta m JOIN stories s ON m.key = 'hold:' || s.id WHERE s.status != 'published' ORDER BY s.id").all() : { results: [] };
@@ -687,7 +698,7 @@ export const windowLink = async (d, id, who) => `/desk/story/${id}/${who}/${awai
 const working = async (d, s) => (["draft_requested", "work_requested"].includes(s.status) ? s.chosen_by : s.status === "changes_requested" ? d.changer(s.id) : null);
 async function stateFor(d, s, who) {
   const link = async (kind, ...parts) => `/desk/${kind}/${parts.join("/")}/${await d.sign(kind, ...parts)}`, names = Object.fromEntries(Object.entries(PEOPLE).map(([k, p]) => [k, p.name]));
-  const x = await storyState(d, s, who, { link, names, richText, holdTime, idea: `<p><b>${escapeHtml(s.title)}</b></p>${richText(s.angle)}${coverageHtml(s.coverage, s.updated_at)}` }), by = await working(d, s), theirs = by && by !== who;
+  const x = await storyState(d, s, who, { link, names, richText, holdTime, idea: `<p><b>${escapeHtml(s.title)}</b></p>${richText(s.angle)}${s.original ? originalHtml(s.original) : coverageHtml(s.coverage, s.updated_at)}` }), by = await working(d, s), theirs = by && by !== who;
   if (theirs && x.html) x.html += `<p>${escapeHtml(names[by] || "Someone")} is already working on this story, so please wait for the result before you add anything.</p>`;
   return { ...x, mine: !theirs, name: s.title };
 }
@@ -750,6 +761,8 @@ export async function deskSite(request, env) {
     }
     const r = await d.choose(s.id, who, action), c = r.story;
     if (!r.changed) return taken(d, c, who);
+    const way = action === "draft" && s.original && JSON.parse(s.original).angles[Number(new URL(request.url).searchParams.get("angle")) - 1];
+    if (way) await d.addNote(s.id, who, `Write it from this angle: ${way.angle}. ${way.how}`);
     if (action === "pass") return page(`<h1>You have passed this idea</h1><p>${escapeHtml(s.title)}</p>${next(NEXT.pass)}`);
     return storyWindow(d, c, who);
   }

@@ -155,6 +155,12 @@ export async function documentText(env, url, get = open) {
   if (type && !/html|text|xml/i.test(type)) throw new Error("Not a page or a PDF");
   const html = new TextDecoder().decode(bytes); return { text: pageText(html).slice(0, MAX_TEXT), published: publishedAt(html) };
 }
+export async function readNow(db, env, url) {
+  let text = null, problem = null;
+  try { text = (await documentText(env, url)).text; if (text.length < 200) { text = null; throw new Error("Little or no text on the page"); } } catch (e) { problem = String(e.message || e).slice(0, 200); }
+  await db.prepare("INSERT INTO source_docs (url, text, read_at, problem) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(url) DO UPDATE SET text = ?2, read_at = ?3, problem = ?4").bind(url, text, new Date().toISOString(), problem).run();
+  return { text, problem };
+}
 // Two documents a minute, newest first. Each is tried once.
 // Usually only the last 45 minutes are checked. Once an hour the last four days are, for anything left over.
 export async function readDocuments(db, env, back = new Date().getUTCMinutes() === 17 ? 4 * 86400000 : 45 * 60000) {
