@@ -1,7 +1,7 @@
 // The editorial desk: ideas and drafts go out by email, and the two editors decide.
 // Claude's tools can pitch, draft and revise. They cannot publish. Publishing happens only in
 // publish() below, after an editor gives the 6-digit code, and only for the exact version they saw.
-import { reelForm, reelScript, reelVideo, readBrief, voicePart } from "./reels.js";
+import { instagramStart, reelForm, reelScript, reelVideo, readBrief, voicePart } from "./reels.js";
 import { ToolError, need, hmac, sameSecret, escapeHtml, words, legalCheck } from "./lib.js";
 import { serveArt, makeArt, slideImages } from "./art.js";
 import { SPOTS, usual, place, canPick, offered } from "./places.js";
@@ -200,7 +200,7 @@ export function desk(env) {
   async function reelPosted(id, version, who) {
     const r = await q("UPDATE reels SET status = 'posted', updated_at = ? WHERE story_id = ? AND version = ? AND status = 'video_ready'", now(), id, version).run(); if (!r.meta.changes) return false;
     const s = await story(id); await log(id, who, "reel_posted");
-    await mail(`The reel is on Instagram: ${s.title}`, () => `<h1>The reel is on Instagram</h1><p>${escapeHtml(PEOPLE[who].name)} has posted it. You do not need to do anything.</p>`, Object.keys(PEOPLE).filter((w) => w !== who)).catch(() => {});
+    const too = await linkedInToo(id); await mail(`The reel is on Instagram: ${s.title}`, async (w) => `<h1>The reel is on Instagram</h1><p>${escapeHtml(PEOPLE[who].name)} has posted it. You do not need to do anything.</p>${await too(w)}`, Object.keys(PEOPLE).filter((w) => w !== who)).catch(() => {});
     return true;
   }
 
@@ -249,6 +249,7 @@ export function desk(env) {
     return { ok: false, status: row.status };
   }
 
+  const linkedInToo = async (id) => { const has = await social(id); return async (who) => (has ? "" : `<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><h2>LinkedIn too?</h2><p>Nothing has been made for LinkedIn from this story yet.</p>${button(`${BASE}/desk/social/${id}/${who}/${await sign("social", id, who)}`, "Work on LinkedIn")}</div>`); };
   // Instagram posts are shared by hand from a phone, because music can be added only in the app. This notes that it is done and tells the other editor.
   async function markPosted(id, version, n, who) {
     const s = await story(id), p = JSON.parse((await social(id, "instagram"))?.posts || "[]")[n];
@@ -257,7 +258,7 @@ export function desk(env) {
     if (!r.meta.changes) return false;
     await setMeta(`insta_post:${id}`, JSON.stringify({ n, who }));
     await log(id, who, "insta_posted", `Option ${n + 1}: ${p.angle}`);
-    await mail(`Posted on Instagram: ${s.title}`, () => `<h1>It is on Instagram</h1><p>${escapeHtml(PEOPLE[who].name)} has posted option ${n + 1} for "${escapeHtml(s.title)}". You do not need to do anything.</p>`, Object.keys(PEOPLE).filter((w) => w !== who)).catch(() => {});
+    const too = await linkedInToo(id); await mail(`Posted on Instagram: ${s.title}`, async (w) => `<h1>It is on Instagram</h1><p>${escapeHtml(PEOPLE[who].name)} has posted option ${n + 1} for "${escapeHtml(s.title)}". You do not need to do anything.</p>${await too(w)}`, Object.keys(PEOPLE).filter((w) => w !== who)).catch(() => {});
     return true;
   }
 
@@ -372,7 +373,7 @@ export function desk(env) {
   }
 
   // Says a story is live and offers one button for socials: LinkedIn first, then the same post for Instagram.
-  const sendLive = (s, by, problem, people, net) => mail(problem ? `${NETWORKS[net || "linkedin"].name} ${net === "reel" ? "script" : "posts"} not made yet: ${s.title}` : `Live: ${s.title}`, async (who) => `<h1>${escapeHtml(s.title)}</h1>${problem ? richText(problem) : ""}<p>${by ? `${escapeHtml(PEOPLE[by].name)} approved this and it is now live.` : "This story is live."}</p>${s.placed ? `<p><b>Where it is:</b></p><ul>${s.placed.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${button(s.live_url, "Read it on wocult.com")}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Share it</h2><p>One click, and three LinkedIn posts come to you by email with their artwork, usually within 10 minutes. Once you post one, you can get the same post for Instagram. Nothing goes on LinkedIn without your code.</p>${net === "reel" ? button(`${BASE}/desk/reel/${s.id}/${who}/${await sign("reel", s.id, who)}`, "Change the reel brief", true) : net === "instagram" ? button(`${BASE}/desk/instagram/${s.id}/${who}/${await sign("instagram", s.id, who)}`, "Try Instagram again", true) : button(`${BASE}/desk/social/${s.id}/${who}/${await sign("social", s.id, who)}`, "Work on socials", true)}${button(`${BASE}/desk/story/${s.id}/${who}/${await sign("status", s.id, who)}`, "Open the story window")}</div>`, people);
+  const sendLive = (s, by, problem, people, net) => mail(problem ? `${NETWORKS[net || "linkedin"].name} ${net === "reel" ? "script" : "posts"} not made yet: ${s.title}` : `Live: ${s.title}`, async (who) => `<h1>${escapeHtml(s.title)}</h1>${problem ? richText(problem) : ""}<p>${by ? `${escapeHtml(PEOPLE[by].name)} approved this and it is now live.` : "This story is live."}</p>${s.placed ? `<p><b>Where it is:</b></p><ul>${s.placed.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${button(s.live_url, "Read it on wocult.com")}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Share it</h2><p>Start with LinkedIn or Instagram, whichever you need. When you are done with one, we ask if you want the other. Nothing is posted without you.</p>${net === "reel" ? button(`${BASE}/desk/reel/${s.id}/${who}/${await sign("reel", s.id, who)}`, "Change the reel brief", true) : net === "instagram" ? button(`${BASE}/desk/instagram/${s.id}/${who}/${await sign("instagram", s.id, who)}`, "Try Instagram again", true) : button(`${BASE}/desk/social/${s.id}/${who}/${await sign("social", s.id, who)}`, problem ? "Try LinkedIn again" : "LinkedIn", true) + button(`${BASE}/desk/insta/${s.id}/${who}/${await sign("insta", s.id, who)}`, "Instagram", true)}${button(`${BASE}/desk/story/${s.id}/${who}/${await sign("status", s.id, who)}`, "Open the story window")}</div>`, people);
 
   // Sends a live email that is due, once. If any copy fails, that person's copy is tried again a minute later, for up to an hour.
   async function sendDue(id) {
@@ -736,9 +737,9 @@ async function stateFor(d, s, who) {
   if (theirs && x.html) x.html += `<p>${escapeHtml(names[by] || "Someone")} is already working on this story, so please wait for the result before you add anything.</p>`;
   return { ...x, mine: !theirs, name: s.title };
 }
-async function storyWindow(d, s, who, pick) {
+async function storyWindow(d, s, who, pick, start) {
   await d.setup();
-  const first = { ...await stateFor(d, s, who), pick }, url = await windowLink(d, s.id, who);
+  const first = { ...await stateFor(d, s, who), pick, ...(start && { start }) }, url = await windowLink(d, s.id, who);
   return page(windowBody(s, first), 200, windowScript(url.replace("/story/", "/status/"), url, first));
 }
 // A note typed in the window. It goes to whichever piece of work is being done now.
@@ -759,7 +760,7 @@ async function windowNote(d, env, s, who, raw) {
 const next = (text) => `<p style="margin-bottom:0"><b>What happens next</b></p><p style="margin-top:4px">${text}</p><p>You can close this tab.</p>`;
 const NEXT = {
   pass: "Nothing for now. We take a pass as not now, so similar news will still come to you, and this story may come back if it still matters or something changes.",
-  linkedin: "Three LinkedIn posts, each with its artwork, come to you and the other editor by email, usually within 10 minutes. Open the one you like and post it with the code. After that, the page offers the same post for Instagram.",
+  linkedin: "Three LinkedIn posts, each with its artwork, come to you and the other editor by email, usually within 10 minutes. Open the one you like and post it with the code. After that, the page asks if you want Instagram too.",
   instagram: "The Instagram options, one image or a carousel, come to you and the other editor by email, usually within 10 minutes. Open the one you like on your phone. From there you save the pictures, add music in Instagram and share the post yourself."
 };
 // Browsers let a page close its own tab only in some cases, so the button also says it is safe to close.
@@ -815,6 +816,16 @@ export async function deskSite(request, env) {
     return Response.json(form ? await windowNote(d, env, s, who, form.get("note")) : await stateFor(d, s, who), { headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex" } });
   }
   if (parts[0] === "art" && [2, 3].includes(parts.length)) return serveArt(env, parts[1], parts[2], request);
+  // Instagram on its own. From an email it opens inside the story window.
+  if (parts[0] === "insta" && parts.length === 4) {
+    const [, id, who, sig] = parts;
+    if (!/^\d+$/.test(id) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("insta", Number(id), who)))) return gone();
+    const s = await d.story(Number(id)); if (!s || s.status !== "published") return gone();
+    await d.setup(); const begun = (await d.social(s.id, "instagram")) || (await d.social(s.id, "reel"));
+    if (request.headers.get("Sec-Fetch-Dest") !== "iframe") return storyWindow(d, s, who, undefined, begun ? undefined : new URL(request.url).pathname);
+    if (begun) return page("<h1>Instagram has already been started</h1><p>You will find it in this window.</p>");
+    return page(instagramStart(`${BASE}/desk/instagram/${s.id}/${who}/${await d.sign("instagram", s.id, who)}`, `${BASE}/desk/reel/${s.id}/${who}/${await d.sign("reel", s.id, who)}`, await d.reelBrief(s.id) || {}), 200, 'const r=document.getElementById("reel"),b=document.getElementById("brief");r.onclick=()=>{b.hidden=!b.hidden;r.setAttribute("aria-expanded",!b.hidden);if(!b.hidden)document.getElementById("story").focus()}');
+  }
   // A reel: the brief first, then the script to read and change.
   if (parts[0] === "reel" && parts.length === 4) {
     const [, id, who, sig] = parts;
@@ -851,7 +862,7 @@ export async function deskSite(request, env) {
     const [, id, who, sig] = parts;
     if (!/^\d+$/.test(id) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign(ask, Number(id), who)))) return gone();
     const s = await d.story(Number(id)); if (!s || s.status !== "published") return gone();
-    if (!form) return page(`<h1>Saving your answer</h1><form method="post" id="f"><noscript><button>Work on socials</button></noscript></form>`, 200, "document.getElementById('f').submit()");
+    if (!form) return page(`<h1>Saving your answer</h1><form method="post" id="f"><noscript><button>Start</button></noscript></form>`, 200, "document.getElementById('f').submit()");
     await d.setup();
     const said = String(form.get("note") || "").trim().slice(0, 5000), note = noNote(said) ? "" : said, box = '<form method="post"><label for="n">Anything we should know? (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Send note</button></form>';
     if (note) {

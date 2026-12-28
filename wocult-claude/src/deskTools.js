@@ -286,7 +286,7 @@ export function deskTools(env, read, write) {
     return { id: s.id, title: s.title, section: s.section, live_url: s.live_url, webflow_item_id: s.item_id, status: j.status, version: j.version, brief: briefText(await d.reelBrief(s.id)), script: JSON.parse(j.posts || "[]")[0] || null, ...voiceSays(await d.reelVoice(s.id)) };
   });
 
-  write("desk_offer_social", "Email the socials button again", "Email the editors the live link and the Work on socials button again, for a story the desk published. Use only when an editor asks.", { id: z.number().int().positive() }, async (a) => {
+  write("desk_offer_social", "Email the socials buttons again", "Email the editors the live link and the LinkedIn and Instagram buttons again, for a story the desk published. Use only when an editor asks.", { id: z.number().int().positive() }, async (a) => {
     const d = await open(), s = await d.story(a.id); need(s?.status === "published", "That story is not live."); need(!(await d.social(s.id)), "Posts for this story have already been asked for.");
     return { email: await d.sendLive(s) };
   });
