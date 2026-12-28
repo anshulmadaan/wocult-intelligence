@@ -501,14 +501,26 @@ export function desk(env) {
     if (w.stories) await mail("What the desk learned this week", (who) => weekEmail({ sign }, w, b, rules, ago(1440 * 7), who));
   }
 
+  // Emails written in a Claude chat and saved in the outbox: tell both editors. Value: the batch, then who is left and the tries.
+  // It runs before the heavy work, is counted before it sends, and is tried again each minute, five times at most. Sending outside still needs the code.
+  async function tellOutbox() {
+    const value = await meta("outbox_now"); if (!value) return;
+    const [batch, left, tries] = value.split(":"), people = left ? left.split(",") : Object.keys(PEOPLE), rows = await batchOf(db, batch), n = Number(tries || 0);
+    const done = () => q("DELETE FROM meta WHERE key = 'outbox_now'").run();
+    if (!rows.length || n >= 5) return done();
+    await setMeta("outbox_now", `${batch}:${people.join(",")}:${n + 1}`);
+    const sent = await mail(`Ready to send: ${rows.length === 1 ? `email to ${rows[0].firm}` : `${rows.length} emails from desk@wocult.com`}`, (who) => outboxEmail({ sign }, batch, rows, "Asked for in the Claude chat.", who), people);
+    await setMeta("outbox_told", `${now()} ${JSON.stringify(sent)}`);
+    const again = people.filter((w) => sent[PEOPLE[w].name] !== "sent");
+    if (again.length) await setMeta("outbox_now", `${batch}:${again.join(",")}:${n + 1}`); else await done();
+  }
+
   async function tick() {
     await setup();
+    await tellOutbox().catch((e) => setMeta("outbox_told", `${now()} ${String(e.message).slice(0, 300)}`));
     await weekly().catch(() => {});
     await checkScan().catch(() => {});
     await checkSources(db).then(() => readDocuments(db, env)).catch(() => {});
-    // Emails written in a Claude chat and saved in the outbox: tell both editors once. Value: the batch. Sending still needs the code.
-    const ready = await meta("outbox_now");
-    if (ready) { await q("DELETE FROM meta WHERE key = 'outbox_now'").run(); const rows = await batchOf(db, ready); if (rows.length) await mail(`Ready to send: ${rows.length === 1 ? `email to ${rows[0].firm}` : `${rows.length} emails from desk@wocult.com`}`, (who) => outboxEmail({ sign }, ready, rows, "Asked for in the Claude chat.", who)); }
     // A switch for checking the state news and Unwind lists on live headlines.
     if (await meta("local_now")) { await q("DELETE FROM meta WHERE key = 'local_now'").run(); const line = (i) => `${i.outlet} | ${i.title}`; await setMeta("local_out", JSON.stringify({ local: (await localFirst(db)).map(line), unwind: (await leisure(db)).map(line) })); }
     await alertBreaking().catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
