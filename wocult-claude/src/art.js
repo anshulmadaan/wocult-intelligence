@@ -1,7 +1,7 @@
 // The fixed template for LinkedIn and Instagram artwork. Claude supplies words and a photo; the look never changes from here.
 // Drawn by Cloudflare's browser, kept in the DESK_ART bucket, and served from unguessable addresses.
 import { ToolError, need, hmac, escapeHtml } from "./lib.js";
-import { serif, sans, sansBold, speck, markDark, markLight } from "./artAssets.js";
+import { serif, sans, sansBold, speck, markDark, markLight, w48 } from "./artAssets.js";
 
 const INK = "#15161a", CREAM = "#fff3df", SUN = "#ffc93c", BLUE = "#1f4eb0", RED = "#d93a24", MINT = "#a9dfc3", PINK = "#f7b3c2";
 // Section: background, text, accent, text on the accent.
@@ -22,16 +22,18 @@ const CSS = `@font-face{font-family:M;font-weight:900;src:url(${uri("font/woff2"
 h1{font:900 calc(92px*var(--k))/1.17 M;letter-spacing:-.015em;text-wrap:balance}h1.gap{margin-bottom:calc(48px*var(--k))}
 .big{font:900 calc(330px*var(--b))/1.1 M;letter-spacing:-.04em;margin:calc(70px*var(--k)) 0 calc(56px*var(--k)) -4px;white-space:nowrap;width:max-content}.line{font-size:calc(76px*var(--k));line-height:1.26}.note{font-size:calc(50px*var(--k));margin-top:calc(52px*var(--k))}
 img.ph{flex:1;min-height:440px;width:100%;border-radius:18px;object-fit:cover;margin-top:calc(44px*var(--k))}
-.mark{position:absolute;right:76px;bottom:64px;width:210px}.c{position:absolute;left:76px;bottom:62px;width:660px;font:500 25px/1.35 D}.sp{position:absolute;inset:0;background:url(${uri("image/png", speck)}) 0 0/540px}
+.mark{position:absolute;right:76px;bottom:52px;display:flex;align-items:center;gap:16px}.mark svg{width:62px;height:62px}.mark img{width:210px;display:block}.c{position:absolute;left:76px;bottom:62px;width:600px;font:500 25px/1.35 D}.sp{position:absolute;inset:0;background:url(${uri("image/png", speck)}) 0 0/540px}
 .rows{margin-top:calc(8px*var(--k));border-bottom:4px solid currentColor}.row{display:flex;justify-content:space-between;align-items:center;gap:40px;padding:calc(34px*var(--k)) 0;border-top:4px solid currentColor;font:500 calc(48px*var(--k))/1.3 D}.row b{font:900 calc(74px*var(--k))/1.1 M;text-align:right;white-space:nowrap}.row.one{font-weight:700}p+.rows{margin-top:calc(44px*var(--k))}
 .box{border-radius:18px;padding:40px 44px;font:700 calc(48px*var(--k))/1.34 D;margin:auto 0 24px}.pad{height:44px;flex:none}
 body.sheet{width:1668px;display:grid;grid-template-columns:repeat(3,540px);gap:24px;background:#FAF7F2}body.sheet .s{zoom:.5}`;
 // Shrinks the text of a slide until it fits. The page is marked ready only when every slide fits and every picture has loaded.
 const FIT = `(async()=>{await document.fonts.ready;await Promise.all([...document.images].map(i=>i.decode()));let ok=true;for(const s of document.querySelectorAll('.s')){const f=s.querySelector('.flow'),b=s.querySelector('.big');let k=1,w=1;if(b)while(b.offsetWidth>930&&w>.25)s.style.setProperty('--b',w-=.02);while(f.scrollHeight>f.clientHeight+1&&k>.66)s.style.setProperty('--k',k-=.02);if(f.scrollHeight>f.clientHeight+1||f.scrollWidth>f.clientWidth+2)ok=false}document.body.setAttribute(ok?'data-ready':'data-too-long','1')})()`;
 
+// White W on a black disc, or the reverse beside the white wordmark, as in the Wocult Radio logo.
+const logo = (light) => `<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="100" fill="${light ? "#fff" : "#111"}"/><path transform="translate(33.41 53.69) scale(.93)" fill="${light ? "#111" : "#fff"}" d="${w48}"/></svg>`;
 function slide(section, n, right, foot, inner) {
   const [bg, fg] = theme(section, n);
-  return `<section class="s" style="background:${bg};color:${fg}"><div class="sp" style="opacity:${bg === "#000000" ? 0.28 : 0.55}"></div><div class="top"><span>${escapeHtml(label(section))}</span><span>${escapeHtml(right)}</span></div><div class="flow">${inner}</div><p class="c">${t(foot)}</p><img class="mark" alt="" src="${uri("image/png", fg === INK ? markDark : markLight)}"></section>`;
+  return `<section class="s" style="background:${bg};color:${fg}"><div class="sp" style="opacity:${bg === "#000000" ? 0.28 : 0.55}"></div><div class="top"><span>${escapeHtml(label(section))}</span><span>${escapeHtml(right)}</span></div><div class="flow">${inner}</div><p class="c">${t(foot)}</p><div class="mark">${logo(fg !== INK)}<img alt="" src="${uri("image/png", fg === INK ? markDark : markLight)}"></div></section>`;
 }
 const box = (section, n, text) => { const [, , ac, on] = theme(section, n); return `<div class="pad"></div><div class="box" style="background:${ac};color:${on}">${t(text)}</div>`; };
 const photo = (section, right, o) => slide(section, 0, right, o.photo_credit, `<h1>${t(o.title)}</h1><img class="ph" alt="" src="${escapeHtml(o.photo_url)}" style="object-position:${o.photo_focus?.x ?? 50}% ${o.photo_focus?.y ?? 50}%">`);
