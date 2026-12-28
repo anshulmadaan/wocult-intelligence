@@ -1,8 +1,10 @@
 # Making a reel by hand
 
+The standard for every reel (emotion, hook, shape, ending, how we judge it) is the 'Reels' tab of the rulebook. Read it first.
+
 Until the desk makes videos itself, a chat makes them like this.
 
-1. Read the brief and script with `desk_reel` (story number).
+1. Read the brief and script with `desk_reel` (story number). Divya records the `voice` lines; the voice leads and the music sits under it.
 2. Copy the nearest design here to `reel.html` in a new folder. `render(t)` draws the frame for second `t`. Scene lengths are counted in beats of the music.
 3. Put beside it: the fonts and logo from `../src/artAssets.js` (serif, sans, sansBold as .woff2; markLight, speck as .png) and the story's own pictures, from the R2 bucket `wocult-desk-art` or the live story.
 4. Music: Scott Buckley tracks from Wocult Radio (project doc `claude/radio-music-tracks.md`). `beat.py` finds the tempo and the first beat. Set `BT` to 60 divided by the tempo, and end the video where the music settles.

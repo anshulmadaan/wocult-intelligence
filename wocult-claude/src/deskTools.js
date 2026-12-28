@@ -2,7 +2,7 @@ import { z } from "zod";
 import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
 import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, reelEmail, pitchEmail, draftEmail, noteEmail, socialEmail, storyDate, NETWORKS } from "./desk.js";
 import { makeArt, slideImages } from "./art.js";
-import { HOW_REEL, LENGTHS, briefText, reelSeconds } from "./reels.js";
+import { EMOTIONS, HOW_REEL, LENGTHS, briefText, reelSeconds } from "./reels.js";
 import { putOnShelf } from "./shelf.js";
 import { SOURCE_SCHEMA, checkSource, indiaLines, searchMedia, feedTime, blockedInNews, workHeadlines } from "./sources.js";
 import { readPage } from "./sites.js";
@@ -201,7 +201,8 @@ export function deskTools(env, read, write) {
 
   write("desk_send_reel", "Send a reel script", "Send the script of a reel, scene by scene, for a story that is already live. The editors read it in the story window and get one short email. Nothing is posted and no video is made by this tool.", {
     id: z.number().int().positive(), claim, title: line(8, 90).describe("What the reel is called, in plain words"),
-    scenes: z.array(z.object({ seconds: z.number().min(2).max(10), words: line(2, 110).describe("The main words on the screen"), detail: z.string().max(220).optional().describe("Smaller words under them, if needed"), picture: line(5, 220).describe("What we see and how it moves"), source: z.string().max(120).optional().describe("For example Source: TeamLease Digital estimate") }).strict()).min(4).max(14),
+    emotion: z.enum(EMOTIONS).describe("The one emotion the reel is built on"), sent_by: line(12, 160).describe("Who would send this reel to whom, and why. For example: someone in the US on an H-1B, to a friend thinking of moving back"),
+    scenes: z.array(z.object({ seconds: z.number().min(2).max(10), words: line(2, 110).describe("The main words on the screen"), voice: line(2, 260).describe("What Divya says over this scene"), detail: z.string().max(220).optional().describe("Smaller words under them, if needed"), picture: line(5, 220).describe("What we see and how it moves"), source: z.string().max(120).optional().describe("For example Source: TeamLease Digital estimate") }).strict()).min(4).max(14),
     music: line(3, 80).describe("The mood asked for, or a track from Wocult Radio's list"), caption: line(80, 1200).describe("The Instagram caption. First line says what the reel is about. No links, no hashtags"),
     checked_facts: z.preprocess(listed, z.array(z.object({ fact: line(10, 300), source: line(3, 120), url: line(12, 1000) }).strict()).max(15)).default([]).describe("Every fact that is not in the live story, with the page you opened"),
     note: z.string().max(900).default("").describe("Only what the editors must know: anything in the brief that was wrong, out of date or could not be confirmed"), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
@@ -215,6 +216,10 @@ export function deskTools(env, read, write) {
     need(total <= max, `This runs for ${Math.round(total)} seconds and the limit is ${max}. Cut a scene or shorten some.`);
     need(!/\u2014/.test(JSON.stringify(r)), "There is an em dash in the script. Rewrite that sentence."); need(!/https?:\/\/|www\.|(^|\s)#[A-Za-z]/.test(r.caption), "The caption has a link or a hashtag. End it with: Read the full story on wocult.com.");
     for (const f of r.checked_facts) need(/^https:\/\/\S+$/.test(f.url), `Give the full https address for "${f.fact}".`);
+    const count = (t) => t.trim().split(/\s+/).length, hook = r.scenes[0], last = r.scenes.at(-1);
+    need(hook.seconds <= 3 && count(hook.words) <= 10, "The hook is the first scene: three seconds and ten words at most. Put the biggest fact there and move the rest to the next scene.");
+    need(!/full story|wocult\.com|link in/i.test(`${last.words} ${last.voice}`), "The last scene must leave a thought. Move the pointer to the full story into the caption.");
+    for (const [n, x] of r.scenes.entries()) need(count(x.voice) <= x.seconds * 3.4, `Scene ${n + 1} has too many words to say in ${x.seconds} seconds.`);
     for (const [n, x] of r.scenes.entries()) need(`${x.words} ${x.detail || ""}`.trim().split(/\s+/).length <= x.seconds * 4.5, `Scene ${n + 1} has too many words to read in ${x.seconds} seconds.`);
     const row = await d.q("UPDATE reels SET status = 'with_editors', version = version + 1, posts = ?, claimed_at = NULL, tries = 0, updated_at = ? WHERE story_id = ? AND claimed_at = ? RETURNING version", JSON.stringify([r]), now(), s.id, a.claim).first();
     need(row, "The editors added something while this was being sent. Call desk_queue again."); await d.log(s.id, "claude", "reel_sent", `Version ${row.version}. ${a.note}`);
