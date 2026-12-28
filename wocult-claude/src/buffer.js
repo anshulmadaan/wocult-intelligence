@@ -1,5 +1,6 @@
 // Posts an approved post to Wocult's LinkedIn page or Instagram account through Buffer. Called only after an editor's 6-digit code.
 import { ToolError, need } from "./lib.js";
+import { annotations } from "./tags.js";
 
 const auth = (env) => ({ Authorization: `Bearer ${String(env.BUFFER_API_KEY).trim()}`, "Content-Type": "application/json" });
 export const bufferReady = (env) => Boolean(String(env.BUFFER_API_KEY || "").trim());
@@ -39,11 +40,12 @@ async function upload(env, page, url, filename) {
 }
 
 // Everything before "sending" can fail safely. After it, the post may be out, so the caller must not retry by itself.
-export async function sendPost(env, network, { text, urls, format, title, alt, firstComment }, sending) {
+export async function sendPost(env, network, { text, urls, format, title, alt, firstComment, tags }, sending) {
+  const marks = network === "linkedin" && tags?.length ? annotations(text, tags) : null;
   const insta = network === "instagram", page = await wocultPage(env, network), pdf = !insta && format === "carousel", ids = await Promise.all(urls.map((u, n) => upload(env, page, u, pdf ? "wocult.pdf" : `wocult-${n + 1}.jpg`)));
   // On Instagram a carousel is an ordinary post with several pictures, in order.
   const assets = insta ? ids.map((id, n) => ({ image: { id, metadata: { altText: ids.length > 1 ? `Slide ${n + 1} of ${ids.length}. ${alt}` : alt } } })) : [pdf ? { document: { id: ids[0], title } } : { image: { id: ids[0] } }];
-  const metadata = insta ? { instagram: { type: "post", shouldShareToFeed: true } } : env.BUFFER_FIRST_COMMENT === "on" ? { linkedin: { firstComment } } : null;
+  const metadata = insta ? { instagram: { type: "post", shouldShareToFeed: true } } : env.BUFFER_FIRST_COMMENT === "on" || marks ? { linkedin: { ...(env.BUFFER_FIRST_COMMENT === "on" && { firstComment }), ...(marks && { annotations: marks }) } } : null;
   const input = { channelId: page.id, schedulingType: "automatic", mode: "shareNow", text, assets, ...(metadata && { metadata }) };
   await sending();
   const r = (await gql(env, "mutation($input: CreatePostInput!) { createPost(input: $input) { __typename ... on PostActionSuccess { post { id } } ... on MutationError { message } } }", { input })).createPost;
@@ -51,4 +53,11 @@ export async function sendPost(env, network, { text, urls, format, title, alt, f
   return r.post.id;
 }
 
+// Saves the words and tags as a draft in Buffer, so an editor can see that the tags sit on the right names. A draft is never posted by itself.
+export async function saveDraft(env, { text, tags }) {
+  const page = await wocultPage(env), input = { channelId: page.id, schedulingType: "automatic", mode: "addToQueue", saveToDraft: true, text, assets: [], metadata: { linkedin: { annotations: annotations(text, tags) } } };
+  const r = (await gql(env, "mutation($input: CreatePostInput!) { createPost(input: $input) { __typename ... on PostActionSuccess { post { id status } } ... on MutationError { message } } }", { input })).createPost;
+  need(r.__typename === "PostActionSuccess", `Buffer did not save the draft: ${r.message || "no reason given"}`);
+  return r.post;
+}
 export const postState = async (env, id) => (await gql(env, "query($input: PostInput!) { post(input: $input) { status externalLink error { message } } }", { input: { id } })).post;

@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
-import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, reelEmail, pitchEmail, draftEmail, noteEmail, socialEmail, storyDate, NETWORKS } from "./desk.js";
+import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, reelEmail, pitchEmail, draftEmail, noteEmail, socialEmail, storyDate, postText, NETWORKS } from "./desk.js";
 import { makeArt, slideImages } from "./art.js";
 import { EMOTIONS, HOW_REEL, LENGTHS, briefText, reelSeconds } from "./reels.js";
 import { putOnShelf } from "./shelf.js";
 import { SOURCE_SCHEMA, checkSource, indiaLines, searchMedia, feedItem, blockedInNews, workHeadlines } from "./sources.js";
+import { PAGE_NAMES } from "./tags.js";
+import { saveDraft } from "./buffer.js";
 import { readPage, sitesAsked, sitesToAsk } from "./sites.js";
 import { notCovered, speed, localFirst, leisure, alike, weights } from "./radar.js";
 import { KINDS, pictureRule, checkKinds } from "./pictures.js";
@@ -165,11 +167,17 @@ export function deskTools(env, read, write) {
     return { id: s.id, version: row.version, email: await d.mail(`[Wocult #${s.id} v${row.version}] ${f.name}`, (who) => draftEmail(d, row, f, who, reply, a.pictures, a.headlines, ready), a.only_to ? [a.only_to] : undefined) };
   });
 
+  write("desk_check_tags", "Check the tags of a LinkedIn post", "Save one angle's words and tags as a draft in Buffer, without its pictures, so an editor can see there that each tag sits on the right name. Nothing is posted. Use it when an editor asks, the first time a page is tagged.", { id: z.number().int().positive(), angle: z.number().int().min(1).max(3) }, async (a) => {
+    const d = await open(), s = await d.story(a.id), p = JSON.parse((s && await d.social(s.id))?.posts || "[]")[a.angle - 1]; need(p?.given?.tags?.length, "That angle has no tags.");
+    const r = await saveDraft(env, { text: postText(p), tags: p.given.tags }); await d.log(s.id, "claude", "tags_checked", `Angle ${a.angle}: draft ${r.id}`);
+    return { draft: r.id, status: r.status, posted: false, next: "Ask the editor to open Drafts in Buffer, check that each name is linked to the right page, and delete the draft." };
+  });
+
   write("desk_save_picture", "Keep a picture made with Canva", "Save a picture made with Canva so that it can go in a draft. Give the download address that Canva's export-design returned. It returns a lasting address for the Webflow draft and for desk_send_draft.", { url: z.string().max(3000) }, async ({ url }) => { const d = await open(); return d.keepPicture(url); });
 
   write("desk_send_social", "Email LinkedIn or Instagram posts", "Email three LinkedIn or Instagram posts, each with artwork, for a story that is already live. The desk draws the artwork from its fixed template; you supply the words and a photo. Nothing is posted by this tool. Use preview first to see the artwork without sending.", {
     id: z.number().int().positive(), claim, network: z.enum(["linkedin", "instagram"]).optional().describe("Not needed: the desk knows it from the claim"), preview: z.boolean().describe("true draws the artwork and returns the addresses to look at. false emails the editors"),
-    posts: z.array(z.object({ angle: line(5, 70).describe("What this angle is, in a few plain words"), recommended: z.boolean().default(false), headline: line(10, 110).describe("The first line of the post. The desk makes it bold on LinkedIn"), text: line(80, 1600).describe("The rest of the post in short paragraphs separated by blank lines. No links and no hashtags"), alt: line(10, 300).describe("What the artwork shows, for people who cannot see it"), format: z.enum(["photo", "number", "carousel"]), comment_links: z.array(z.object({ label: line(3, 60).describe("For example Book tickets"), url: line(12, 500) }).strict()).max(2).optional().describe("LinkedIn only: more links for the first comment, after the story link, when an editor asks for them"), ...artwork }).strict()).length(3),
+    posts: z.array(z.object({ angle: line(5, 70).describe("What this angle is, in a few plain words"), recommended: z.boolean().default(false), headline: line(10, 110).describe("The first line of the post. The desk makes it bold on LinkedIn"), text: line(80, 1600).describe("The rest of the post in short paragraphs separated by blank lines. No links and no hashtags"), alt: line(10, 300).describe("What the artwork shows, for people who cannot see it"), format: z.enum(["photo", "number", "carousel"]), tags: z.array(z.enum(PAGE_NAMES)).max(5).optional().describe("LinkedIn only: company pages to tag. Write each name in the text exactly as here, usually in a last line that starts With thanks to"), comment_links: z.array(z.object({ label: line(3, 60).describe("For example Book tickets"), url: line(12, 500) }).strict()).max(2).optional().describe("LinkedIn only: more links for the first comment, after the story link, when an editor asks for them"), ...artwork }).strict()).length(3),
     note: z.string().max(800).default("").describe("Only what the editors need to know"), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
     const d = await open(), s = await d.story(a.id), rows = {};
@@ -189,6 +197,7 @@ export function deskTools(env, read, write) {
       need(!/\u2014/.test(all), `Post ${n + 1} has an em dash. Rewrite that sentence.`);
       need(!/https?:\/\/|www\.|(^|\s)#[A-Za-z]/.test(`${p.headline} ${p.text}`), `Post ${n + 1} has a link or a hashtag. ${insta ? "The desk ends the caption with the name of the site." : "The link goes in the first comment, which the desk adds."}`);
       need(!insta || !/first comment|link in (the )?(bio|comments)/i.test(all), `Post ${n + 1} points to a comment or the bio. On Instagram, say: Full story on wocult.com.`);
+      for (const x of p.tags || []) need(p.text.includes(x), `Post ${n + 1} tags ${x}, so its text must hold that name exactly, with a straight apostrophe.`);
       for (const x of p.comment_links || []) need(/^https:\/\/\S+$/.test(x.url), `Give the full https address for "${x.label}".`);
       for (const x of p.slides || []) need(x.paragraphs?.length || x.rows?.length, `The slide "${x.title}" is empty.`);
     }
