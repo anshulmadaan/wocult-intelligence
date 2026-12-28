@@ -12,7 +12,7 @@ import { SITE_SCHEMA, readPage, answerSite, siteAnswer, sitesToAsk, sitesWaiting
 import { LEARN_SCHEMA, allRules, answerRule, changesAStory, ruleOf } from "./learn.js";
 import { DELAY_SCHEMA, gap, kindOf, kinds, replay, startKinds } from "./delays.js";
 import { A_DAY, EACH_A_DAY, TOPIC_SCHEMA, addTopic, allTopics, answerTopic, awake, fromTheSource, newFor, startTopics, topicById, topicOf, tryTopics } from "./topics.js";
-import { OUTBOX_SCHEMA, batchOf, outboxPage, sendOutbox } from "./outbox.js";
+import { EACH_GO, OUTBOX_SCHEMA, batchOf, outboxPage, sendOutbox } from "./outbox.js";
 import { keepPicture, isOurs } from "./pictures.js";
 import { drawSamples } from "./guide.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
@@ -1081,9 +1081,13 @@ export async function deskSite(request, env) {
     const [, batch, who, sig] = parts; if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("outbox", batch, who)))) return gone();
     await d.setup(); const names = Object.fromEntries(Object.entries(PEOPLE).map(([k, p]) => [k, p.name])); let wrong = "";
     if (!(await batchOf(d.db, batch)).length) return gone();
-    if (form?.get("do") === "send") {
+    // After a right code, the same tab carries on by itself with the emails that were ticked. The signature covers exactly those, for ten minutes.
+    const ticked = [...new Set((form?.getAll("id") || []).map(Number))], until = Number(form?.get("until")), more = form?.get("do") === "more" && until > Date.now() && until < Date.now() + 600000 && await sameSecret(String(form.get("go") || ""), await d.sign("outboxgo", batch, who, until, ticked.join(",")));
+    if (form?.get("do") === "send" || more) {
       const right = async (code) => /^\d{6}$/.test(String(env.DESK_CODE || "").trim()) && sameSecret(String(code || "").trim(), env.DESK_CODE.trim());
-      wrong = await sendOutbox({ db: d.db, send: (m) => env.DESK_MAIL.outside(m), meta: d.meta, setMeta: d.setMeta, codeIsRight: right }, batch, form.getAll("id").map(Number), who, form.get("code"));
+      wrong = await sendOutbox({ db: d.db, send: (m) => env.DESK_MAIL.outside(m), meta: d.meta, setMeta: d.setMeta, codeIsRight: right, codeGiven: more }, batch, ticked.slice(0, EACH_GO), who, form.get("code"));
+      const rest = ticked.slice(EACH_GO);
+      if (!wrong && rest.length) { const end = more ? until : Date.now() + 590000; return page(`<h1>Sending</h1><p role="status">${rest.length} more to go. Please keep this tab open.</p><form method="post" id="go">${rest.map((x) => `<input type="hidden" name="id" value="${x}">`).join("")}<input type="hidden" name="until" value="${end}"><input type="hidden" name="go" value="${await d.sign("outboxgo", batch, who, end, rest.join(","))}"><input type="hidden" name="do" value="more"><button>Carry on</button></form>`, 200, "document.getElementById('go').submit()"); }
     }
     return page(outboxPage(await batchOf(d.db, batch), names, wrong));
   }

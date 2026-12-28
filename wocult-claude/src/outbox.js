@@ -25,17 +25,22 @@ const STATE = { waiting: "Waiting for your answer", sending: "Being sent", sent:
 export const outboxPage = (rows, names, wrong = "") => {
   const waiting = rows.filter((r) => ["waiting", "failed"].includes(r.status));
   const one = (r) => { const open = waiting.includes(r); return `<section style="border-top:1px solid #CFC7BA;padding:18px 0">${open ? `<label class="check" style="margin:0 0 8px"><input type="checkbox" name="id" value="${r.id}" checked> <b>Send this one</b></label>` : ""}<h2 style="margin:0 0 6px">${escapeHtml(r.firm)}</h2><p style="margin:0"><b>To:</b> ${escapeHtml(JSON.parse(r.recipients).join(", "))}<br><b>Subject:</b> ${escapeHtml(r.subject)}</p><p style="white-space:pre-wrap">${escapeHtml(r.body)}</p>${r.status === "waiting" ? "" : `<p><b>${STATE[r.status]}</b>${r.error ? ` ${escapeHtml(r.error)}` : ""}${r.answered_by ? ` (${escapeHtml(names[r.answered_by] || "")})` : ""}</p>`}</section>`; };
-  const list = rows.map(one).join("");
+  // One text for everyone, with only the greeting changing: show it once (Anshul, 28 December 2026).
+  const split = (r) => { const at = r.body.indexOf("\n"); return [r.body.slice(0, at), r.body.slice(at).trim()]; }, same = rows.length > 2 && rows.every((r) => r.subject === rows[0].subject && split(r)[1] === split(rows[0])[1]);
+  const short = (r) => { const open = waiting.includes(r), told = r.status === "waiting" ? "" : `<br><b>${STATE[r.status]}</b>${r.error ? ` ${escapeHtml(r.error)}` : ""}`, words = `<b>${escapeHtml(r.firm)}</b><br>${escapeHtml(JSON.parse(r.recipients).join(", "))}<br><span style="color:#6B665F">${escapeHtml(split(r)[0])}</span>${told}`; return `<div style="border-top:1px solid #CFC7BA;padding:10px 0;overflow-wrap:anywhere">${open ? `<label class="check" style="margin:0;font-weight:400"><input type="checkbox" name="id" value="${r.id}" checked> <span>${words}</span></label>` : words}</div>`; };
+  const list = same ? `<h2 class="part">The text, the same for everyone</h2><p><b>Subject:</b> ${escapeHtml(rows[0].subject)}</p><p style="white-space:pre-wrap">${escapeHtml(split(rows[0])[1])}</p><h2 class="part">Who gets it, each in a separate email</h2>${rows.map(short).join("")}` : rows.map(one).join("");
   if (!waiting.length) return `<h1>These emails have been answered</h1>${list}`;
   return `<h1>${waiting.length === 1 ? "One email" : `${waiting.length} emails`} to send from desk@wocult.com</h1>${wrong ? `<p role="alert" style="color:#B3261E"><b>${escapeHtml(wrong)}</b></p>` : ""}<p>Untick any you do not want. Nothing goes out without your code.</p><form method="post">${list}<label for="c">Your 6-digit code</label><input id="c" type="password" name="code" inputmode="numeric" autocomplete="off" maxlength="6"><button name="do" value="send">Send the ticked emails</button></form>`;
 };
 
+// A long list goes out a few at a time, because Cloudflare limits what one page load may do.
+export const EACH_GO = 6;
 // The code is compared by the caller's check and never stored. Each email is taken once, so two editors cannot send it twice.
-export async function sendOutbox({ db, send, meta, setMeta, codeIsRight }, batch, ids, who, code) {
+export async function sendOutbox({ db, send, meta, setMeta, codeIsRight, codeGiven = false }, batch, ids, who, code) {
   const key = `outbox_wrong:${batch}`, wrong = Number((await meta(key)) || 0);
   if (wrong >= MAX_WRONG) return "Too many wrong codes. These emails are locked. Ask for them in the Claude chat.";
   if (!ids.length) return "Tick at least one email.";
-  if (!(await codeIsRight(code))) { await setMeta(key, wrong + 1); return "That code is not right. Nothing was sent."; }
+  if (!codeGiven && !(await codeIsRight(code))) { await setMeta(key, wrong + 1); return "That code is not right. Nothing was sent."; }
   for (const r of await batchOf(db, batch)) {
     if (!ids.includes(r.id)) continue;
     const mine = await db.prepare("UPDATE outbox SET status = 'sending', answered_by = ?, answered_at = ?, error = NULL WHERE id = ? AND status IN ('waiting','failed')").bind(who, now(), r.id).run();
