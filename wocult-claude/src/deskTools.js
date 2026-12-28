@@ -3,7 +3,7 @@ import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
 import { BASE, desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, reelEmail, reelProblemEmail, pitchEmail, draftEmail, noteEmail, ruleEmail, outboxEmail, socialEmail, storyDate, postText, NETWORKS } from "./desk.js";
 import { ADDRESS, addToOutbox, batchOf } from "./outbox.js";
 import { fixDelay, kinds, newsOfFixes, openDelays, timeStories } from "./delays.js";
-import { makeArt, slideImages } from "./art.js";
+import { makeArt, slideImages, ACCENTS, label } from "./art.js";
 import { EMOTIONS, HOW_REEL, HOW_VIDEO, LENGTHS, briefText, reelSeconds } from "./reels.js";
 import { EVERY, lessons, suggestRule } from "./learn.js";
 import { reportsNews, untold } from "./original.js";
@@ -13,7 +13,7 @@ import { PAGE_NAMES } from "./tags.js";
 import { saveDraft } from "./buffer.js";
 import { readPage, sitesAsked, sitesToAsk } from "./sites.js";
 import { notCovered, speed, localFirst, leisure, alike, weights } from "./radar.js";
-import { KINDS, pictureRule, checkKinds } from "./pictures.js";
+import { KINDS, pictureRule, checkKinds, socialPictures, checkSocialPictures } from "./pictures.js";
 import { bufferReady, wocultPage } from "./buffer.js";
 
 const now = () => new Date().toISOString();
@@ -23,18 +23,25 @@ const claim = z.string().max(60).optional().describe("The claim value desk_queue
 
 // A chat that started before a field was added sends a list as text.
 const listed = (v) => { if (typeof v !== "string") return v; try { return JSON.parse(v); } catch { return v; } };
-const HOW_SOCIAL = "The editors want LinkedIn posts for this live story. Read the 'LinkedIn posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three posts with clearly different angles, at least one a single image and at least one a carousel, because the one they pick can also go on Instagram. Use only facts in the live story. Then look for everyone worth tagging, as the rulebook's 'Who to tag' part says, and give them in who_to_tag. Name them in the text where they belong, and use tags for the pages the desk can tag by itself. Write divya_share as its 'For Divya to share' part says. Send the posts with desk_send_social (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong, then call it again with preview set to false. If it cannot be done, call desk_send_note with the claim and explain why. Do not change the story, Webflow or the Pitch log.";
-const HOW_INSTAGRAM = "The editors want Instagram posts for this live story, and will choose between one image and a carousel. Read the 'Instagram posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three options, usually two single images and one carousel, using only facts in the live story, and send them with desk_send_social (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong, then call it again with preview set to false. If it cannot be done, call desk_send_note with the claim and explain why. Do not change the story, Webflow or the Pitch log.";
+const HOW_SOCIAL = "The editors want LinkedIn posts for this live story. Read the 'LinkedIn posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three posts with clearly different angles, at least one a single image and at least one a carousel, because the one they pick can also go on Instagram. Use only facts in the live story. Follow the pictures rule given here: it wins over anything else about artwork. Then look for everyone worth tagging, as the rulebook's 'Who to tag' part says, and give them in who_to_tag. Name them in the text where they belong, and use tags for the pages the desk can tag by itself. Write divya_share as its 'For Divya to share' part says. Send the posts with desk_send_social (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong or ordinary, or where words sit on top of the object, then call it again with preview set to false. If it cannot be done, call desk_send_note with the claim and explain why. Do not change the story, Webflow or the Pitch log.";
+const HOW_INSTAGRAM = "The editors want Instagram posts for this live story, and will choose between one image and a carousel. Read the 'Instagram posts' section of the 'Desk and Webflow' tab in the rulebook first, then the live story itself. Write three options, usually two single images and one carousel, using only facts in the live story. Follow the pictures rule given here: it wins over anything else about artwork. Send them with desk_send_social (load it with ToolSearch if it is not loaded). Call it once with preview set to true, open and look at every picture it returns, fix anything that looks wrong or ordinary, or where words sit on top of the object, then call it again with preview set to false. If it cannot be done, call desk_send_note with the claim and explain why. Do not change the story, Webflow or the Pitch log.";
 const line = (min, max) => z.string().min(min).max(max);
 const artwork = {
   title: line(8, 80).optional().describe("photo and carousel: the headline on the picture. Say plainly what the news is"),
-  photo_url: z.string().max(1500).optional().describe("photo and carousel: direct https address of a real, licensed photograph, ideally 1600 pixels wide or more. For a story whose own picture is an illustration or a still life, use that picture or one like it"),
-  photo_credit: line(5, 80).optional().describe("photo and carousel: for example Photo: John Smith, Unsplash"),
+  look: z.enum(["panel", "full"]).optional().describe("photo and carousel, except Unwind: panel puts the picture above a black panel with the words. full fills the post with the picture and sets the headline on it"),
+  kicker: line(3, 34).optional().describe("photo and carousel: the small line above the headline, two to five words, dry and clever. Plain when the news is serious"),
+  teaser: line(8, 38).optional().describe("photo and carousel: one short line in italics. Only if it adds something. No arrow, the desk draws it"),
+  picture: z.enum(["photo", "idea"]).optional().describe("photo: a real, licensed photograph. idea: an idea picture we made with Canva and saved with desk_save_picture"),
+  idea: line(15, 160).optional().describe("Needed for an idea picture: what the picture says, in one plain sentence. The editors see it"),
+  lettering: z.enum(["light", "dark"]).optional().describe("look full only: light words for a dark picture, dark words for a pale one"),
+  accent: z.enum(Object.keys(ACCENTS)).optional().describe("The colour of the kicker, picked to suit the picture. blue and red are only for dark lettering"),
+  photo_url: z.string().max(1500).optional().describe("photo and carousel: direct https address of the picture. A photograph should be 1600 pixels wide or more"),
+  photo_credit: line(5, 80).optional().describe("photo and carousel: for example Photo: John Smith, Unsplash. For our own picture: Illustration by Wocult"),
   photo_focus: z.object({ x: z.number().min(0).max(100), y: z.number().min(0).max(100) }).strict().optional().describe("The point of the photo to keep in view, in per cent from the left and the top"),
   number: line(1, 12).optional().describe("number: for example Rs 5,000 or 23.8%"),
   line: line(10, 130).optional().describe("number: finishes the sentence the number starts"),
   note: z.string().max(160).optional().describe("number: one more fact, such as a date"),
-  source: line(5, 100).optional().describe("number and carousel: for example Source: Income Tax Department"),
+  source: line(5, 100).optional().describe("number and carousel: for example Source: Income Tax Department. On a photo post it is optional: give it when the headline carries a figure or an estimate"),
   slides: z.array(z.object({ title: line(5, 60), paragraphs: z.array(line(10, 170)).max(2).optional(), rows: z.array(z.object({ label: line(2, 60), value: z.string().max(12).optional() }).strict()).max(4).optional().describe("A short list. Add a value to show it in large type on the right"), highlight: z.string().max(100).optional().describe("One line in the coloured box") }).strict()).min(3).max(7).optional().describe("carousel: the slides after the cover, which is made from title and photo")
 };
 
@@ -162,7 +169,7 @@ export function deskTools(env, read, write) {
       await d.log(j.story_id, "claude", "started").catch(() => {});
       const x = await d.story(j.story_id), { results } = await d.q("SELECT at, who, type, text FROM events WHERE story_id = ? AND type = ? ORDER BY id", x.id, `${NETWORKS[net].log}_note`).all();
       if (net === "reel") { const b = await d.reelBrief(x.id); return { next: { id: x.id, claim: t, network: net, wanted: `${j.version ? "change" : "write"} the reel script`, how: HOW_REEL, section: x.section, title: x.title, live_url: x.live_url, collection: x.collection, webflow_item_id: x.item_id, sources: JSON.parse(x.sources || "[]"), brief: briefText(b), max_seconds: b.seconds, learned: await learned(x), last_script: JSON.parse(j.posts || "[]")[0] || null, editors_notes: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, text: e.text })) } }; }
-      return { next: { id: x.id, claim: t, network: net, wanted: `${j.version ? "change" : "make"} the ${NETWORKS[net].name} posts`, how: net === "instagram" ? HOW_INSTAGRAM : HOW_SOCIAL, section: x.section, title: x.title, live_url: x.live_url, collection: x.collection, webflow_item_id: x.item_id, sources: JSON.parse(x.sources || "[]"), learned: await learned(x), last_posts: JSON.parse(j.posts || "[]").map((p) => p.given), editors_notes: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, text: e.text })) } };
+      return { next: { id: x.id, claim: t, network: net, wanted: `${j.version ? "change" : "make"} the ${NETWORKS[net].name} posts`, how: net === "instagram" ? HOW_INSTAGRAM : HOW_SOCIAL, pictures: socialPictures(label(x.section)), section: x.section, title: x.title, live_url: x.live_url, collection: x.collection, webflow_item_id: x.item_id, sources: JSON.parse(x.sources || "[]"), learned: await learned(x), last_posts: JSON.parse(j.posts || "[]").map((p) => p.given), editors_notes: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, text: e.text })) } };
     }
     await d.log(s.id, "claude", "started").catch(() => {});
     const { results } = await d.q("SELECT at, who, type, text FROM events WHERE story_id = ? AND type IN ('note','comment','draft_sent','desk_note') ORDER BY id", s.id).all();
@@ -222,7 +229,7 @@ export function deskTools(env, read, write) {
 
   write("desk_save_picture", "Keep a picture made with Canva", "Save a picture made with Canva so that it can go in a draft. Give the download address that Canva's export-design returned. It returns a lasting address for the Webflow draft and for desk_send_draft.", { url: z.string().max(3000) }, async ({ url }) => { const d = await open(); return d.keepPicture(url); });
 
-  write("desk_send_social", "Email LinkedIn or Instagram posts", "Email three LinkedIn or Instagram posts, each with artwork, for a story that is already live. The desk draws the artwork from its fixed template; you supply the words and a photo. Nothing is posted by this tool. Use preview first to see the artwork without sending.", {
+  write("desk_send_social", "Email LinkedIn or Instagram posts", "Email three LinkedIn or Instagram posts, each with artwork, for a story that is already live. The desk draws the artwork from its fixed looks; you supply the words and the picture, as the pictures rule from desk_queue says. Nothing is posted by this tool. Use preview first to see the artwork without sending.", {
     id: z.number().int().positive(), claim, network: z.enum(["linkedin", "instagram"]).optional().describe("Not needed: the desk knows it from the claim"), preview: z.boolean().describe("true draws the artwork and returns the addresses to look at. false emails the editors"),
     posts: z.array(z.object({ angle: line(5, 70).describe("What this angle is, in a few plain words"), recommended: z.boolean().default(false), headline: line(10, 110).describe("The first line of the post. The desk makes it bold on LinkedIn"), text: line(80, 1600).describe("The rest of the post in short paragraphs separated by blank lines. No links and no hashtags"), alt: line(10, 300).describe("What the artwork shows, for people who cannot see it"), format: z.enum(["photo", "number", "carousel"]), tags: z.array(z.enum(PAGE_NAMES)).max(5).optional().describe("LinkedIn only: company pages to tag. Write each name in the text exactly as here, usually in a last line that starts With thanks to"), comment_links: z.array(z.object({ label: line(3, 60).describe("For example Book tickets"), url: line(12, 500) }).strict()).max(2).optional().describe("LinkedIn only: more links for the first comment, after the story link, when an editor asks for them"), ...artwork }).strict()).length(3),
     who_to_tag: z.array(z.object({ name: line(2, 120).describe("The page's or person's name as LinkedIn shows it"), kind: z.enum(["company", "person"]), why: line(10, 200).describe("Their real part in this story, in a few plain words") }).strict()).max(6).optional().describe("LinkedIn, required: everyone worth tagging who has a real part in the story, best first. Include those already in tags"),
@@ -256,6 +263,7 @@ export function deskTools(env, read, write) {
       for (const x of p.comment_links || []) need(/^https:\/\/\S+$/.test(x.url), `Give the full https address for "${x.label}".`);
       for (const x of p.slides || []) need(x.paragraphs?.length || x.rows?.length, `The slide "${x.title}" is empty.`);
     }
+    checkSocialPictures(label(s.section), a.posts, !j.version);
     for (const u of new Set(a.posts.filter((p) => p.format !== "number").map((p) => p.photo_url))) await d.checkPicture({ url: u }, "posts");
     const date = storyDate(s), posts = [];
     for (const p of a.posts) posts.push({ angle: p.angle, recommended: p.recommended, headline: p.headline, text: p.text, alt: p.alt, format: p.format, slides: (p.slides?.length || 0) + 1, given: p, ...(insta ? {} : { who_to_tag: a.who_to_tag || [], no_one_to_tag: a.no_one_to_tag, divya_share: a.divya_share }), ...(await makeArt(env, s.section, date, p, network)) });
