@@ -506,6 +506,9 @@ export function desk(env) {
     await weekly().catch(() => {});
     await checkScan().catch(() => {});
     await checkSources(db).then(() => readDocuments(db, env)).catch(() => {});
+    // Emails written in a Claude chat and saved in the outbox: tell both editors once. Value: the batch. Sending still needs the code.
+    const ready = await meta("outbox_now");
+    if (ready) { await q("DELETE FROM meta WHERE key = 'outbox_now'").run(); const rows = await batchOf(db, ready); if (rows.length) await mail(`Ready to send: ${rows.length === 1 ? `email to ${rows[0].firm}` : `${rows.length} emails from desk@wocult.com`}`, (who) => outboxEmail({ sign }, ready, rows, "Asked for in the Claude chat.", who)); }
     // A switch for checking the state news and Unwind lists on live headlines.
     if (await meta("local_now")) { await q("DELETE FROM meta WHERE key = 'local_now'").run(); const line = (i) => `${i.outlet} | ${i.title}`; await setMeta("local_out", JSON.stringify({ local: (await localFirst(db)).map(line), unwind: (await leisure(db)).map(line) })); }
     await alertBreaking().catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
