@@ -10,6 +10,7 @@ import { checkSources, readDocuments } from "./sources.js";
 import { RADAR_SCHEMA, breaking, speed, localFirst, leisure } from "./radar.js";
 import { SITE_SCHEMA, readPage, answerSite, siteAnswer, sitesToAsk, sitesWaiting, sitesRefusing } from "./sites.js";
 import { LEARN_SCHEMA, allRules, answerRule, changesAStory, ruleOf } from "./learn.js";
+import { DELAY_SCHEMA, gap, kindOf, kinds, replay, startKinds } from "./delays.js";
 import { OUTBOX_SCHEMA, batchOf, outboxPage, sendOutbox } from "./outbox.js";
 import { keepPicture, isOurs } from "./pictures.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
@@ -33,7 +34,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS reels (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS events_story ON events (story_id, type, at)",
   "CREATE INDEX IF NOT EXISTS stories_status ON stories (status, updated_at)",
-  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA
+  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...DELAY_SCHEMA
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
 const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
@@ -481,10 +482,14 @@ export function desk(env) {
     if ((new Date().getUTCMinutes() % 5 && !(await meta("radar_now"))) || (await meta("radar_off")) === "1") return;
     await q("DELETE FROM meta WHERE key = 'radar_now'").run();
     const today = await q("SELECT count(*) AS n FROM radar WHERE kind = 'alert' AND at > ?", ago(1440)).first();
-    for (const g of (await breaking(db)).slice(0, Math.max(0, Math.min(3, 15 - today.n)))) {
+    await startKinds(db); const known = await kinds(db);
+    // A switch for seeing what the watched kinds would have raised in three days, without telling anyone.
+    if (await meta("kinds_try")) { await q("DELETE FROM meta WHERE key = 'kinds_try'").run(); await setMeta("kinds_out", JSON.stringify(await replay(db, known))); }
+    const watch = (await meta("kinds_off")) === "1" ? [] : known;
+    for (const g of (await breaking(db, (x) => kindOf(x, watch))).slice(0, Math.max(0, Math.min(3, 15 - today.n)))) {
       const first = new Map(); for (const i of g.items) if (!first.has(i.outlet)) first.set(i.outlet, i);
       const list = [...first.values()].slice(0, 5), lead = list[0], t = now(), title = (g.items.find((i) => /[a-z]{3}/.test(i.title) && i.title.length > 30 && i.title.length < 150) || lead).title.slice(0, 200), legal = legalCheck({ headlines: g.items.map((i) => i.title) }).blocked ? 1 : 0;
-      const angle = `${list.map((i) => i.outlet).join(list.length > 2 ? ", " : " and ")} have this story, and we have not sent it to you before.\n\nThis alert is automatic, so nobody has checked the story or found our angle yet. The headline above is from the media, not ours. If you click Draft it, Claude opens the original source, checks the facts and writes our version.`;
+      const angle = `${list.map((i) => i.outlet).join(list.length > 2 ? ", " : " and ")} ${list.length > 1 ? "have" : "has"} this story, and we have not sent it to you before.${g.kind ? ` It is a kind of news the desk now watches for: ${g.kind.label.toLowerCase()}.` : ""}\n\nThis alert is automatic, so nobody has checked the story or found our angle yet. The headline above is from the media, not ours. If you click Draft it, Claude opens the original source, checks the facts and writes our version.`;
       const s = await q("INSERT INTO stories (section, kind, title, angle, source_name, source_url, story_time, recommended, coverage, legal, status, created_at, updated_at) VALUES ('News brief','brief',?,?,?,?,?,0,?,?,'pitched',?,?) RETURNING *", title, angle, `${lead.outlet}, the first we saw`, lead.url, `First published ${new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(lead.at))}`, JSON.stringify(list.map((i) => ({ outlet: i.outlet, url: i.url, published: i.at, headline: i.title }))), legal, t, t).first();
       await q("INSERT INTO radar (kind, title, urls, first_at, second_at, at, story_id) VALUES ('alert',?,?,?,?,?,?)", title, JSON.stringify(g.items.map((i) => i.url)), lead.at, g.second_at, t, s.id).run();
       await log(s.id, "claude", "breaking_alert", `${g.outlets.length} newsrooms`);
@@ -497,8 +502,8 @@ export function desk(env) {
     const t = new Date(Date.now() + 330 * 60000), day = t.toISOString().slice(0, 10), force = await meta("learn_now");
     if (!force && (t.getUTCDay() !== 1 || t.getUTCHours() < 9 || t.getUTCHours() > 11 || (await meta("learn_week")) === day)) return;
     await setMeta("learn_week", day); if (force) await q("DELETE FROM meta WHERE key = 'learn_now'").run();
-    const w = await changesAStory(db, ago(1440 * 7), now()), b = await changesAStory(db, ago(1440 * 14), ago(1440 * 7)), rules = await allRules(db);
-    if (w.stories) await mail("What the desk learned this week", (who) => weekEmail({ sign }, w, b, rules, ago(1440 * 7), who));
+    const w = await changesAStory(db, ago(1440 * 7), now()), b = await changesAStory(db, ago(1440 * 14), ago(1440 * 7)), rules = await allRules(db), speeds = [await gap(db, ago(1440 * 7), now()), await gap(db, ago(1440 * 14), ago(1440 * 7))];
+    if (w.stories) await mail("What the desk learned this week", (who) => weekEmail({ sign }, w, b, rules, ago(1440 * 7), who, speeds));
   }
 
   // Emails written in a Claude chat and saved in the outbox: tell both editors. Value: the batch, then who is left and the tries.
@@ -619,9 +624,9 @@ export function richText(raw) {
 const ruleLink = async (d, id, a, who) => `${BASE}/desk/rule/${id}/${a}/${who}/${await d.sign("rule", id, a, who)}`, rulesLink = async (d, who) => `${BASE}/desk/rules/${who}/${await d.sign("rules", who)}`;
 export const ruleEmail = async (d, r, proof, who) => `<h1>Should this be a rule?</h1><p>You have asked for the same thing on ${new Set(proof.map((e) => e.story_id)).size} stories, so the desk suggests a rule for ${r.section === "Every section" ? "every section" : escapeHtml(r.section)}:</p><p style="background:#fff;border:1px solid #CFC7BA;padding:14px;border-radius:4px"><b>${escapeHtml(r.text)}</b></p><h2>What you asked for</h2>${proof.map((e) => `<p>#${e.story_id} ${escapeHtml(e.title)}<br><i>${escapeHtml(e.text.slice(0, 300))}${e.text.length > 300 ? "..." : ""}</i><br><small>${escapeHtml(PEOPLE[e.who].name)}</small></p>`).join("")}${button(await ruleLink(d, r.id, "yes", who), "Make it a rule", true)}${button(await ruleLink(d, r.id, "no", who), "No, just those times")}<p><small>The first answer from either of you counts. Nothing changes until one of you answers. <a href="${await rulesLink(d, who)}">See all rules</a></small></p>`;
 export const outboxEmail = async (d, batch, rows, why, who) => `<h1>${rows.length === 1 ? "An email is" : `${rows.length} emails are`} ready to go out</h1><p>${escapeHtml(why)}</p><p>From desk@wocult.com, to:</p><ul>${rows.map((r) => `<li><b>${escapeHtml(r.firm)}</b>: ${escapeHtml(JSON.parse(r.recipients).join(", "))}</li>`).join("")}</ul>${button(`${BASE}/desk/outbox/${batch}/${who}/${await d.sign("outbox", batch, who)}`, "Read and send", true)}<p>Nothing is sent until you or the other editor gives the 6-digit code.</p>`;
-const weekEmail = async (d, w, b, rules, from, who) => {
+const weekEmail = async (d, w, b, rules, from, who, [g, old] = []) => {
   const fresh = rules.filter((r) => r.status === "yes" && r.answered_at > from), waiting = rules.filter((r) => r.status === "asked").length, many = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
-  return `<h1>What the desk learned this week</h1><p><b>${many(w.stories, "story").replace("storys", "stories")} went live, with ${many(w.changes, "change")} after the first draft: ${w.each} a story.</b> ${b.stories ? `The week before it was ${b.each} a story.` : "There is no earlier week to compare it with yet."} ${w.untouched} went live with no changes.</p>${w.most.length ? `<h2>Most changes</h2><ul>${w.most.map((s) => `<li>${escapeHtml(s.title)}: ${s.n}</li>`).join("")}</ul>` : ""}<h2>New rules</h2>${fresh.length ? `<ul>${fresh.map((r) => `<li>${escapeHtml(r.text)}</li>`).join("")}</ul>` : "<p>None this week.</p>"}${waiting ? `<p>${many(waiting, "suggested rule")} still ${waiting === 1 ? "waits" : "wait"} for your answer.</p>` : ""}${button(await rulesLink(d, who), "See all rules", true)}`;
+  return `<h1>What the desk learned this week</h1><p><b>${many(w.stories, "story").replace("storys", "stories")} went live, with ${many(w.changes, "change")} after the first draft: ${w.each} a story.</b> ${b.stories ? `The week before it was ${b.each} a story.` : "There is no earlier week to compare it with yet."} ${w.untouched} went live with no changes.</p>${w.most.length ? `<h2>Most changes</h2><ul>${w.most.map((s) => `<li>${escapeHtml(s.title)}: ${s.n}</li>`).join("")}</ul>` : ""}<h2>Are we getting faster?</h2>${g?.stories ? `<p><b>News reached you ${g.typical} hours after the second newsroom, as a middle figure over ${g.stories} stories.</b> ${old?.stories ? `The week before it was ${old.typical} hours.` : "There is no earlier week to compare it with yet."} ${g.late} ${g.late === 1 ? "story was" : "stories were"} three hours late or more${g.again ? `, and ${g.again} of those ${g.again === 1 ? "was a kind" : "were kinds"} the desk already watched for` : ""}.</p>` : "<p>No news this week that other newsrooms were also chasing.</p>"}<h2>New rules</h2>${fresh.length ? `<ul>${fresh.map((r) => `<li>${escapeHtml(r.text)}</li>`).join("")}</ul>` : "<p>None this week.</p>"}${waiting ? `<p>${many(waiting, "suggested rule")} still ${waiting === 1 ? "waits" : "wait"} for your answer.</p>` : ""}${button(await rulesLink(d, who), "See all rules", true)}`;
 };
 const button = (href, label, main = false) => `<a href="${escapeHtml(href)}" style="display:inline-block;margin:6px 8px 6px 0;padding:11px 18px;border-radius:4px;font:600 15px Arial,sans-serif;text-decoration:none;color:#2E2E30;border:1px solid ${main ? "#FFC500" : "#2E2E30"};background:${main ? "#FFC500" : "#FFFFFF"}">${escapeHtml(label)}</a>`;
 const layout = (inner) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>h1{font:700 26px/1.3 Merriweather,Georgia,serif;margin:0 0 14px}h2{font:700 20px/1.35 Merriweather,Georgia,serif;margin:0 0 8px}p,li,td,th{font:16px/1.6 Arial,sans-serif}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #DDD6CA;padding:8px;text-align:left;vertical-align:top}a{color:#2E2E30}.m{color:#6B665F;font-size:14px}</style></head><body style="margin:0;background:#FAF7F2;color:#2E2E30"><div style="max-width:640px;margin:0 auto;padding:28px 20px"><div style="font:700 15px Merriweather,Georgia,serif;letter-spacing:1px;margin-bottom:22px">WOCULT DESK</div>${inner}</div></body></html>`;
@@ -654,7 +659,9 @@ export function originalHtml(raw, draft) {
   const o = JSON.parse(raw);
   return `<p style="margin:0 0 10px"><b>Why it would be ours:</b> ${escapeHtml(o.why_ours)}</p><p style="margin:0 0 4px"><b>Ways to tell it</b></p><ol style="margin:0 0 14px;padding-left:22px">${o.angles.map((x, n) => `<li style="margin:0 0 10px"><b>${escapeHtml(x.angle)}</b><br>${escapeHtml(x.how)}${draft ? `<br><a href="${escapeHtml(draft)}?angle=${n + 1}">Draft this one</a>` : ""}</li>`).join("")}</ol><p class="m" style="margin:0 0 8px">How we checked: ${escapeHtml(o.checked)}</p>`;
 }
-export async function pitchEmail(d, stories, who, none = "") {
+// Where we were late, why, and what the desk changed because of it (Anshul, 28 December 2026).
+const lateHtml = ({ now: late = [], fixed = [] } = {}) => !late.length && !fixed.length ? "" : `<div style="border-top:3px solid #2E2E30;margin-top:26px;padding-top:16px"><h1 style="margin:0 0 6px">Where we were late</h1>${late.map((x) => `<p style="margin:0 0 12px"><b>#${x.story_id} ${escapeHtml(x.title)}</b><br>${x.hours} hours after the second newsroom. ${escapeHtml(x.detail)}<br>${x.fix ? `<b>Changed:</b> ${escapeHtml(x.fix)}` : "The next scan has to fix this for all news of this kind. The next email tells you what changed."}</p>`).join("")}${fixed.length ? `<h2>Fixed since the last email</h2>${fixed.map((x) => `<p style="margin:0 0 12px"><b>#${x.story_id} ${escapeHtml(x.title)}</b> (${x.hours} hours late)<br>${escapeHtml(x.fix)}</p>`).join("")}` : ""}</div>`;
+export async function pitchEmail(d, stories, who, none = "", late = null) {
   let html = `<h1>${stories.length === 1 ? "One story idea" : `${stories.length} story ideas`}</h1><p>Hi ${escapeHtml(PEOPLE[who].name)}, one click is enough. The first answer from either of you counts.</p>`;
   // Original ideas have their own section, first (Anshul, 28 December 2026).
   const first = stories.filter((s) => s.original), split = stories.length > 1 && (first.length || none), part = (title, text) => `<div style="border-top:3px solid #2E2E30;margin-top:26px;padding-top:16px"><h1 style="margin:0 0 6px">${title}</h1><p style="margin:0 0 14px">${text}</p></div>`;
@@ -665,6 +672,7 @@ export async function pitchEmail(d, stories, who, none = "") {
     const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
     html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.local ? " · State or city news" : ""}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${s.original ? originalHtml(s.original, await link("draft")) : coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}</div>`;
   }
+  if (late) html += lateHtml(late);
   if (stories.length > 1) html += await sitesHtml(d, who);
   const { results: waiting } = stories.length > 1 ? await d.q("SELECT s.id, s.title, m.value FROM meta m JOIN stories s ON m.key = 'hold:' || s.id WHERE s.status != 'published' ORDER BY s.id").all() : { results: [] };
   if (waiting.length) { html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><h2>On hold</h2>`; for (const w of waiting) { const h = JSON.parse(w.value); html += `<p style="margin:0 0 10px"><a href="${BASE}${await windowLink(d, w.id, who)}">${escapeHtml(w.title)}</a><br><span class="m">Waiting for ${escapeHtml(h.company)} since ${holdTime(h.at)}</span></p>`; } html += "</div>"; }

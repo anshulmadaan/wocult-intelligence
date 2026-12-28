@@ -40,7 +40,7 @@ export function group(items, idf, near = 0.4, hours = 30) {
     if (best === null) { best = groups.length; groups.push([]); }
     i.g = best; groups[best].push(i); for (const t of i.w) { const l = where.get(t); if (l) l.push(n); else where.set(t, [n]); }
   });
-  return groups.map((g) => ({ items: g.map(({ outlet, title, url, at }) => ({ outlet, title, url, at })), outlets: [...new Set(g.map((x) => x.outlet))] })).sort((a, b) => b.outlets.length - a.outlets.length);
+  return groups.map((g) => ({ items: g.map(({ outlet, title, url, at, found_at, first }) => ({ outlet, title, url, at, found_at, first })), outlets: [...new Set(g.map((x) => x.outlet))] })).sort((a, b) => b.outlets.length - a.outlets.length);
 }
 export const aboutWork = (g) => { const hits = g.items.filter((i) => WORK.test(i.title)).length, other = g.items.filter((i) => OTHER.test(i.title)).length; return hits > 0 && other * 2 < g.items.length && hits * 3 >= g.items.length; };
 export const offTopic = (g) => g.items.filter((i) => OTHER.test(i.title)).length * 2 >= g.items.length;
@@ -64,10 +64,10 @@ export async function mediaItems(db, hours) {
   const seen = new Set(); return results.filter((r) => r.at < new Date(Date.now() + HOUR).toISOString() && !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0].replace(/ Profit$/, "") }));
 }
 // Stories we have already sent, so nobody hears about one twice.
-async function ours(db) { return (await db.prepare("SELECT id, title, source_url, coverage, created_at, status, chosen_at FROM stories WHERE created_at > ?").bind(ago(24 * 10)).all()).results.map((s) => ({ ...s, urls: new Set([s.source_url, ...JSON.parse(s.coverage || "[]").map((c) => c.url)]) })); }
+async function ours(db) { return (await db.prepare("SELECT id, title, source_url, coverage, created_at, status, chosen_at FROM stories WHERE created_at > ?").bind(ago(24 * 10)).all()).results.map((s) => ({ ...s, urls: new Set([s.source_url, ...JSON.parse(s.coverage || "[]").map((c) => c.url)]), heads: [s.title, ...JSON.parse(s.coverage || "[]").slice(0, 4).map((c) => c.headline || "")] })); }
 // Pass means not now, so a story passed more than a day ago can show up again.
 const notPassed = (mine) => mine.filter((s) => s.status !== "passed" || (s.chosen_at || "") > ago(24));
-const haveIt = (g, mine, idf) => mine.find((s) => g.items.some((i) => s.urls.has(i.url) || alike(i.title, s.title, idf) >= 0.4) || (g.company && Date.parse(s.created_at) > Date.now() - 24 * HOUR && companyIn(s.title) === g.company));
+const haveIt = (g, mine, idf) => mine.find((s) => g.items.some((i) => s.urls.has(i.url) || s.heads.some((h) => alike(i.title, h, idf) >= 0.4)) || (g.company && Date.parse(s.created_at) > Date.now() - 24 * HOUR && companyIn(s.title) === g.company));
 const secondAt = (g) => { const seen = new Set(); for (const i of [...g.items].sort((a, b) => a.at.localeCompare(b.at))) { seen.add(i.outlet); if (seen.size === 2) return i.at; } return null; };
 
 // How common each word is, from three days of headlines. Kept for an hour, because the alert runs every five minutes.
@@ -78,14 +78,14 @@ async function commonWords(db) {
   await db.prepare("INSERT INTO meta (key, value) VALUES ('media_titles', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(JSON.stringify({ at: new Date().toISOString(), titles: titles.slice(-9000) })).run();
   return weights(titles);
 }
-// Work stories that a second big newsroom has just run and we have not sent.
-export async function breaking(db) {
+// Work stories, and any kind of news the desk has learned to watch (delays.js), that are spreading and we have not sent.
+export async function breaking(db, watched = () => null) {
   const day = await mediaItems(db, 30); if (!day.length) return [];
   const idf = await commonWords(db), mine = await ours(db), known = (await db.prepare("SELECT urls FROM radar WHERE at > ?").bind(ago(96)).all()).results.flatMap((r) => JSON.parse(r.urls || "[]"));
   const told = new Set(known), found = [];
-  for (const g of [...group(day, idf).filter((x) => x.outlets.length > 1 && aboutWork(x)), ...sameCompany(day)]) {
-    const last = g.items.at(-1);
-    if (last.at < ago(3) || last.found_at && last.found_at < ago(3)) continue;
+  for (const g of [...group(day, idf).map((x) => (x.outlets.length > 1 && aboutWork(x) ? x : { ...x, kind: watched(x) })).filter((x) => !("kind" in x) || x.kind), ...sameCompany(day)]) {
+    // What counts is when we first could have seen it. After a pause, stories from the hours we lost still go out (28 December 2026).
+    if (!g.items.some((i) => (i.found_at && !i.first && i.found_at > i.at ? i.found_at : i.at) > ago(3))) continue;
     if (g.items.some((i) => told.has(i.url)) || haveIt(g, mine, idf)) continue;
     g.items.forEach((i) => told.add(i.url)); found.push({ ...g, second_at: secondAt(g) });
   }
