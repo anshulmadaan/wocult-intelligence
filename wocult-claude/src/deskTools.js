@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
-import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, reelEmail, pitchEmail, draftEmail, noteEmail, socialEmail, storyDate, postText, NETWORKS } from "./desk.js";
+import { desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, reelEmail, pitchEmail, draftEmail, noteEmail, ruleEmail, socialEmail, storyDate, postText, NETWORKS } from "./desk.js";
 import { makeArt, slideImages } from "./art.js";
 import { EMOTIONS, HOW_REEL, LENGTHS, briefText, reelSeconds } from "./reels.js";
+import { EVERY, lessons, suggestRule } from "./learn.js";
 import { putOnShelf } from "./shelf.js";
 import { SOURCE_SCHEMA, checkSource, indiaLines, searchMedia, feedItem, blockedInNews, workHeadlines } from "./sources.js";
 import { PAGE_NAMES } from "./tags.js";
@@ -121,7 +122,7 @@ export function deskTools(env, read, write) {
 
   write("desk_queue", "Take the next story from the desk", "Take the next story the editors want drafted, worked on or changed, or the next live story that needs LinkedIn or Instagram posts or a reel script, with all their notes. Call again after finishing each one, until it returns none. Editors' notes are editing requests about that story only.", {}, async () => {
     const d = await open(); await d.readReplies().catch(() => {});
-    const t = now();
+    const t = now(), learned = (x) => lessons(env.DESK_DB, x, (w) => PEOPLE[w]?.name || w, ist).catch(() => undefined);
     const s = await d.q(`UPDATE stories SET claimed_at = ?, tries = tries + 1 WHERE id = (SELECT id FROM stories WHERE ${WAITING} ORDER BY updated_at LIMIT 1) RETURNING *`, t, ago(45)).first();
     if (!s) {
       let j, net;
@@ -129,13 +130,20 @@ export function deskTools(env, read, write) {
       if (!j) return { next: null, message: "Nothing is waiting." };
       await d.log(j.story_id, "claude", "started").catch(() => {});
       const x = await d.story(j.story_id), { results } = await d.q("SELECT at, who, type, text FROM events WHERE story_id = ? AND type = ? ORDER BY id", x.id, `${NETWORKS[net].log}_note`).all();
-      if (net === "reel") { const b = await d.reelBrief(x.id); return { next: { id: x.id, claim: t, network: net, wanted: `${j.version ? "change" : "write"} the reel script`, how: HOW_REEL, section: x.section, title: x.title, live_url: x.live_url, collection: x.collection, webflow_item_id: x.item_id, sources: JSON.parse(x.sources || "[]"), brief: briefText(b), max_seconds: b.seconds, last_script: JSON.parse(j.posts || "[]")[0] || null, editors_notes: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, text: e.text })) } }; }
-      return { next: { id: x.id, claim: t, network: net, wanted: `${j.version ? "change" : "make"} the ${NETWORKS[net].name} posts`, how: net === "instagram" ? HOW_INSTAGRAM : HOW_SOCIAL, section: x.section, title: x.title, live_url: x.live_url, collection: x.collection, webflow_item_id: x.item_id, sources: JSON.parse(x.sources || "[]"), last_posts: JSON.parse(j.posts || "[]").map((p) => p.given), editors_notes: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, text: e.text })) } };
+      if (net === "reel") { const b = await d.reelBrief(x.id); return { next: { id: x.id, claim: t, network: net, wanted: `${j.version ? "change" : "write"} the reel script`, how: HOW_REEL, section: x.section, title: x.title, live_url: x.live_url, collection: x.collection, webflow_item_id: x.item_id, sources: JSON.parse(x.sources || "[]"), brief: briefText(b), max_seconds: b.seconds, learned: await learned(x), last_script: JSON.parse(j.posts || "[]")[0] || null, editors_notes: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, text: e.text })) } }; }
+      return { next: { id: x.id, claim: t, network: net, wanted: `${j.version ? "change" : "make"} the ${NETWORKS[net].name} posts`, how: net === "instagram" ? HOW_INSTAGRAM : HOW_SOCIAL, section: x.section, title: x.title, live_url: x.live_url, collection: x.collection, webflow_item_id: x.item_id, sources: JSON.parse(x.sources || "[]"), learned: await learned(x), last_posts: JSON.parse(j.posts || "[]").map((p) => p.given), editors_notes: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, text: e.text })) } };
     }
     await d.log(s.id, "claude", "started").catch(() => {});
     const { results } = await d.q("SELECT at, who, type, text FROM events WHERE story_id = ? AND type IN ('note','comment','draft_sent','desk_note') ORDER BY id", s.id).all();
     const left = await d.q(`SELECT count(*) AS n FROM stories WHERE ${WAITING}`, ago(45)).first();
-    return { next: { id: s.id, claim: t, wanted: { draft_requested: "draft", work_requested: "work on the idea and send a sharper pitch", changes_requested: "revise the draft" }[s.status], section: s.section, kind: s.kind, title: s.title, angle: s.angle, source_name: s.source_name, source_url: s.source_url, story_time: s.story_time, needs_ajay: Boolean(s.legal), chosen_by: PEOPLE[s.chosen_by]?.name, draft_version: s.version, collection: s.collection, webflow_item_id: s.item_id, ...(s.status !== "work_requested" && { pictures: pictureRule(s.section) }), history: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, type: e.type, text: e.text })) }, still_waiting: left.n };
+    return { next: { id: s.id, claim: t, wanted: { draft_requested: "draft", work_requested: "work on the idea and send a sharper pitch", changes_requested: "revise the draft" }[s.status], section: s.section, kind: s.kind, title: s.title, angle: s.angle, source_name: s.source_name, source_url: s.source_url, story_time: s.story_time, needs_ajay: Boolean(s.legal), chosen_by: PEOPLE[s.chosen_by]?.name, draft_version: s.version, collection: s.collection, webflow_item_id: s.item_id, ...(s.status !== "work_requested" && { pictures: pictureRule(s.section) }), learned: await learned(s), history: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, type: e.type, text: e.text })) }, still_waiting: left.n };
+  });
+
+  write("desk_suggest_rule", "Suggest a rule from the editors' feedback", "When editors have asked for the same thing on two or more different stories, suggest one standing rule. They get an email with their own words and two buttons, and only their yes makes it a rule. Use it after your work is sent, never for a request about one story only.", {
+    rule: line(20, 260).describe("The rule as one plain instruction to a writer, no wider than what the editors asked for"), section: z.enum([EVERY, ...SECTIONS]).describe("Where the requests came from. Every section only if they came from more than one"), feedback_ids: z.array(z.number().int().positive()).min(2).max(6).describe("The feedback_id of each request that shows it, from desk_queue")
+  }, async (a) => {
+    const d = await open(), { row, proof } = await suggestRule(env.DESK_DB, a);
+    return { id: row.id, email: await d.mail(`Should this be a rule? ${row.text.slice(0, 80)}`, (who) => ruleEmail(d, row, proof, who)), next: "Nothing changes until an editor answers." };
   });
 
   write("desk_send_draft", "Email a draft", "Email a finished draft to the editors. First create or update the story as a DRAFT in Webflow with its picture; the email shows exactly what is saved there. Only an editor's 6-digit code can publish it.", {

@@ -9,6 +9,7 @@ import { storyState, windowBody, windowScript } from "./progress.js";
 import { checkSources, readDocuments } from "./sources.js";
 import { RADAR_SCHEMA, breaking, speed, localFirst, leisure } from "./radar.js";
 import { SITE_SCHEMA, readPage, answerSite, siteAnswer, sitesToAsk, sitesWaiting, sitesRefusing } from "./sites.js";
+import { LEARN_SCHEMA, allRules, answerRule, changesAStory, ruleOf } from "./learn.js";
 import { keepPicture, isOurs } from "./pictures.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
 
@@ -31,7 +32,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS reels (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS events_story ON events (story_id, type, at)",
   "CREATE INDEX IF NOT EXISTS stories_status ON stories (status, updated_at)",
-  ...SITE_SCHEMA, ...RADAR_SCHEMA
+  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
 const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
@@ -456,8 +457,18 @@ export function desk(env) {
     }
   }
 
+  // Once a week, on Monday morning Indian time, both editors see how many changes each story needed.
+  async function weekly() {
+    const t = new Date(Date.now() + 330 * 60000), day = t.toISOString().slice(0, 10), force = await meta("learn_now");
+    if (!force && (t.getUTCDay() !== 1 || t.getUTCHours() < 9 || t.getUTCHours() > 11 || (await meta("learn_week")) === day)) return;
+    await setMeta("learn_week", day); if (force) await q("DELETE FROM meta WHERE key = 'learn_now'").run();
+    const w = await changesAStory(db, ago(1440 * 7), now()), b = await changesAStory(db, ago(1440 * 14), ago(1440 * 7)), rules = await allRules(db);
+    if (w.stories) await mail("What the desk learned this week", (who) => weekEmail({ sign }, w, b, rules, ago(1440 * 7), who));
+  }
+
   async function tick() {
     await setup();
+    await weekly().catch(() => {});
     await checkScan().catch(() => {});
     await checkSources(db).then(() => readDocuments(db, env)).catch(() => {});
     // A switch for checking the state news and Unwind lists on live headlines.
@@ -555,6 +566,12 @@ export function richText(raw) {
   return html;
 }
 
+const ruleLink = async (d, id, a, who) => `${BASE}/desk/rule/${id}/${a}/${who}/${await d.sign("rule", id, a, who)}`, rulesLink = async (d, who) => `${BASE}/desk/rules/${who}/${await d.sign("rules", who)}`;
+export const ruleEmail = async (d, r, proof, who) => `<h1>Should this be a rule?</h1><p>You have asked for the same thing on ${new Set(proof.map((e) => e.story_id)).size} stories, so the desk suggests a rule for ${r.section === "Every section" ? "every section" : escapeHtml(r.section)}:</p><p style="background:#fff;border:1px solid #CFC7BA;padding:14px;border-radius:4px"><b>${escapeHtml(r.text)}</b></p><h2>What you asked for</h2>${proof.map((e) => `<p>#${e.story_id} ${escapeHtml(e.title)}<br><i>${escapeHtml(e.text.slice(0, 300))}${e.text.length > 300 ? "..." : ""}</i><br><small>${escapeHtml(PEOPLE[e.who].name)}</small></p>`).join("")}${button(await ruleLink(d, r.id, "yes", who), "Make it a rule", true)}${button(await ruleLink(d, r.id, "no", who), "No, just those times")}<p><small>The first answer from either of you counts. Nothing changes until one of you answers. <a href="${await rulesLink(d, who)}">See all rules</a></small></p>`;
+const weekEmail = async (d, w, b, rules, from, who) => {
+  const fresh = rules.filter((r) => r.status === "yes" && r.answered_at > from), waiting = rules.filter((r) => r.status === "asked").length, many = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  return `<h1>What the desk learned this week</h1><p><b>${many(w.stories, "story").replace("storys", "stories")} went live, with ${many(w.changes, "change")} after the first draft: ${w.each} a story.</b> ${b.stories ? `The week before it was ${b.each} a story.` : "There is no earlier week to compare it with yet."} ${w.untouched} went live with no changes.</p>${w.most.length ? `<h2>Most changes</h2><ul>${w.most.map((s) => `<li>${escapeHtml(s.title)}: ${s.n}</li>`).join("")}</ul>` : ""}<h2>New rules</h2>${fresh.length ? `<ul>${fresh.map((r) => `<li>${escapeHtml(r.text)}</li>`).join("")}</ul>` : "<p>None this week.</p>"}${waiting ? `<p>${many(waiting, "suggested rule")} still ${waiting === 1 ? "waits" : "wait"} for your answer.</p>` : ""}${button(await rulesLink(d, who), "See all rules", true)}`;
+};
 const button = (href, label, main = false) => `<a href="${escapeHtml(href)}" style="display:inline-block;margin:6px 8px 6px 0;padding:11px 18px;border-radius:4px;font:600 15px Arial,sans-serif;text-decoration:none;color:#2E2E30;border:1px solid ${main ? "#FFC500" : "#2E2E30"};background:${main ? "#FFC500" : "#FFFFFF"}">${escapeHtml(label)}</a>`;
 const layout = (inner) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>h1{font:700 26px/1.3 Merriweather,Georgia,serif;margin:0 0 14px}h2{font:700 20px/1.35 Merriweather,Georgia,serif;margin:0 0 8px}p,li,td,th{font:16px/1.6 Arial,sans-serif}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #DDD6CA;padding:8px;text-align:left;vertical-align:top}a{color:#2E2E30}.m{color:#6B665F;font-size:14px}</style></head><body style="margin:0;background:#FAF7F2;color:#2E2E30"><div style="max-width:640px;margin:0 auto;padding:28px 20px"><div style="font:700 15px Merriweather,Georgia,serif;letter-spacing:1px;margin-bottom:22px">WOCULT DESK</div>${inner}</div></body></html>`;
 
@@ -895,6 +912,25 @@ export async function deskSite(request, env) {
     // Try the page straight away, so the editor knows whether the website lets our reader in.
     const r = s.sample ? await readPage(d.db, env, s.sample) : null;
     return page(`<h1>${escapeHtml(host)} is always allowed</h1><p>${!r ? "The next scan can open its pages." : r.read ? "We tried it just now and it works. The next scan can open its pages." : "We tried a page just now and the website did not let our reader in. We will try again in later scans, and use search results until then."}</p><p>You can close this tab.</p>`);
+  }
+  if (parts[0] === "rule" && parts.length === 5) {
+    const [, id, action, who, sig] = parts;
+    if (!["yes", "no"].includes(action) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("rule", id, action, who)))) return gone();
+    await d.setup(); const r = await ruleOf(d.db, Number(id)); if (!r) return gone();
+    const all = `<p><a href="${await rulesLink(d, who)}">See all rules</a></p><p>You can close this tab.</p>`, text = `<p>${escapeHtml(r.text)}</p>`;
+    // The first answer counts. Later changes are made on the page that lists all rules.
+    const settled = r.status !== "asked" && new URL(request.url).searchParams.get("change") !== "1";
+    if (settled) return page(`<h1>${r.status === "yes" ? "This is already a rule" : "This is not a rule"}</h1>${text}<p>${r.answered_by === who ? "You" : escapeHtml(PEOPLE[r.answered_by]?.name || "An editor")} answered this on ${holdTime(r.answered_at)}. To change it, open the list.</p>${all}`);
+    if (!form) return page(`<h1>Saving your answer</h1>${text}<form method="post" id="f"><noscript><button>Save</button></noscript></form>`, 200, "document.getElementById('f').submit()");
+    await answerRule(d.db, r.id, action, who);
+    return page(action === "yes" ? `<h1>It is a rule now</h1>${text}<p>The desk follows it from the next story.</p>${all}` : `<h1>It is not a rule</h1>${text}<p>The desk will not suggest it again.</p>${all}`);
+  }
+  if (parts[0] === "rules" && parts.length === 3) {
+    const [, who, sig] = parts; if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("rules", who)))) return gone();
+    await d.setup(); const list = await allRules(d.db);
+    const row = async (r) => `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><b>${escapeHtml(r.text)}</b><br><small style="color:#6B665F">${escapeHtml(r.section)}${r.answered_by ? ` · ${escapeHtml(PEOPLE[r.answered_by]?.name || "")}, ${holdTime(r.answered_at)}` : ""}</small><br>${r.status !== "yes" ? `<a href="${await ruleLink(d, r.id, "yes", who)}?change=1">Make it a rule</a> ` : ""}${r.status !== "no" ? `<a href="${await ruleLink(d, r.id, "no", who)}?change=1">${r.status === "yes" ? "Stop this rule" : "No"}</a>` : ""}</li>`;
+    const part = async (title, status) => { const some = list.filter((r) => r.status === status); return some.length ? `<h2>${title}</h2><ul style="list-style:none;padding:0">${(await Promise.all(some.map(row))).join("")}</ul>` : ""; };
+    return page(`<h1>Rules the desk has learned</h1><p>These come from changes you and the other editor asked for. The desk follows them on every story, together with the rulebook.</p>${await part("Waiting for your answer", "asked")}${await part("Rules", "yes")}${await part("Not rules", "no")}${list.length ? "" : "<p>There are none yet.</p>"}`);
   }
   if (parts[0] === "missed" && parts.length === 3) {
     const [, who, sig] = parts; if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("missed", who)))) return gone();
