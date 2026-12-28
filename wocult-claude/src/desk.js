@@ -11,7 +11,7 @@ import { RADAR_SCHEMA, breaking, speed, localFirst, leisure } from "./radar.js";
 import { SITE_SCHEMA, readPage, answerSite, siteAnswer, sitesToAsk, sitesWaiting, sitesRefusing } from "./sites.js";
 import { LEARN_SCHEMA, allRules, answerRule, changesAStory, ruleOf } from "./learn.js";
 import { DELAY_SCHEMA, gap, kindOf, kinds, replay, startKinds } from "./delays.js";
-import { A_DAY, EACH_A_DAY, TOPIC_SCHEMA, addTopic, allTopics, answerTopic, awake, collectTrends, fromTheSource, startTopics, topicById, topicOf, tryTopics } from "./topics.js";
+import { A_DAY, EACH_A_DAY, TOPIC_SCHEMA, addTopic, allTopics, answerTopic, awake, fromTheSource, startTopics, topicById, topicOf, tryTopics } from "./topics.js";
 import { OUTBOX_SCHEMA, batchOf, outboxPage, sendOutbox } from "./outbox.js";
 import { keepPicture, isOurs } from "./pictures.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
@@ -541,7 +541,6 @@ export function desk(env) {
     await checkSources(db).then(() => readDocuments(db, env)).catch(() => {});
     // A switch for checking the state news and Unwind lists on live headlines.
     if (await meta("local_now")) { await q("DELETE FROM meta WHERE key = 'local_now'").run(); const line = (i) => `${i.outlet} | ${i.title}`; await setMeta("local_out", JSON.stringify({ local: (await localFirst(db)).map(line), unwind: (await leisure(db)).map(line) })); }
-    await collectTrends(db).catch(() => {});
     await alertBreaking().catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
     // If a picture change was cut off, reopen the draft. Publishing still checks that it matches.
     await q("UPDATE stories SET status = 'with_editors' WHERE status = 'changing_picture' AND updated_at < ?", ago(5)).run();
