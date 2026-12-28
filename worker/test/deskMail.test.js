@@ -39,7 +39,8 @@ test('outside mail: plain text, clean subject, and an unclear failure is never c
   globalThis.fetch = async (url, o) => { calls.push([String(url), o]); return calls.length % 2 ? Response.json({ access_token: 'tok' }) : new Response(null, { status: 202 }); };
   try {
     assert.equal((await deskOutside(env, m)).ok, true); assert.match(calls[1][0], /users\/desk%40wocult\.com\/sendMail$/);
-    const body = JSON.parse(calls[1][1].body); assert.equal(body.message.body.contentType, 'Text'); assert.equal(body.message.toRecipients.length, 1); assert.equal(body.saveToSentItems, true);
-    assert.equal((await deskOutside(env, { ...m, to: ['a@b.com', 'a@b.com', 'a@b.com', 'a@b.com'] })).sure, true); assert.equal(calls.length, 2);
+    const body = JSON.parse(calls[1][1].body); assert.equal(body.message.body.contentType, 'Text'); assert.equal(body.message.toRecipients.length, 1); assert.equal(body.saveToSentItems, true); assert.equal(body.message.attachments, undefined);
+    assert.equal((await deskOutside(env, { ...m, html: '<p>Hi</p>', logo: 'aGk=' })).ok, true); const signed = JSON.parse(calls[3][1].body).message; assert.equal(signed.body.contentType, 'HTML'); assert.deepEqual([signed.attachments.length, signed.attachments[0].contentId, signed.attachments[0].isInline], [1, 'wocult-logo', true]);
+    assert.equal((await deskOutside(env, { ...m, to: ['a@b.com', 'a@b.com', 'a@b.com', 'a@b.com'] })).sure, true); assert.equal(calls.length, 4);
   } finally { globalThis.fetch = real; }
 });

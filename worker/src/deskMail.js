@@ -19,10 +19,10 @@ export async function deskSend(env, { to, subject, html } = {}, send = sendMicro
 
 // Email to people outside Wocult, from desk@wocult.com. The desk calls this only after an editor has approved
 // the exact text and address with the 6-digit code (wocult-claude/src/outbox.js).
-export async function deskOutside(env, { to, subject, text } = {}, send = sendDeskMail) {
+export async function deskOutside(env, { to, subject, text, html, logo } = {}, send = sendDeskMail) {
   if (typeof subject !== 'string' || !subject.trim() || typeof text !== 'string' || !text.trim() || text.length > 10000) return { ok: false, sure: true, error: 'The email is empty or too long.' };
   try {
-    await send(env, { to, subject: subject.replace(/[\r\n]+/g, ' ').slice(0, 200), text });
+    await send(env, { to, subject: subject.replace(/[\r\n]+/g, ' ').slice(0, 200), text, ...(typeof html === 'string' && html.length < 20000 && typeof logo === 'string' && logo.length < 30000 && { html, logo }) });
     return { ok: true };
   } catch (error) {
     const { stage, status, code, message } = safeMailDiagnostic(error);

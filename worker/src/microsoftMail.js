@@ -181,8 +181,8 @@ export async function sendMicrosoftMail(env, { to, subject, html }) {
     } }), 202, [token, env.MS_CLIENT_SECRET.trim()]);
 }
 
-// Plain text from desk@wocult.com to one to three people. No copies, no attachments, no HTML.
-export async function sendDeskMail(env, { to, subject, text }) {
+// From desk@wocult.com to one to three people. No copies. Plain text, or HTML that carries only our logo for the signature.
+export async function sendDeskMail(env, { to, subject, text, html, logo }) {
   if (!Array.isArray(to) || !to.length || to.length > 3 || !to.every(validRecipient)) failure('send', 0, 'invalid_recipient');
   let token;
   try {
@@ -193,7 +193,8 @@ export async function sendDeskMail(env, { to, subject, text }) {
   await post('send', `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(deskSender)}/sendMail`,
     { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     JSON.stringify({ message: {
-      subject, body: { contentType: 'Text', content: text },
+      subject, body: html ? { contentType: 'HTML', content: html } : { contentType: 'Text', content: text },
+      ...(html && logo && { attachments: [{ '@odata.type': '#microsoft.graph.fileAttachment', name: 'wocult.png', contentType: 'image/png', contentBytes: logo, contentId: 'wocult-logo', isInline: true }] }),
       toRecipients: to.map(address => ({ emailAddress: { address } })),
     }, saveToSentItems: true }), 202, [token, env.MS_CLIENT_SECRET.trim()]);
 }
