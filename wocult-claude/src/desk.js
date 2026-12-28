@@ -14,6 +14,7 @@ import { DELAY_SCHEMA, gap, kindOf, kinds, replay, startKinds } from "./delays.j
 import { A_DAY, EACH_A_DAY, TOPIC_SCHEMA, addTopic, allTopics, answerTopic, awake, fromTheSource, startTopics, topicById, topicOf, tryTopics } from "./topics.js";
 import { OUTBOX_SCHEMA, batchOf, outboxPage, sendOutbox } from "./outbox.js";
 import { keepPicture, isOurs } from "./pictures.js";
+import { drawSamples } from "./guide.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
 
 export const PEOPLE = { ash: { name: "Anshul", email: "ash@wocult.com" }, divya: { name: "Divya", email: "divya@wocult.com" } };
@@ -537,6 +538,7 @@ export function desk(env) {
     await setup();
     await tellOutbox().catch((e) => setMeta("outbox_told", `${now()} ${String(e.message).slice(0, 300)}`));
     await weekly().catch(() => {});
+    await drawSamples(env, db).catch(() => {});
     await checkScan().catch(() => {});
     await checkSources(db).then(() => readDocuments(db, env)).catch(() => {});
     // A switch for checking the state news and Unwind lists on live headlines.

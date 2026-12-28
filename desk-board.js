@@ -45,7 +45,8 @@
     asked = null;
     const allowed = () => active && currentAccessMode === 'staff' && isStaffUser(currentUser) && currentUser.uid === uid;
     root.innerHTML = `<div class="app-overview desk-board"><header class="app-page-header"><div><h1>Desk</h1><p>Where every email desk story stands. Publishing still needs your code.</p></div>
-      <button type="button" class="btn" id="desk-refresh">Refresh</button></header><p id="desk-note" role="status">Loading stories...</p><div id="desk-parts"></div></div>`;
+      <button type="button" class="btn" id="desk-refresh">Refresh</button></header>${window.deskGuideTabs ? window.deskGuideTabs() : ''}<div id="desk-stories" role="tabpanel" aria-labelledby="desk-tab-stories"><p id="desk-note" role="status">Loading stories...</p><div id="desk-parts"></div></div><div id="desk-guide" role="tabpanel" hidden></div></div>`;
+    if (window.wireDeskGuide) window.wireDeskGuide(root, {feed:FEED,allowed,token:() => currentUser.getIdToken()});
     const parts = root.querySelector('#desk-parts'), note = root.querySelector('#desk-note'), refresh = root.querySelector('#desk-refresh');
     function draw() {
       const focus = parts.contains(document.activeElement) ? document.activeElement.getAttribute('href') || document.activeElement.id : null;

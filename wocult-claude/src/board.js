@@ -2,6 +2,7 @@
 // It shows stories, opens their windows, and can drop a draft or bring it back. Publishing still needs the 6-digit code on the draft page.
 import { firestore } from "./firestore.js";
 import { PEOPLE, BASE, desk, windowLink } from "./desk.js";
+import { GUIDES, guide } from "./guide.js";
 
 const APP = "https://intelligence.wocult.com";
 const KEYS = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
@@ -68,6 +69,8 @@ export async function board(request, env) {
     if (!email) return say({ error: "Please sign in again." }, 401);
     const staff = await firestore(env).get("staff_access", email);
     if (staff?.status !== "active" || !["admin", "staff"].includes(staff.role)) return say({ error: "This screen is for Wocult staff." }, 403);
+    const page = new URL(request.url).searchParams.get("guide");
+    if (request.method === "GET" && page) return GUIDES.includes(page) ? say(await guide(env.DESK_DB, page)) : say({ error: "There is no such page." }, 404);
     const who = Object.hasOwn(SIGN_INS, email) ? SIGN_INS[email] : null;
     if (request.method === "POST") {
       if (!who) return say({ error: "Only Anshul and Divya can do this." }, 403);
