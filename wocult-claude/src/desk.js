@@ -1,7 +1,7 @@
 // The editorial desk: ideas and drafts go out by email, and the two editors decide.
 // Claude's tools can pitch, draft and revise. They cannot publish. Publishing happens only in
 // publish() below, after an editor gives the 6-digit code, and only for the exact version they saw.
-import { reelForm, reelScript, readBrief } from "./reels.js";
+import { reelForm, reelScript, readBrief, voicePart } from "./reels.js";
 import { ToolError, need, hmac, sameSecret, escapeHtml, words, legalCheck } from "./lib.js";
 import { serveArt, makeArt, slideImages } from "./art.js";
 import { SPOTS, usual, place, canPick, offered } from "./places.js";
@@ -153,6 +153,7 @@ export function desk(env) {
     return { changed: true, started: await wake().catch(() => "failed") };
   }
   // A reel starts with the editor's brief, kept in the story's history.
+  const reelVoice = async (id) => { const e = await q("SELECT who, text FROM events WHERE story_id = ? AND type = 'reel_voice' ORDER BY id DESC LIMIT 1", id).first(); return e && { text: e.text, name: PEOPLE[e.who]?.name || "An editor" }; };
   const reelBrief = async (id) => JSON.parse((await q("SELECT text FROM events WHERE story_id = ? AND type = 'reel_requested' ORDER BY id DESC LIMIT 1", id).first())?.text || "null");
   async function askReel(id, who, brief) {
     const r = await q("INSERT INTO reels (story_id, status, asked_by, updated_at) SELECT id, 'requested', ?, ? FROM stories WHERE id = ? AND status = 'published' ON CONFLICT(story_id) DO NOTHING", who, now(), id).run();
@@ -500,7 +501,7 @@ export function desk(env) {
     if (stale || slow) await wake(5).catch(() => {});
   }
 
-  return { keepPicture: (url) => keepPicture(env, url), db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, askReel, reelBrief, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
+  return { keepPicture: (url) => keepPicture(env, url), db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, askReel, reelBrief, reelVoice, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
 }
 
 export const storyDate = (s) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" }).format(new Date(s.published_at));
@@ -754,7 +755,8 @@ export async function deskSite(request, env) {
     if (row.version !== Number(version)) return page("<h1>There is a newer script</h1><p>Please open the story window for the latest one.</p>");
     const text = String(form?.get("comment") || "").trim().slice(0, 5000);
     if (text) return (await d.changeSocial(s.id, row.version, who, text, "reel")) ? alone ? carryOn(s.id, who) : page("<h1>We have your changes</h1><p>We are changing the script now. The new one opens here.</p>") : page("<h1>This has moved on</h1><p>Please open the story window for the latest script.</p>");
-    return page(`<h1>${escapeHtml(r.title)}</h1>${r.note ? `<div style="background:#FFF6DC;border:1px solid #E3C766;border-radius:4px;padding:4px 16px 14px"><p><b>Please read first</b></p>${richText(r.note)}</div>` : ""}${reelScript(r)}<button type="button" id="copy">Copy the caption</button><form method="post" style="border-top:1px solid #CFC7BA;margin-top:32px"><label for="t">Want something changed?</label><textarea id="t" name="comment" maxlength="5000" required></textarea><button>Send changes</button></form><h2 class="part">Making the video</h2><p>The desk cannot make the video by itself yet. When the script is right, open Claude in the Wocult project and say: <b>Make the reel for story #${s.id}</b>.</p>`, 200, "document.getElementById('copy').onclick=async(e)=>{const t=document.getElementById('caption');try{await navigator.clipboard.writeText(t.value)}catch{t.select();document.execCommand('copy')}e.target.textContent='Copied'}");
+    const voice = String(form?.get("voice") || ""); if (["yes", "no"].includes(voice)) await d.log(s.id, who, "reel_voice", voice);
+    return page(`<h1>${escapeHtml(r.title)}</h1>${r.note ? `<div style="background:#FFF6DC;border:1px solid #E3C766;border-radius:4px;padding:4px 16px 14px"><p><b>Please read first</b></p>${richText(r.note)}</div>` : ""}${reelScript(r)}<button type="button" id="copy">Copy the caption</button><form method="post" style="border-top:1px solid #CFC7BA;margin-top:32px"><label for="t">Want something changed?</label><textarea id="t" name="comment" maxlength="5000" required></textarea><button>Send changes</button></form>${voicePart(r, s.id, await d.reelVoice(s.id))}`, 200, "document.getElementById('copy').onclick=async(e)=>{const t=document.getElementById('caption');try{await navigator.clipboard.writeText(t.value)}catch{t.select();document.execCommand('copy')}e.target.textContent='Copied'}" + (voice ? ";document.getElementById('voice').scrollIntoView()" : ""));
   }
   const net = Object.keys(NETWORKS).find((k) => [NETWORKS[k].ask, NETWORKS[k].post].includes(parts[0])), { name, one, ask, post: postPath } = NETWORKS[net] || {};
   if (net && parts[0] === ask && parts.length === 4) {
