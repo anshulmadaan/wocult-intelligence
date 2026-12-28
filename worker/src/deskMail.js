@@ -1,4 +1,4 @@
-import { getMicrosoftToken, sendMicrosoftMail, safeMailDiagnostic } from './microsoftMail.js';
+import { getMicrosoftToken, sendMicrosoftMail, sendDeskMail, safeMailDiagnostic } from './microsoftMail.js';
 
 // The desk can write to, and read replies from, these two people only.
 export const DESK_PEOPLE = ['ash@wocult.com', 'divya@wocult.com'];
@@ -14,6 +14,20 @@ export async function deskSend(env, { to, subject, html } = {}, send = sendMicro
   } catch (error) {
     const { stage, status, code, message } = safeMailDiagnostic(error);
     return { ok: false, error: message, stage, status, code };
+  }
+}
+
+// Email to people outside Wocult, from desk@wocult.com. The desk calls this only after an editor has approved
+// the exact text and address with the 6-digit code (wocult-claude/src/outbox.js).
+export async function deskOutside(env, { to, subject, text } = {}, send = sendDeskMail) {
+  if (typeof subject !== 'string' || !subject.trim() || typeof text !== 'string' || !text.trim() || text.length > 10000) return { ok: false, sure: true, error: 'The email is empty or too long.' };
+  try {
+    await send(env, { to, subject: subject.replace(/[\r\n]+/g, ' ').slice(0, 200), text });
+    return { ok: true };
+  } catch (error) {
+    const { stage, status, code, message } = safeMailDiagnostic(error);
+    // Without a clear refusal the email may still have gone out, so nobody should send it again unchecked.
+    return { ok: false, sure: stage === 'token' || (status >= 400 && status < 500) || code === 'invalid_recipient', error: message, code };
   }
 }
 

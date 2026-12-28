@@ -1,4 +1,6 @@
 const sender = 'studio@wocult.com';
+// The editorial desk writes to people outside Wocult from here. Exchange lets this app into these two mailboxes only.
+const deskSender = 'desk@wocult.com';
 const knownCodes = new Set([
   'invalid_client', 'invalid_scope', 'invalid_request', 'unauthorized_client', 'invalid_grant',
   'ErrorAccessDenied', 'Authorization_RequestDenied', 'InvalidAuthenticationToken',
@@ -177,4 +179,21 @@ export async function sendMicrosoftMail(env, { to, subject, html }) {
       subject, body: { contentType: 'HTML', content: html },
       toRecipients: [{ emailAddress: { address: to } }],
     } }), 202, [token, env.MS_CLIENT_SECRET.trim()]);
+}
+
+// Plain text from desk@wocult.com to one to three people. No copies, no attachments, no HTML.
+export async function sendDeskMail(env, { to, subject, text }) {
+  if (!Array.isArray(to) || !to.length || to.length > 3 || !to.every(validRecipient)) failure('send', 0, 'invalid_recipient');
+  let token;
+  try {
+    token = await getMicrosoftToken(env);
+  } catch (error) {
+    throw new MailFailure(safeMailDiagnostic(error, 'token'));
+  }
+  await post('send', `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(deskSender)}/sendMail`,
+    { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    JSON.stringify({ message: {
+      subject, body: { contentType: 'Text', content: text },
+      toRecipients: to.map(address => ({ emailAddress: { address } })),
+    }, saveToSentItems: true }), 202, [token, env.MS_CLIENT_SECRET.trim()]);
 }

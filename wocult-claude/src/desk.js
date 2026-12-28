@@ -10,6 +10,7 @@ import { checkSources, readDocuments } from "./sources.js";
 import { RADAR_SCHEMA, breaking, speed, localFirst, leisure } from "./radar.js";
 import { SITE_SCHEMA, readPage, answerSite, siteAnswer, sitesToAsk, sitesWaiting, sitesRefusing } from "./sites.js";
 import { LEARN_SCHEMA, allRules, answerRule, changesAStory, ruleOf } from "./learn.js";
+import { OUTBOX_SCHEMA, batchOf, outboxPage, sendOutbox } from "./outbox.js";
 import { keepPicture, isOurs } from "./pictures.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
 
@@ -32,7 +33,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS reels (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS events_story ON events (story_id, type, at)",
   "CREATE INDEX IF NOT EXISTS stories_status ON stories (status, updated_at)",
-  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA
+  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
 const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
@@ -602,6 +603,7 @@ export function richText(raw) {
 
 const ruleLink = async (d, id, a, who) => `${BASE}/desk/rule/${id}/${a}/${who}/${await d.sign("rule", id, a, who)}`, rulesLink = async (d, who) => `${BASE}/desk/rules/${who}/${await d.sign("rules", who)}`;
 export const ruleEmail = async (d, r, proof, who) => `<h1>Should this be a rule?</h1><p>You have asked for the same thing on ${new Set(proof.map((e) => e.story_id)).size} stories, so the desk suggests a rule for ${r.section === "Every section" ? "every section" : escapeHtml(r.section)}:</p><p style="background:#fff;border:1px solid #CFC7BA;padding:14px;border-radius:4px"><b>${escapeHtml(r.text)}</b></p><h2>What you asked for</h2>${proof.map((e) => `<p>#${e.story_id} ${escapeHtml(e.title)}<br><i>${escapeHtml(e.text.slice(0, 300))}${e.text.length > 300 ? "..." : ""}</i><br><small>${escapeHtml(PEOPLE[e.who].name)}</small></p>`).join("")}${button(await ruleLink(d, r.id, "yes", who), "Make it a rule", true)}${button(await ruleLink(d, r.id, "no", who), "No, just those times")}<p><small>The first answer from either of you counts. Nothing changes until one of you answers. <a href="${await rulesLink(d, who)}">See all rules</a></small></p>`;
+export const outboxEmail = async (d, batch, rows, why, who) => `<h1>${rows.length === 1 ? "An email is" : `${rows.length} emails are`} ready to go out</h1><p>${escapeHtml(why)}</p><p>From desk@wocult.com, to:</p><ul>${rows.map((r) => `<li><b>${escapeHtml(r.firm)}</b>: ${escapeHtml(JSON.parse(r.recipients).join(", "))}</li>`).join("")}</ul>${button(`${BASE}/desk/outbox/${batch}/${who}/${await d.sign("outbox", batch, who)}`, "Read and send", true)}<p>Nothing is sent until you or the other editor gives the 6-digit code.</p>`;
 const weekEmail = async (d, w, b, rules, from, who) => {
   const fresh = rules.filter((r) => r.status === "yes" && r.answered_at > from), waiting = rules.filter((r) => r.status === "asked").length, many = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
   return `<h1>What the desk learned this week</h1><p><b>${many(w.stories, "story").replace("storys", "stories")} went live, with ${many(w.changes, "change")} after the first draft: ${w.each} a story.</b> ${b.stories ? `The week before it was ${b.each} a story.` : "There is no earlier week to compare it with yet."} ${w.untouched} went live with no changes.</p>${w.most.length ? `<h2>Most changes</h2><ul>${w.most.map((s) => `<li>${escapeHtml(s.title)}: ${s.n}</li>`).join("")}</ul>` : ""}<h2>New rules</h2>${fresh.length ? `<ul>${fresh.map((r) => `<li>${escapeHtml(r.text)}</li>`).join("")}</ul>` : "<p>None this week.</p>"}${waiting ? `<p>${many(waiting, "suggested rule")} still ${waiting === 1 ? "waits" : "wait"} for your answer.</p>` : ""}${button(await rulesLink(d, who), "See all rules", true)}`;
@@ -1002,6 +1004,17 @@ export async function deskSite(request, env) {
     const row = async (r) => `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><b>${escapeHtml(r.text)}</b><br><small style="color:#6B665F">${escapeHtml(r.section)}${r.answered_by ? ` · ${escapeHtml(PEOPLE[r.answered_by]?.name || "")}, ${holdTime(r.answered_at)}` : ""}</small><br>${r.status !== "yes" ? `<a href="${await ruleLink(d, r.id, "yes", who)}?change=1">Make it a rule</a> ` : ""}${r.status !== "no" ? `<a href="${await ruleLink(d, r.id, "no", who)}?change=1">${r.status === "yes" ? "Stop this rule" : "No"}</a>` : ""}</li>`;
     const part = async (title, status) => { const some = list.filter((r) => r.status === status); return some.length ? `<h2>${title}</h2><ul style="list-style:none;padding:0">${(await Promise.all(some.map(row))).join("")}</ul>` : ""; };
     return page(`<h1>Rules the desk has learned</h1><p>These come from changes you and the other editor asked for. The desk follows them on every story, together with the rulebook.</p>${await part("Waiting for your answer", "asked")}${await part("Rules", "yes")}${await part("Not rules", "no")}${list.length ? "" : "<p>There are none yet.</p>"}`);
+  }
+  // Email to people outside Wocult. Opening the page sends nothing; only the code does.
+  if (parts[0] === "outbox" && parts.length === 4) {
+    const [, batch, who, sig] = parts; if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("outbox", batch, who)))) return gone();
+    await d.setup(); const names = Object.fromEntries(Object.entries(PEOPLE).map(([k, p]) => [k, p.name])); let wrong = "";
+    if (!(await batchOf(d.db, batch)).length) return gone();
+    if (form?.get("do") === "send") {
+      const right = async (code) => /^\d{6}$/.test(String(env.DESK_CODE || "").trim()) && sameSecret(String(code || "").trim(), env.DESK_CODE.trim());
+      wrong = await sendOutbox({ db: d.db, send: (m) => env.DESK_MAIL.outside(m), meta: d.meta, setMeta: d.setMeta, codeIsRight: right }, batch, form.getAll("id").map(Number), who, form.get("code"));
+    }
+    return page(outboxPage(await batchOf(d.db, batch), names, wrong));
   }
   if (parts[0] === "missed" && parts.length === 3) {
     const [, who, sig] = parts; if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("missed", who)))) return gone();

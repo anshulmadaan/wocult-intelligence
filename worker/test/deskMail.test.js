@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deskSend, deskInbox, deskMailStatus, trustedSender } from '../src/deskMail.js';
+import { deskSend, deskOutside, deskInbox, deskMailStatus, trustedSender } from '../src/deskMail.js';
 
 const internal = [{ name: 'X-MS-Exchange-Organization-AuthAs', value: 'Internal' }];
 const mail = (over = {}) => ({ id: 'm', subject: 'Re: [Wocult #7 v2] Draft', from: { emailAddress: { address: 'Ash@wocult.com' } }, receivedDateTime: '2026-12-25T12:00:00Z', uniqueBody: { content: 'Looks good' }, internetMessageHeaders: internal, ...over });
@@ -27,4 +27,19 @@ test('a forged sender is not trusted', () => {
 test('status names permissions and never returns the token', async () => {
   const t = 'a.' + Buffer.from(JSON.stringify({ roles: ['Mail.Send'] })).toString('base64url') + '.c';
   const r = await deskMailStatus({}, async () => t); assert.deepEqual(r, { ok: true, can_send: true, can_read: false }); assert.ok(!JSON.stringify(r).includes(t));
+});
+
+test('outside mail: plain text, clean subject, and an unclear failure is never called safe to repeat', async () => {
+  const sent = []; const m = { to: ['press@firm.com'], subject: 'Hello\r\nBcc: x', text: 'Dear team' };
+  assert.deepEqual(await deskOutside({}, m, async (_, x) => sent.push(x)), { ok: true });
+  assert.deepEqual(sent[0], { to: ['press@firm.com'], subject: 'Hello Bcc: x', text: 'Dear team' });
+  assert.equal((await deskOutside({}, { ...m, text: ' ' }, async () => assert.fail())).ok, false);
+  const unclear = await deskOutside({}, m, async () => { throw new Error('cut off'); }); assert.equal(unclear.ok, false); assert.equal(unclear.sure, false);
+  const env = { MS_TENANT_ID: 't', MS_CLIENT_ID: 'c', MS_CLIENT_SECRET: 's' }, real = globalThis.fetch, calls = [];
+  globalThis.fetch = async (url, o) => { calls.push([String(url), o]); return calls.length % 2 ? Response.json({ access_token: 'tok' }) : new Response(null, { status: 202 }); };
+  try {
+    assert.equal((await deskOutside(env, m)).ok, true); assert.match(calls[1][0], /users\/desk%40wocult\.com\/sendMail$/);
+    const body = JSON.parse(calls[1][1].body); assert.equal(body.message.body.contentType, 'Text'); assert.equal(body.message.toRecipients.length, 1); assert.equal(body.saveToSentItems, true);
+    assert.equal((await deskOutside(env, { ...m, to: ['a@b.com', 'a@b.com', 'a@b.com', 'a@b.com'] })).sure, true); assert.equal(calls.length, 2);
+  } finally { globalThis.fetch = real; }
 });

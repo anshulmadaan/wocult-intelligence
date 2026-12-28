@@ -7,7 +7,7 @@ const PASSWORD = "test-password-that-is-long-enough";
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048, privateKeyEncoding: { type: "pkcs8", format: "pem" }, publicKeyEncoding: { type: "spki", format: "pem" } });
 const google = generateKeyPairSync("rsa", { modulusLength: 2048 }), stranger = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const docs = new Map(), wfItems = [], outside = [];
-let mailWorks = true; const buffer = { posts: [], uploads: [], state: "sending", channels: [{ id: "c0", name: "anshul", displayName: "Anshul", service: "linkedin", type: "profile" }, { id: "c1", name: "wocult", displayName: "Wocult", service: "linkedin", type: "page", isDisconnected: false }], refuse: null }, drawn = [], sent = [], fires = [], deskItems = new Map(); let inbox = { ok: true, messages: [] }, publishWorks = true;
+let mailWorks = true; let outsideReply = { ok: true }; const outsideMail = []; const buffer = { posts: [], uploads: [], state: "sending", channels: [{ id: "c0", name: "anshul", displayName: "Anshul", service: "linkedin", type: "profile" }, { id: "c1", name: "wocult", displayName: "Wocult", service: "linkedin", type: "page", isDisconnected: false }], refuse: null }, drawn = [], sent = [], fires = [], deskItems = new Map(); let inbox = { ok: true, messages: [] }, publishWorks = true;
 let clock = 1, webflowMode = "ok", trackerRows = 0;
 const S = (v) => v === null ? { nullValue: null } : typeof v === "string" ? { stringValue: v } : typeof v === "number" ? { integerValue: String(v) } : typeof v === "boolean" ? { booleanValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(S) } } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, S(x)])) } };
 const U = (v) => "mapValue" in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, U(x)])) : "arrayValue" in v ? (v.arrayValue.values || []).map(U) : "integerValue" in v ? Number(v.integerValue) : Object.values(v)[0];
@@ -32,6 +32,7 @@ async function outbound(req) {
   if (url.host === "mail.test") {
     if (url.pathname === "/send") { const m = await req.json(); if (!mailWorks) return json({ ok: false, error: "busy" }); sent.push(m); return json({ ok: true }); }
     if (url.pathname === "/inbox") return json(inbox);
+    if (url.pathname === "/outside") { outsideMail.push(await req.json()); return json(outsideReply); }
     return json({ ok: true, can_send: true, can_read: true });
   }
   if (url.host === "uploads.buffer.com") { const b = await req.json(); buffer.uploads.push(b); return json({ id: /\.pdf$/.test(b.url) ? "as1" : `img:${b.metadata.filename}`, status: "ready" }); }
@@ -90,7 +91,7 @@ const CODE = "735194";
 const PICS = [1, 2, 3].map((n) => ({ kind: "photo", url: `https://img.test/${n}.jpg`, alt: `Option number ${n}`, credit: `Photo by Person ${n} on Unsplash`, source_url: `https://unsplash.com/photos/${n}` }));
 const mailStub = `import { WorkerEntrypoint } from "cloudflare:workers";
 const go = async (p, b) => (await fetch("https://mail.test/" + p, { method: "POST", body: JSON.stringify(b ?? {}) })).json();
-export class DeskMail extends WorkerEntrypoint { send(m) { return go("send", m); } inbox(s) { return go("inbox", s); } status() { return go("status"); } }
+export class DeskMail extends WorkerEntrypoint { send(m) { return go("send", m); } outside(m) { return go("outside", m); } inbox(s) { return go("inbox", s); } status() { return go("status"); } }
 export class Browser extends WorkerEntrypoint { quickAction(kind, o) { return fetch("https://browser.test/", { method: "POST", body: JSON.stringify({ kind, ...o }) }); } }
 export default { fetch: () => new Response("x") };`;
 const mf = new Miniflare({ workers: [{ name: "wocult-claude", d1Databases: { DESK_DB: "desk" }, r2Buckets: ["DESK_ART"], serviceBindings: { DESK_MAIL: { name: "mail", entrypoint: "DeskMail" }, BROWSER: { name: "mail", entrypoint: "Browser" } }, modules: [{ type: "ESModule", path: "index.js", contents: readFileSync("dist/index.js", "utf8") }], compatibilityDate: "2026-04-26", kvNamespaces: ["OAUTH_KV"], ratelimits: { LOGIN_LIMITER: { namespace_id: "7301", simple: { limit: 5, period: 60 } } }, outboundService: outbound,
@@ -595,6 +596,17 @@ await test("desk: it learns from what editors ask for, and only their yes makes 
   await go({ rule: "Say in the headline who gives the number." }); assert.match((await go({ rule: "Keep every headline under ten words." })).error, /2 rules in the last day/);
   const w = sent.length; await db.prepare("INSERT INTO meta (key, value) VALUES ('learn_now', '1')").run(); await tick(); const week = sent.slice(w).find((x) => /What the desk learned/.test(x.subject)); assert.match(week.html, /after the first draft.*First &lt;b&gt;story.*: 2.*Put the main number.*1 suggested rule still waits/s);
   assert.match(await (await post(`${no}?change=1`)).text(), /will not suggest it again/); assert.equal(await status(), "no"); await db.prepare("UPDATE stories SET status = 'passed' WHERE id = ?").bind(three).run();
+});
+await test("desk: email outside Wocult goes out only with an editor's code, once each", async () => {
+  const one = (o = {}) => ({ firm: "Firm A", to: ["press@firm-a.com"], subject: "Could you add Wocult to your media list?", body: "Hello Asha,\n\nCould you add <b>desk@wocult.com</b> to your media list?\n\nDivya", ...o }), two = one({ firm: "Firm B", to: ["b@firm-b.com"] }), go = (emails) => call("desk_outside_email", { why: "Anshul asked in the Claude chat to join media lists.", emails });
+  assert.match((await go([one({ body: "Hello [Name], could you add us to your media list please?" })])).error, /bracket/); assert.match((await go([one({ to: ["not an address"] })])).error, /./); assert.match((await go([one(), one()])).error, /same address/);
+  const n = sent.length, r = await go([one(), two]); assert.equal(r.waiting, 2, JSON.stringify(r)); assert.equal(outsideMail.length, 0); assert.equal(sent.length, n + 2); assert.match((await go([one()])).error, /already been sent or is waiting/);
+  const l = links(sent[n].html, "/desk/outbox/")[0]; assert.equal((await hit(l.slice(0, -1))).status, 404);
+  const h = await (await hit(l)).text(); assert.match(h, /press@firm-a\.com/); assert.match(h, /&lt;b&gt;desk@/); assert.equal(outsideMail.length, 0, "opening the page sends nothing");
+  const ids = [...h.matchAll(/name="id" value="(\d+)"/g)].map((m) => m[1]);
+  assert.match(await (await post(l, { do: "send", id: ids[0], code: "000000" })).text(), /not right\. Nothing was sent/); assert.equal(outsideMail.length, 0);
+  await Promise.all([1, 2].map(() => post(l, { do: "send", id: ids[0], code: CODE }))); assert.equal(outsideMail.length, 1); assert.deepEqual(outsideMail[0].to, ["press@firm-a.com"]); assert.ok(!JSON.stringify(sent).includes(CODE));
+  outsideReply = { ok: false, sure: false, error: "No answer." }; assert.match(await (await post(l, { do: "send", id: ids[1], code: CODE })).text(), /could not confirm/); await post(l, { do: "send", id: ids[1], code: CODE }); assert.equal(outsideMail.length, 2, "an unclear one is never sent again by itself"); outsideReply = { ok: true };
 });
 await test("desk: status is clear and shows no secrets", async () => { const r = await call("desk_status"); assert.equal(r.publish_code_ready, true); assert.equal(r.replies_by_email, true); assert.ok(!JSON.stringify(r).includes(CODE) && !JSON.stringify(r).includes("tok")); });
 await test("sixth sign-in attempt in a minute is blocked", async () => { let last; for (let i = 0; i < 7; i++) last = await hit(authUrl, { method: "POST", body: new URLSearchParams({ password: "no" }) }); assert.equal(last.status, 429); });
