@@ -13,6 +13,6 @@ export const signedForPage = (text) => (PLAIN.test(text) ? `<p style="white-spac
 // For the email itself. Without the usual sign-off, the email stays plain text.
 export const signedForMail = (text) => {
   if (!PLAIN.test(text)) return {};
-  const paras = text.replace(PLAIN, "\n\nThanks,").split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px">${escapeHtml(p).replace(/\n/g, "<br>").replace(/\bdesk@wocult\.com\b/g, `<a href="mailto:desk@wocult.com" style="${LINK}">desk@wocult.com</a>`).replace(/\(wocult\.com\)/g, `(<a href="https://www.wocult.com" style="${LINK}">wocult.com</a>)`)}</p>`).join("");
+  const paras = text.replace(PLAIN, "\n\nThanks,").split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px">${escapeHtml(p).replace(/\n/g, "<br>").replace(/\bdesk@wocult\.com\b/g, `<a href="mailto:desk@wocult.com" style="${LINK}">desk@wocult.com</a>`).replace(/\(((?:www\.)?wocult\.com)\)/g, `(<a href="https://www.wocult.com" style="${LINK}">$1</a>)`)}</p>`).join("");
   return { html: `<div style="${FONT};font-size:14px;line-height:21px;color:#111111">${paras}${card("cid:wocult-logo")}</div>`, logo: LOGO };
 };
