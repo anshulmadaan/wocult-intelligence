@@ -165,7 +165,7 @@ await page.locator('#app-nav .app-nav-item').first().focus();
 await page.keyboard.press('Shift+Tab');
 assert.equal(await page.evaluate(()=>document.activeElement.className),'app-logout','drawer wraps backwards');
 await page.keyboard.press('Tab');
-assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('data-section')),'home','drawer wraps forwards');
+assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('data-section')),'today','drawer wraps forwards');
 await page.keyboard.press('Escape');
 assert.equal(await page.getAttribute('#app-menu-toggle','aria-expanded'),'false');
 assert.equal(page.url(),urlBeforeDrawer,'drawer preserves route');

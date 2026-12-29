@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '15.50';
+  var APP_VERSION = '15.51';
   var THEME_KEY = 'wocult_ui_theme';
   var currentSection = 'today';
   var lastDrawerFocus = null;
@@ -35,23 +35,36 @@
     return ((parts[0] || 'W').charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : (parts[0] || '').charAt(1))).toUpperCase();
   }
   function navItem(id, label, icon, action) { return {id:id,label:label,icon:icon,action:action}; }
+  // The menu is grouped by what people are trying to do. Every screen that was in the old menu is still here.
   function staffNav() {
-    var items = [
-      navItem('today','Today','today',function(){ showAppSection('today'); }),
-      navItem('home','Home','home',function(){ showAppSection('home'); }),
-      navItem('desk','Desk','desk',function(){ showAppSection('desk'); }),
-      navItem('ideas','Idea board','ideas',function(){ showAppSection('ideas'); }),
-      navItem('todo','To-do','todo',function(){ showAppSection('todo'); }),
-      navItem('draft','Draft new stories','draft',function(){ showAppSection('draft'); }),
-      navItem('interviews','Curate interviews','interview',function(){ showAppSection('interviews'); }),
-      navItem('podcast','Podcast','podcast',function(){ showAppSection('podcast'); }),
-      navItem('community','Manage community','community',function(){ showAppSection('community'); }),
-      navItem('editorial','Editorial tracker','tracker',function(){ showAppSection('editorial'); }),
-      navItem('webcomm','Web Comm','web',function(){ showAppSection('webcomm'); })
+    var section = function(id){ return function(){ showAppSection(id); }; }, screen = function(name,id){ return function(){ openAppScreen(name,id); }; };
+    var group = function(id,label,icon,items,was){ return {id:id,label:label,icon:icon,items:items,was:was,action:items[0].action}; };
+    var today = navItem('today','Today','today',section('today'));
+    today.items = [navItem('home','Home','home',section('home')), navItem('todo','To-do','todo',section('todo'))]; today.count = 'today';
+    var stories = group('stories','Stories','draft',[navItem('desk','Desk','desk',section('desk')), navItem('ideas','Idea board','ideas',section('ideas')), navItem('draft','Draft new stories','draft',section('draft')), navItem('tracker','Editorial tracker','tracker',screen('showEditorialTracker','tracker'))]); stories.count = 'stories';
+    var people = group('people','People','community',[navItem('interviews','Interviews','interview',section('interviews')), navItem('podcast','Podcast','podcast',section('podcast')), navItem('community','Guest writers','community',section('community'))],'interviews, podcast, writers'); people.items[2].was = 'was Manage community'; people.count = 'people';
+    var items = [today, stories,
+      navItem('calendar','Calendar','calendar',screen('showEditorialCalendar','calendar')), people,
+      group('readers','Readers','web',[navItem('comments','Blog comments','interview',screen('showBlogCommentsAdmin','comments')), navItem('unsent','UNSENT','web',screen('showUnsentAdmin','unsent'))],'was Web Comm')
     ];
-    if (typeof isAdminUser === 'function' && isAdminUser(currentUser)) items.push(navItem('admin','Admin','admin',function(){ showAppSection('admin'); }));
+    items[2].was = 'was in Editorial tracker';
+    if (typeof isAdminUser === 'function' && isAdminUser(currentUser)) { var settings = navItem('admin','Settings','admin',section('admin')); settings.was = 'was Admin'; settings.last = true; items.push(settings); }
     return items;
   }
+  // The old names help the team find things for two weeks, then go by themselves.
+  var SHOW_OLD_NAMES = Date.now() < Date.parse('2027-01-13T00:00:00+05:30');
+  // Two older pages of cards are still reached by Back. They light up the menu item that replaced them.
+  var SAME_PLACE = {editorial:'tracker', webcomm:'comments'};
+  var navCounts = {};
+  window.setNavCounts = function (counts) { if (JSON.stringify(counts) === JSON.stringify(navCounts)) return; navCounts = counts; renderAppShell(); };
+  // Opens one of the older full screens straight from the menu, leaving whatever was open cleanly.
+  function openAppScreen(name, id) {
+    if (currentAccessMode !== 'staff' || (typeof isStaffUser === 'function' && !isStaffUser(currentUser)) || typeof window[name] !== 'function') { renderAppShell(); return; }
+    stopBoards(); if(typeof hideStaffLandingPanels==='function')hideStaffLandingPanels();
+    document.getElementById('landing').style.display='block'; document.getElementById('main').style.display='none'; document.getElementById('workflow').style.display='none';
+    setSection(id); window[name]();
+  }
+  function stopBoards() { ['stopIdeaBoard','stopTodo','stopDeskBoard','stopTodayBoard'].forEach(function(name){ if(typeof window[name]==='function')window[name](); }); }
   function roleNav() {
     if (currentAccessMode === 'staff' && typeof isStaffUser === 'function' && isStaffUser(currentUser)) return staffNav();
     if (currentAccessMode === 'podcast_prep_guest') return [navItem('podcast','Podcast Prep','podcast',function(){ if(currentAccessKey) loadPodcastPrepGuestSession(currentAccessKey); })];
@@ -65,7 +78,7 @@
     document.body.classList.toggle('app-authenticated', !!visible);
     var sidebar = document.getElementById('app-sidebar');
     if (sidebar) sidebar.setAttribute('aria-hidden', visible ? 'false' : 'true');
-    if (!visible) { closeAppDrawer(); if(typeof stopIdeaBoard==='function')stopIdeaBoard(); if(typeof stopTodo==='function')stopTodo(); if(typeof stopDeskBoard==='function')stopDeskBoard(); if(typeof stopTodayBoard==='function')stopTodayBoard(); }
+    if (!visible) { navCounts = {}; closeAppDrawer(); if(typeof stopIdeaBoard==='function')stopIdeaBoard(); if(typeof stopTodo==='function')stopTodo(); if(typeof stopDeskBoard==='function')stopDeskBoard(); if(typeof stopTodayBoard==='function')stopTodayBoard(); }
   };
   window.renderAppShell = function () {
     if(currentAccessMode!=='staff' && typeof stopTodo==='function')stopTodo();
@@ -81,17 +94,26 @@
     var nav = document.getElementById('app-nav');
     var items = roleNav();
     if (nav) {
+      var here = SAME_PLACE[currentSection] || currentSection, focused = nav.contains(document.activeElement) ? document.activeElement.getAttribute('data-nav') : '';
       nav.innerHTML = '';
-      items.forEach(function(item){
-        var button = document.createElement('button');
+      var add = function(item, box, child){
+        var kids = item.items || [], own = !kids.length || item.id === 'today', on = own && item.id === here, inside = kids.some(function(k){ return k.id === here; });
+        var button = document.createElement('button'), count = item.count && navCounts[item.count];
         button.type = 'button';
-        button.className = 'app-nav-item' + (item.id === currentSection ? ' active' : '');
-        button.setAttribute('data-section', item.id);
-        button.setAttribute('aria-current', item.id === currentSection ? 'page' : 'false');
-        button.innerHTML = svg(item.icon,'app-nav-icon') + '<span>'+safe(item.label)+'</span>';
+        button.className = 'app-nav-item' + (child ? ' app-nav-child' : '') + (on ? ' active' : '') + (inside ? ' app-nav-open' : '') + (item.last ? ' app-nav-last' : '');
+        button.setAttribute('data-nav', item.id);
+        if (own) { button.setAttribute('data-section', item.id); button.setAttribute('aria-current', on ? 'page' : 'false'); }
+        button.innerHTML = (child ? '' : svg(item.icon,'app-nav-icon')) + '<span class="app-nav-label">'+safe(item.label)+(SHOW_OLD_NAMES && item.was ? '<small>'+safe(item.was)+'</small>' : '')+'</span>'+(count ? '<span class="app-nav-count" aria-label="'+Number(count)+' waiting">'+Number(count)+'</span>' : '');
         button.addEventListener('click', function(){ closeAppDrawer(); item.action(); });
-        nav.appendChild(button);
-      });
+        box.appendChild(button);
+        if (!kids.length) return;
+        var list = document.createElement('div');
+        list.className = 'app-nav-group' + (on || inside ? ' open' : ''); list.setAttribute('role','group'); list.setAttribute('aria-label', item.label);
+        kids.forEach(function(k){ add(k, list, true); });
+        box.appendChild(list);
+      };
+      items.forEach(function(item){ add(item, nav, false); });
+      if (focused) { var again = nav.querySelector('[data-nav="'+focused+'"]'); if (again) again.focus({preventScroll:true}); }
     }
     var email = currentUser && currentUser.email || (currentAccessMode === 'guest' ? 'Interview guest' : 'Wocult guest');
     var emailEl = document.getElementById('app-profile-email');
@@ -175,7 +197,7 @@
       ['Manual long-view story','Prepare THA Posts fields from a completed story.','file',function(){showManualLongView();}],
       ['Automated News Briefs','Review automated drafts, decisions and submissions.','tracker',function(){showAutomatedNewsBriefs();}]
     ]},
-    interviews:{title:'Curate interviews',sub:'Prepare interviews and review guest responses.',cards:[
+    interviews:{title:'Interviews',sub:'Prepare interviews and review guest responses.',cards:[
       ['Prepare and send questions','Create interview questions from a topic brief.','interview',function(){showPrepareInterview();}],
       ['Guest interview submissions','Review guest responses and final Q&A submissions.','file',function(){showInterviewSubmissions();}]
     ]},
@@ -183,7 +205,7 @@
       ['Podcast Prep Room','Create sessions, review responses and share feedback.','podcast',function(){showPodcastPrepDashboard();}],
       ['New Podcast Prep','Create a private question-by-question preparation session.','file',function(){showPodcastPrepCreate();}]
     ]},
-    community:{title:'Manage community',sub:'Review Guest Writer access and submitted stories.',cards:[
+    community:{title:'Guest writers',sub:'Review Guest Writer access and submitted stories.',cards:[
       ['Guest writer profiles','Review profiles and approve writing access.','community',function(){showGuestWriterApplications();}],
       ['Guest writer stories','Review submitted drafts and update editorial status.','draft',function(){showStaffGuestWriterStories();}]
     ]},
@@ -195,7 +217,7 @@
       ['UNSENT','Review, edit and delete unsent messages.','web',function(){showUnsentAdmin();}],
       ['Blog Comments','Review, edit and delete blog comments.','interview',function(){showBlogCommentsAdmin();}]
     ]},
-    admin:{title:'Admin',sub:'Manage authorized Wocult Intelligence settings.',cards:[
+    admin:{title:'Settings',sub:'Manage authorized Wocult Intelligence settings.',cards:[
       ['User access','Manage who can access Wocult Intelligence.','admin',function(){showUserAccess();}],
       ['Canva settings','Manage social creative templates.','admin',function(){showAdminDashboard();}]
     ]}
@@ -226,21 +248,26 @@
     homeActions=[];
     root.innerHTML='<div class="app-overview"><header class="app-page-header"><div><h1>Home</h1><p>Your editorial work and upcoming schedule.</p></div></header><div class="app-dashboard-grid"><section class="app-dashboard-panel attention">'+panelHeading('Needs attention','empty','attention')+'<div id="app-home-attention">'+emptyState('Checking current work','Loading actionable editorial items.')+'</div></section><section class="app-dashboard-panel">'+panelHeading('Upcoming','calendar','upcoming')+'<div id="app-home-upcoming">'+emptyState('Checking the calendar','Loading upcoming Editorial Calendar items.')+'</div></section><section class="app-dashboard-panel">'+panelHeading('Recent activity','tracker','activity')+emptyState('No activity history available','A reliable cross-product activity source is not currently available.')+'</section></div></div>';
   }
-  function loadHomeData() {
-    if (!window.db || currentAccessMode !== 'staff') return;
-    var attention=document.getElementById('app-home-attention'); var upcoming=document.getElementById('app-home-upcoming');
-    Promise.all([
+  // What guests and readers have sent in. Home and Today both show it.
+  window.loadStaffAttention = function () {
+    return Promise.all([
       db.collection('podcast_sessions').orderBy('updatedAt','desc').limit(20).get().catch(function(){return null;}),
       db.collection('articles').where('sourceType','==','guest_writer').orderBy('updatedAt','desc').limit(20).get().catch(function(){return null;}),
       db.collection('unsent_submissions').limit(20).get().catch(function(){return null;})
     ]).then(function(results){
-      if(!document.getElementById('app-home-attention'))return;
       var rows=[];
-      if(results[0])results[0].forEach(function(doc){var d=doc.data()||{};if(d.status==='submitted')rows.push({time:timestampValue(d.updatedAt||d.submittedAt),html:homeRecord(d.podcastTitle||'Podcast Prep response',(d.guestName||'Guest')+' · Awaiting staff review',function(){openPodcastPrepStaffSessionFromRoute(doc.id);})});});
-      if(results[1])results[1].forEach(function(doc){var d=doc.data()||{};if(['submitted','under_review','story_under_review'].indexOf(d.status)!==-1)rows.push({time:timestampValue(d.updatedAt||d.submittedAt),html:homeRecord(d.title||d.workingTitle||'Guest Writer story',(d.writerName||'Guest writer')+' · Awaiting review',function(){showStaffGuestWriterStories();setTimeout(function(){openStaffGuestWriterStory(doc.id);},0);})});});
-      if(results[2])results[2].forEach(function(doc){var d=doc.data()||{};rows.push({time:timestampValue(d.updatedAt||d.createdAt),html:homeRecord(d.subject||d.title||'Unsent website communication','UNSENT · Requires review',function(){showUnsentAdmin();})});});
-      rows.sort(function(a,b){return b.time-a.time;});
-      attention.innerHTML=rows.length?'<div class="app-record-list">'+rows.slice(0,8).map(function(r){return r.html;}).join('')+'</div>':emptyState('Nothing needs attention','No actionable Podcast Prep, Guest Writer or UNSENT records were found.'); bindHomeActions();
+      if(results[0])results[0].forEach(function(doc){var d=doc.data()||{};if(d.status==='submitted')rows.push({kind:'podcast',id:doc.id,time:timestampValue(d.updatedAt||d.submittedAt),title:d.podcastTitle||'Podcast Prep response',meta:(d.guestName||'Guest')+' · Awaiting staff review',action:function(){openPodcastPrepStaffSessionFromRoute(doc.id);}});});
+      if(results[1])results[1].forEach(function(doc){var d=doc.data()||{};if(['submitted','under_review','story_under_review'].indexOf(d.status)!==-1)rows.push({kind:'writer',id:doc.id,time:timestampValue(d.updatedAt||d.submittedAt),title:d.title||d.workingTitle||'Guest Writer story',meta:(d.writerName||'Guest writer')+' · Awaiting review',action:function(){showStaffGuestWriterStories();setTimeout(function(){openStaffGuestWriterStory(doc.id);},0);}});});
+      if(results[2])results[2].forEach(function(doc){var d=doc.data()||{};rows.push({kind:'unsent',id:doc.id,time:timestampValue(d.updatedAt||d.createdAt),title:d.subject||d.title||'Unsent website communication',meta:'UNSENT · Requires review',action:function(){showUnsentAdmin();}});});
+      return rows.sort(function(a,b){return b.time-a.time;});
+    });
+  };
+  function loadHomeData() {
+    if (!window.db || currentAccessMode !== 'staff') return;
+    var attention=document.getElementById('app-home-attention'); var upcoming=document.getElementById('app-home-upcoming');
+    loadStaffAttention().then(function(rows){
+      if(!document.getElementById('app-home-attention'))return;
+      attention.innerHTML=rows.length?'<div class="app-record-list">'+rows.slice(0,8).map(function(r){return homeRecord(r.title,r.meta,r.action);}).join('')+'</div>':emptyState('Nothing needs attention','No actionable Podcast Prep, Guest Writer or UNSENT records were found.'); bindHomeActions();
     }).catch(function(){if(attention)attention.innerHTML=emptyState('Could not load attention items','Open the relevant section to review current work.');});
     db.collection('editorial_calendar').get().then(function(snap){
       if(!document.getElementById('app-home-upcoming'))return; var today=new Date();today.setHours(0,0,0,0);var entries=[];
@@ -275,18 +302,18 @@
     document.addEventListener('keydown',function(event){if(event.key==='Escape')closeAppDrawer();if(event.key==='Tab'&&document.body.classList.contains('app-drawer-open')){var focusable=Array.prototype.slice.call(document.querySelectorAll('#app-sidebar button:not([disabled])'));if(!focusable.length)return;var first=focusable[0],last=focusable[focusable.length-1];if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}}});
     wrapScreenFunction('showMain','draft','Draft from trending news','Draft new stories / Draft from trending news');
     wrapScreenFunction('showUrlEntry','draft','Draft from a URL','Draft new stories / Draft from a URL');
-    wrapScreenFunction('showPrepareInterview','interviews','Prepare interview','Curate interviews / Prepare interview');
-    wrapScreenFunction('showInterviewSubmissions','interviews','Guest interview submissions','Curate interviews / Guest interview submissions');
-    wrapScreenFunction('showPodcastPrepDashboard','podcast','Podcast Prep Room','Podcast / Podcast Prep Room');
-    wrapScreenFunction('showPodcastPrepCreate','podcast','New Podcast Prep','Podcast / Podcast Prep / New session');
-    wrapScreenFunction('showGuestWriterApplications','community','Guest writer profiles','Manage community / Guest Writer Profiles');
-    wrapScreenFunction('showStaffGuestWriterStories','community','Guest writer stories','Manage community / Guest Writer Stories');
-    wrapScreenFunction('showEditorialTracker','editorial','Editorial tracker','Editorial tracker / Records');
-    wrapScreenFunction('showEditorialCalendar','editorial','Editorial Calendar','Editorial tracker / Editorial Calendar');
-    wrapScreenFunction('showUnsentAdmin','webcomm','UNSENT','Web Comm / UNSENT');
-    wrapScreenFunction('showBlogCommentsAdmin','webcomm','Blog Comments','Web Comm / Blog Comments');
-    wrapScreenFunction('showUserAccess','admin','User access','Admin / User access');
-    wrapScreenFunction('showAdminDashboard','admin','Canva Settings','Admin / Canva Settings');
+    wrapScreenFunction('showPrepareInterview','interviews','Prepare interview','People / Prepare interview');
+    wrapScreenFunction('showInterviewSubmissions','interviews','Guest interview submissions','People / Guest interview submissions');
+    wrapScreenFunction('showPodcastPrepDashboard','podcast','Podcast Prep Room','People / Podcast Prep Room');
+    wrapScreenFunction('showPodcastPrepCreate','podcast','New Podcast Prep','People / Podcast Prep / New session');
+    wrapScreenFunction('showGuestWriterApplications','community','Guest writer profiles','People / Guest Writer Profiles');
+    wrapScreenFunction('showStaffGuestWriterStories','community','Guest writer stories','People / Guest Writer Stories');
+    wrapScreenFunction('showEditorialTracker','tracker','Editorial tracker','Stories / Editorial tracker');
+    wrapScreenFunction('showEditorialCalendar','calendar','Editorial Calendar','Calendar');
+    wrapScreenFunction('showUnsentAdmin','unsent','UNSENT','Readers / UNSENT');
+    wrapScreenFunction('showBlogCommentsAdmin','comments','Blog Comments','Readers / Blog Comments');
+    wrapScreenFunction('showUserAccess','admin','User access','Settings / User access');
+    wrapScreenFunction('showAdminDashboard','admin','Canva Settings','Settings / Canva Settings');
     renderAppShell();
   };
   initializeAppUi();

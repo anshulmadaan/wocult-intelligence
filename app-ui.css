@@ -556,3 +556,14 @@ body.app-authenticated :is(.app-icon-button,.notification-bell):hover{background
 .today-bar span{display:block;height:100%;border-radius:8px;background:#FFC500}
 .today-road .today-small{font-size:var(--text-small)}
 [data-theme="dark"] .today-board .today-date{color:#c7c5bf}
+/* Grouped menu: the screens inside a group show when it is open, and always in the phone drawer. */
+.app-nav>.app-nav-item,.app-nav-group,.app-nav-child{flex:none}
+.app-nav-label{flex:1;min-width:0}
+.app-nav-label small{display:block;margin-top:2px;color:var(--app-sidebar-meta);font-size:11.5px;font-weight:400;line-height:1.35}
+.app-nav-count{flex:none;min-width:22px;box-sizing:border-box;padding:1px 7px;border-radius:999px;background:var(--app-accent);color:#1C1C1F;font-size:11.5px;font-weight:700;line-height:18px;text-align:center}
+.app-nav-group{display:none;flex-direction:column;gap:2px;margin:0 0 6px}
+.app-nav-group.open{display:flex}
+:root .app-nav-item.app-nav-child{padding-left:40px}
+:root .app-nav-item.app-nav-open{color:var(--app-sidebar-text);font-weight:600}
+:root .app-nav-item.app-nav-last{margin-top:14px;box-shadow:0 -8px 0 -7px rgba(255,255,255,.16)}
+@media(max-width:800px){.app-nav-group{display:flex}}
