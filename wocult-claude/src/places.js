@@ -2,7 +2,8 @@
 // The editors pick from these names when they publish, and the desk sets the switches.
 const CAT = { unwind: "d1bd863cfa5657aa9fe06a82a5162158", playbook: "ba16508a03075b028487814ffc169e5e" };
 const PART = { culture: "38d370f21c30a067ea3e297fa06dfd81", depth: "55a53c372c24b3cc5997a9a6be0299c3", careers: "48951731ae4b342c23215edf1b45fda6", explainers: "e014816e651ec4a92f15937faa79c49e" };
-const SHELF = { ac8180d46d8ed3f2fdbac115000ceb22: "5 minutes", "7646ba6daeb6d67686df000ae5f33dc0": "An evening", "5c61173a885a75cd0a9ec10c604c75c7": "The weekend" };
+// Every Unwind story belongs to one of these three, and each has its own page (Anshul, 29 December 2026).
+export const SHELF = { ac8180d46d8ed3f2fdbac115000ceb22: "5 minutes", "7646ba6daeb6d67686df000ae5f33dc0": "An evening", "5c61173a885a75cd0a9ec10c604c75c7": "The weekend" };
 
 // Spots that hold one story at a time. `is` finds the story there now; `off` takes it out.
 export const SPOTS = {

@@ -584,8 +584,13 @@ await test("desk: pictures follow the photo guide, and Unwind gets posters", asy
   const send = (o) => call("desk_send_draft", { id, claim: q.next.claim, collection: "posts", webflow_item_id: I, sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), pictures: made, ...o });
   assert.match((await send({ pictures: PICS })).error, /photo guide sets another kind of picture for Unwind/); assert.match((await send({ pictures: PICS.map((p) => ({ ...p, kind: "illustration" })) })).error, /Illustrations are our own/); assert.match((await send({ pictures: [...made.slice(0, 2), { ...made[2], url: made[2].url.replace(/.{9}\.jpg$/, "AAAAAAAAA.jpg") }] })).error, /not in the desk's store/);
   deskItems.get(I).fieldData.body = "<p>Body.</p><figure class=\"c\"><div>City women</div><div><span>23.8</span></div></figure>"; assert.match((await send({})).error, /Webflow hides all the words/); deskItems.get(I).fieldData.body = "<p>Body.</p><figure class=\"w-richtext-align-center w-richtext-figure-type-image\"><div><img src=\"https://x.test/a.jpg\"></div><figcaption>Photo</figcaption></figure><div role=\"figure\"><div>City women</div></div>";
+  assert.match((await send({})).error, /Choose the time section first.*An evening: 7646/s); deskItems.get(I).fieldData["unwind-time"] = "5c61173a885a75cd0a9ec10c604c75c7";
   const m = sent.length, ok = await send({}); assert.equal(ok.version, 1, JSON.stringify(ok)); await post(links(sent[m].html, `/picture/${id}/`).find((l) => /\/1\/(ash|divya)\//.test(l)) || links(sent[m].html, `/picture/${id}/`)[1]);
   assert.match(deskItems.get(I).fieldData.body, /Lead picture: Illustration by Wocult/); assert.ok(!/workers\.dev/.test(deskItems.get(I).fieldData.body));
+});
+await test("desk: every Friday Anshul, and only he, is asked to pick four for Off the clock", async () => {
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"), n = sent.length; await db.prepare("INSERT INTO meta (key, value) VALUES ('clock_now', '1')").run(); await tick(); await tick();
+  const got = sent.slice(n).filter((m) => m.subject === "Pick four for Off the clock"); assert.equal(got.length, 1); assert.equal(got[0].to, "ash@wocult.com"); assert.match(got[0].html, /one place to go.*Nothing changes on the page/s);
 });
 await test("desk: without Canva credits the desk makes its own pictures, inside the free daily allowance", async () => {
   const db = await mf.getD1Database("DESK_DB", "wocult-claude"), key = `paint_used:${new Date().toISOString().slice(0, 10)}`, prompt = "one steaming cup of tea beside one empty cup, on a plain teal background"; assert.match((await call("desk_save_picture", { url: "make square: something" })).error, /make portrait/);

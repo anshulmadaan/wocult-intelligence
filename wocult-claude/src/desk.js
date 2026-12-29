@@ -529,6 +529,16 @@ export function desk(env) {
     if (w.stories) await mail("What the desk learned this week", (who) => weekEmail({ sign }, w, b, rules, ago(1440 * 7), who, speeds));
   }
 
+  // Every Friday morning, Indian time: Anshul picks the four things for Off the clock on the Unwind page (asked for on 29 December 2026). The desk never changes them itself.
+  async function clockReminder() {
+    const t = new Date(Date.now() + 330 * 60000), day = t.toISOString().slice(0, 10), force = await meta("clock_now");
+    if (!force && (t.getUTCDay() !== 5 || t.getUTCHours() < 9 || t.getUTCHours() > 11 || (await meta("clock_week")) === day)) return;
+    const up = await wf("6b29ca5a444fe164b4738c69/items?limit=100").then((r) => (r.items || []).filter((i) => !i.isDraft && !i.isArchived).map((i) => i.fieldData).sort((a, b) => (a.order || 99) - (b.order || 99)).slice(0, 4)).catch(() => []);
+    const sent = await mail("Pick four for Off the clock", () => clockEmail(up), ["ash"]);
+    if (sent.Anshul !== "sent") return setMeta("clock_error", `${now()} ${sent.Anshul}`);
+    await setMeta("clock_week", day); if (force) await q("DELETE FROM meta WHERE key = 'clock_now'").run();
+  }
+
   // Emails written in a Claude chat and saved in the outbox: tell both editors. Value: the batch, then who is left and the tries.
   // It runs before the heavy work, is counted before it sends, and is tried again each minute, five times at most. Sending outside still needs the code.
   async function tellOutbox() {
@@ -552,6 +562,7 @@ export function desk(env) {
     if (gone) { if (gone.rows) await mail(gone.stopped ? "The 9 am emails stopped" : "The 9 am emails have gone out", (who) => plannedEmail({ sign }, gone, who)); return; }
     await tellOutbox().catch((e) => setMeta("outbox_told", `${now()} ${String(e.message).slice(0, 300)}`));
     await weekly().catch(() => {});
+    await clockReminder().catch((e) => setMeta("clock_error", `${now()} ${String(e.message).slice(0, 200)}`));
     await drawSamples(env, db).catch(() => {});
     const askNow = await meta("early_ask"); if (askNow && PEOPLE[askNow]) { await q("DELETE FROM meta WHERE key = 'early_ask'").run(); const { undecided } = await earlyList(db); if (undecided.length) await setMeta("early_asked", `${now()} ${JSON.stringify(await mail("Which of these should reach us early?", (who) => kindsEmail({ sign }, undecided, who), [askNow]))}`); }
     await checkScan().catch(() => {});
@@ -668,6 +679,7 @@ const plannedEmail = async (d, { batch, rows, stopped }, who) => {
   const sent = rows.filter((r) => r.status === "sent"), other = rows.filter((r) => r.status !== "sent"), say = { waiting: "not sent", failed: "not sent", sending: "not confirmed", unsure: "not confirmed" };
   return `<h1>${sent.length} of ${rows.length} emails went out from desk@wocult.com</h1>${stopped ? `<p><b>${escapeHtml(stopped)}</b></p>` : ""}${other.length ? `<p>Please look at these:</p><ul>${other.map((r) => `<li><b>${escapeHtml(r.firm)}</b>: ${say[r.status] || r.status}${r.error ? `. ${escapeHtml(r.error)}` : ""}</li>`).join("")}</ul>` : ""}<p>If an address no longer works, a delivery failure notice comes to desk@wocult.com.</p>${button(`${BASE}/desk/outbox/${batch}/${who}/${await d.sign("outbox", batch, who)}`, "See them all", true)}`;
 };
+const clockEmail = (up) => `<h1>Pick four for Off the clock</h1><p>It is Friday. Please pick this week's four for the Unwind page: one to read, one to listen to, one to try and one place to go.</p>${up.length ? `<h2>On the page now</h2><ul>${up.map((f) => `<li>${f.type ? `<b>${escapeHtml(f.type)}:</b> ` : ""}${escapeHtml(f.name || "")}</li>`).join("")}</ul>` : ""}<p>Send your four in the Claude chat, and we will write the lines, make the pictures and put them up. If you want to keep any of these for another week, say which.</p>${button("https://www.wocult.com/sections/unwind", "Open the Unwind page", true)}<p class="m">Nothing changes on the page until you choose.</p>`;
 const weekEmail = async (d, w, b, rules, from, who, [g, old] = []) => {
   const fresh = rules.filter((r) => r.status === "yes" && r.answered_at > from), waiting = rules.filter((r) => r.status === "asked").length, many = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
   return `<h1>What the desk learned this week</h1><p><b>${many(w.stories, "story").replace("storys", "stories")} went live, with ${many(w.changes, "change")} after the first draft: ${w.each} a story.</b> ${b.stories ? `The week before it was ${b.each} a story.` : "There is no earlier week to compare it with yet."} ${w.untouched} went live with no changes.</p>${w.most.length ? `<h2>Most changes</h2><ul>${w.most.map((s) => `<li>${escapeHtml(s.title)}: ${s.n}</li>`).join("")}</ul>` : ""}<h2>Are we getting faster?</h2>${g?.stories ? `<p><b>News reached you ${g.typical} hours after the second newsroom, as a middle figure over ${g.stories} stories.</b> ${old?.stories ? `The week before it was ${old.typical} hours.` : "There is no earlier week to compare it with yet."} ${g.late} ${g.late === 1 ? "story was" : "stories were"} three hours late or more${g.again ? `, and ${g.again} of those ${g.again === 1 ? "was a kind" : "were kinds"} the desk already watched for` : ""}.</p>` : "<p>No news this week that other newsrooms were also chasing.</p>"}<h2>New rules</h2>${fresh.length ? `<ul>${fresh.map((r) => `<li>${escapeHtml(r.text)}</li>`).join("")}</ul>` : "<p>None this week.</p>"}${waiting ? `<p>${many(waiting, "suggested rule")} still ${waiting === 1 ? "waits" : "wait"} for your answer.</p>` : ""}${button(await rulesLink(d, who), "See all rules", true)}`;

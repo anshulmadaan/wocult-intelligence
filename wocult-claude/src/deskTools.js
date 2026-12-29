@@ -11,6 +11,7 @@ import { EVERY, lessons, suggestRule } from "./learn.js";
 import { emailEditors } from "./editorMail.js";
 import { reportsNews, untold } from "./original.js";
 import { putOnShelf } from "./shelf.js";
+import { SHELF } from "./places.js";
 import { SOURCE_SCHEMA, checkSource, readNow, indiaLines, searchMedia, feedItem, blockedInNews, workHeadlines } from "./sources.js";
 import { PAGE_NAMES } from "./tags.js";
 import { saveDraft } from "./buffer.js";
@@ -245,6 +246,8 @@ export function deskTools(env, read, write) {
     need(stripHtml(f.body), "The Webflow draft has no body.");
     // Webflow hides every word in a div inside a figure, so a chart built that way goes live with bars and no labels (29 December 2026).
     need(!/<figure(?:(?!<\/figure>)[\s\S])*?<div[^>]*>[^<]*(?:<(?!img)(?!\/figure)[^>]*>[^<]*)*[^<\s]/i.test(String(f.body).replace(/<figure[^>]*w-richtext-figure[\s\S]*?<\/figure>/gi, "")), "A chart in the body is built with a figure tag, and Webflow hides all the words inside it. Use <div role=\"figure\"> in place of figure, and a p in place of figcaption.");
+    // Every Unwind story goes in one of the three time sections (Anshul, 29 December 2026).
+    need(s.section !== "Unwind" || a.collection !== "posts" || SHELF[f["unwind-time"]], `Choose the time section first: set unwind-time in the Webflow draft. It is about when the reader would do it, not how long the story takes to read. ${Object.entries(SHELF).map(([k, v]) => `${v}: ${k}`).join(". ")}. The weekend is for anything about spending weekends, holidays or trips. An evening is for after work: cook, watch, read, listen. 5 minutes is for small fixes and habits in a working day.`);
     need(a.headlines[0].trim() === String(f.name).trim(), "The first headline must be exactly the title saved in the Webflow draft.");
     need(new Set(a.headlines.map((x) => x.trim().toLowerCase())).size === 3, "The three headlines must be different."); need(!/[\u2014"]/.test(a.headlines.join(" ")), "Headlines must not have em dashes or straight double quotes.");
     need(f[a.collection === "news" ? "news-image" : "post-image"]?.url, "The Webflow draft has no picture. Add one before sending.");
