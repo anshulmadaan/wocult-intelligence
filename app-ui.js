@@ -1,13 +1,14 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '15.49';
+  var APP_VERSION = '15.50';
   var THEME_KEY = 'wocult_ui_theme';
-  var currentSection = 'home';
+  var currentSection = 'today';
   var lastDrawerFocus = null;
   var homeActions = [];
 
   var icons = {
+    today:'<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/>',
     home:'<path d="M3 11 12 3l9 8v9a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/>',
     todo:'<rect x="3" y="3" width="18" height="18" rx="4"/><path d="m7 12 3.5 3.5L17 9"/>',
     desk:'<path d="M4 4h16v12H4zM4 9h16M9 9v7M8 20h8M12 16v4"/>',
@@ -36,6 +37,7 @@
   function navItem(id, label, icon, action) { return {id:id,label:label,icon:icon,action:action}; }
   function staffNav() {
     var items = [
+      navItem('today','Today','today',function(){ showAppSection('today'); }),
       navItem('home','Home','home',function(){ showAppSection('home'); }),
       navItem('desk','Desk','desk',function(){ showAppSection('desk'); }),
       navItem('ideas','Idea board','ideas',function(){ showAppSection('ideas'); }),
@@ -63,11 +65,12 @@
     document.body.classList.toggle('app-authenticated', !!visible);
     var sidebar = document.getElementById('app-sidebar');
     if (sidebar) sidebar.setAttribute('aria-hidden', visible ? 'false' : 'true');
-    if (!visible) { closeAppDrawer(); if(typeof stopIdeaBoard==='function')stopIdeaBoard(); if(typeof stopTodo==='function')stopTodo(); if(typeof stopDeskBoard==='function')stopDeskBoard(); }
+    if (!visible) { closeAppDrawer(); if(typeof stopIdeaBoard==='function')stopIdeaBoard(); if(typeof stopTodo==='function')stopTodo(); if(typeof stopDeskBoard==='function')stopDeskBoard(); if(typeof stopTodayBoard==='function')stopTodayBoard(); }
   };
   window.renderAppShell = function () {
     if(currentAccessMode!=='staff' && typeof stopTodo==='function')stopTodo();
     if(currentAccessMode!=='staff' && typeof stopDeskBoard==='function')stopDeskBoard();
+    if(currentAccessMode!=='staff' && typeof stopTodayBoard==='function')stopTodayBoard();
     if(currentAccessMode!=='staff' && typeof stopIdeaBoard==='function')stopIdeaBoard();
     var visible = shellEligible();
     setAuthenticatedShellVisible(visible);
@@ -250,8 +253,11 @@
     if (currentAccessMode !== 'staff' || (typeof isStaffUser === 'function' && !isStaffUser(currentUser))) { renderAppShell(); return; }
     if (section === 'admin' && (typeof isAdminUser !== 'function' || !isAdminUser(currentUser))) { if(typeof guardAdminScreen==='function')guardAdminScreen(); return; }
     if (!options || !options.skipHide) { if(typeof hideStaffLandingPanels==='function')hideStaffLandingPanels(); document.getElementById('landing').style.display='block'; document.getElementById('landing-cards').style.display='flex'; document.getElementById('main').style.display='none'; document.getElementById('workflow').style.display='none'; }
-    if(typeof stopIdeaBoard==='function')stopIdeaBoard(); if(typeof stopTodo==='function')stopTodo(); if(typeof stopDeskBoard==='function')stopDeskBoard();
+    if(typeof stopIdeaBoard==='function')stopIdeaBoard(); if(typeof stopTodo==='function')stopTodo(); if(typeof stopDeskBoard==='function')stopDeskBoard(); if(typeof stopTodayBoard==='function')stopTodayBoard();
+    // Without its own file, Today falls back to Home.
+    if(section==='today' && typeof mountTodayBoard!=='function')section='home';
     setSection(section, section==='home'?'Home':null);
+    if(section==='today'){mountTodayBoard(overviewRoot());return;}
     if(section==='desk'){mountDeskBoard(overviewRoot());return;}
     if(section==='todo'){mountTodo(overviewRoot());return;}
     if(section==='ideas'){mountIdeaBoard(overviewRoot());return;}

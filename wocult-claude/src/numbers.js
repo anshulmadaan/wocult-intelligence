@@ -1,6 +1,7 @@
 // Reads Wocult's own results, once a day: website visits, Google searches, and what LinkedIn and Instagram posts did (Anshul, 29 December 2026).
 // It only reads. Each part is kept separately, so one that fails never hides the others. Put anything in meta as numbers_now to read at once.
 import { googleToken } from "./firestore.js";
+import { topStory } from "./today.js";
 import { bufferReady, wocultPage, postResults } from "./buffer.js";
 
 const SCOPES = "https://www.googleapis.com/auth/analytics.readonly https://www.googleapis.com/auth/webmasters.readonly";
@@ -21,7 +22,7 @@ export async function visits(env) {
   const [totals, pages, from] = [await report(env, { dateRanges, metrics: m("activeUsers", "sessions", "screenPageViews") }), await report(env, top("pagePath", 15)), await report(env, top("sessionDefaultChannelGroup", 8))];
   const row = (k) => { const n = totals.find((t) => t.name.includes(k))?.n || [0, 0, 0]; return { people: n[0], visits: n[1], views: n[2] }; };
   const list = (rows) => rows.map((r) => ({ name: r.name[0], views: r.n[0], people: r.n[1] }));
-  return { week: row("week"), before: row("before"), pages: list(pages), from: list(from) };
+  return { week: row("week"), before: row("before"), top: await topStory(env, list(pages)).catch(() => null), pages: list(pages), from: list(from) };
 }
 
 export async function searches(env, now = Date.now()) {

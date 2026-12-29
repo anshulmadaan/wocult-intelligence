@@ -26,7 +26,7 @@ export const SECTIONS = ["News brief", "Affairs (Long View)", "Signals", "Workli
 export const BASE = "https://wocult-claude.anmadaan.workers.dev";
 const MAX_WRONG = 5;
 // The hours the scheduled scan starts, at 40 minutes past, Indian time. Change them here when the task changes.
-const SCANS = [3, 7, 9, 11, 13, 15, 17, 19, 21, 23];
+export const SCANS = [3, 7, 9, 11, 13, 15, 17, 19, 21, 23];
 const now = () => new Date().toISOString();
 const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const whoIs = (email) => Object.keys(PEOPLE).find((k) => PEOPLE[k].email === email);

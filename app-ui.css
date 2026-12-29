@@ -529,3 +529,30 @@ body.app-authenticated :is(.app-icon-button,.notification-bell):hover{background
 .guide-picture img[data-shape="post"]{aspect-ratio:4/5}.guide-picture figcaption{margin-top:8px;font-size:var(--text-small);line-height:1.5;color:var(--app-muted)}.guide-picture strong{display:block;color:var(--app-text)}
 @media(max-width:760px){.flow-lanes{grid-template-columns:1fr}.flow-ask{display:flex;flex-direction:column}.flow-ask .flow-question{width:100%}.flow-out{order:3;width:100%;margin-top:10px}.flow-out::before{display:none}.flow-ask>.flow-on{margin-top:8px}.guide-body{padding-left:16px;padding-right:16px}}
 @media(max-width:600px){.desk-row{padding:14px 16px;gap:12px;flex-direction:column;align-items:stretch}.desk-part>header,.desk-part>summary,.desk-empty{padding-left:16px;padding-right:16px}}
+/* Today: the first screen, with what needs an editor and the road to June. */
+@font-face{font-family:Wocult Gloock;src:url('assets/fonts/gloock-400.woff2') format('woff2');font-weight:400;font-display:swap}
+.today-board .today-date{margin:0;color:var(--app-muted)}
+.today-board .today-title{margin:6px 0 26px;font:400 clamp(32px,4.6vw,50px)/1.1 "Wocult Gloock",Georgia,serif;word-spacing:.06em;letter-spacing:0;color:var(--app-text)}
+.today-one{display:flex;flex-wrap:wrap;gap:20px;align-items:center;margin-bottom:24px;padding:clamp(20px,3vw,30px);border-radius:var(--app-radius-lg);background:#FFC500;color:#1C1C1F}
+.today-one>div{flex:1 1 340px;min-width:0}
+.today-one h2{margin:0;font-size:14px;font-weight:600;color:inherit}
+.today-one p{margin:0 0 4px;color:inherit;line-height:1.5}
+.today-one .today-one-title{margin:8px 0;font:400 clamp(22px,2.8vw,29px)/1.2 "Wocult Gloock",Georgia,serif;word-spacing:.06em}
+:root body.app-authenticated .today-one a{color:#1C1C1F;font-weight:600;text-underline-offset:3px}
+:root body.app-authenticated .desk-board .today-one .btn{min-height:48px;border-color:#1C1C1F;background:#1C1C1F;color:#fff}
+:root body.app-authenticated .desk-board .today-one .btn:hover{background:#3a3a3f}
+.today-one :is(a,.btn):focus-visible{outline:3px solid #1C1C1F;outline-offset:3px}
+.today-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px;align-items:start}
+:root body.app-authenticated .today-board .today-link{display:inline;width:auto;min-width:0;min-height:0;margin:0;padding:0;border:0;background:none;color:var(--app-text);font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.today-link:focus-visible{outline:2px solid var(--app-focus);outline-offset:3px}
+.today-done li{padding:14px 20px;border-top:1px solid var(--app-border);color:var(--app-text);line-height:1.5}
+.today-road{margin-bottom:22px;padding:clamp(20px,3vw,30px);border-radius:var(--app-radius-lg);background:#182129;color:#fff}
+.today-road h2{margin:0;font:400 28px/1.2 "Wocult Gloock",Georgia,serif;word-spacing:.06em;color:#fff}
+.today-road p{margin:4px 0 0;color:#CBD2DA;line-height:1.5}
+.today-road ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:26px 30px;margin:22px 0;padding:0;list-style:none}
+.today-road li{display:flex;flex-direction:column}
+.today-goal-now{margin-top:auto;font:400 38px/1.25 "Wocult Gloock",Georgia,serif}
+.today-bar{height:8px;margin:6px 0;border-radius:8px;background:rgba(255,255,255,.17);overflow:hidden}
+.today-bar span{display:block;height:100%;border-radius:8px;background:#FFC500}
+.today-road .today-small{font-size:var(--text-small)}
+[data-theme="dark"] .today-board .today-date{color:#c7c5bf}

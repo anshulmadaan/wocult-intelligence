@@ -1,7 +1,8 @@
 // The Desk screen in Wocult Intelligence (Anshul, 27 December 2026): where every desk story stands.
 // It shows stories, opens their windows, and can drop a draft or bring it back. Publishing still needs the 6-digit code on the draft page.
 import { firestore } from "./firestore.js";
-import { PEOPLE, BASE, desk, windowLink } from "./desk.js";
+import { PEOPLE, BASE, SCANS, desk, windowLink } from "./desk.js";
+import { todayData, askFollowUp } from "./today.js";
 import { GUIDES, guide } from "./guide.js";
 
 const APP = "https://intelligence.wocult.com";
@@ -73,12 +74,16 @@ export async function board(request, env) {
     const page = new URL(request.url).searchParams.get("guide");
     if (request.method === "GET" && page) return GUIDES.includes(page) ? say(await guide(env.DESK_DB, page)) : say({ error: "There is no such page." }, 404);
     const who = Object.hasOwn(SIGN_INS, email) ? SIGN_INS[email] : null;
+    // Today adds the week's numbers to the same stories.
+    const wide = async () => ({ ...(await boardData(env, who)), today: await todayData(desk(env), SCANS) });
     if (request.method === "POST") {
       if (!who) return say({ error: "Only Anshul and Divya can do this." }, 403);
-      const form = await request.formData().catch(() => null), [id, version] = ["id", "version"].map((k) => Number(form?.get(k))), act = { drop: "drop", back: "bringBack" }[form?.get("action")];
+      const form = await request.formData().catch(() => null);
+      if (form?.get("action") === "followup") { const ok = await askFollowUp(desk(env), who, String(form.get("path") || "")); return say({ ...(!ok && { error: "A follow-up to this story has already been asked for." }), ...(await wide()) }, ok ? 200 : 409); }
+      const [id, version] = ["id", "version"].map((k) => Number(form?.get(k))), act = { drop: "drop", back: "bringBack" }[form?.get("action")];
       if (!act || !Number.isInteger(id) || !Number.isInteger(version)) return say({ error: "That did not work." }, 400);
       if (!(await desk(env)[act](id, version, who))) return say({ error: "This story has moved on, so nothing was changed.", ...(await boardData(env, who)) }, 409);
     }
-    return say(await boardData(env, who));
+    return say(await (new URL(request.url).searchParams.get("view") === "today" ? wide() : boardData(env, who)));
   } catch (e) { console.error("board", e?.message); return say({ error: "The desk could not be read." }, 500); }
 }
