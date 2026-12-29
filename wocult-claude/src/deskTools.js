@@ -243,6 +243,8 @@ export function deskTools(env, read, write) {
     const item = await d.wf(`${d.collectionId(a.collection)}/items/${a.webflow_item_id}`), f = item.fieldData || {};
     need(item.isDraft === true && !item.lastPublished, "That Webflow item is live or not a draft. The desk only handles new drafts.");
     need(stripHtml(f.body), "The Webflow draft has no body.");
+    // Webflow hides every word in a div inside a figure, so a chart built that way goes live with bars and no labels (29 December 2026).
+    need(!/<figure(?:(?!<\/figure>)[\s\S])*?<div[^>]*>[^<]*(?:<(?!img)(?!\/figure)[^>]*>[^<]*)*[^<\s]/i.test(String(f.body).replace(/<figure[^>]*w-richtext-figure[\s\S]*?<\/figure>/gi, "")), "A chart in the body is built with a figure tag, and Webflow hides all the words inside it. Use <div role=\"figure\"> in place of figure, and a p in place of figcaption.");
     need(a.headlines[0].trim() === String(f.name).trim(), "The first headline must be exactly the title saved in the Webflow draft.");
     need(new Set(a.headlines.map((x) => x.trim().toLowerCase())).size === 3, "The three headlines must be different."); need(!/[\u2014"]/.test(a.headlines.join(" ")), "Headlines must not have em dashes or straight double quotes.");
     need(f[a.collection === "news" ? "news-image" : "post-image"]?.url, "The Webflow draft has no picture. Add one before sending.");
