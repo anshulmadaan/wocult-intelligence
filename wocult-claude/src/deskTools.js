@@ -40,10 +40,10 @@ const FORWARD = line(12, 140).describe("The exact words that person would type o
 const beg = (v) => /(?<!(?:\bnot|\bnever|n['’]t) )\b(share|forward|send) this( reel| post| video)? (with|to) (a|your|someone|every)|\btag (a|your) (friend|colleague)/i.test(v);
 const artwork = {
   title: line(8, 80).optional().describe("photo and carousel: the headline on the picture. Say plainly what the news is"),
-  look: z.enum(["panel", "full"]).optional().describe("photo and carousel, except Unwind: panel puts the picture above a black panel with the words. full fills the post with the picture and sets the headline on it"),
+  look: z.enum(["panel", "full", "drawn"]).optional().describe("photo and carousel, except Unwind: drawn puts a hand-drawn illustration under the words on a light page. panel puts the picture above a black panel with the words. full fills the post with the picture and sets the headline on it"),
   kicker: line(3, 34).optional().describe("photo and carousel: the small line above the headline, two to five words, dry and clever. Plain when the news is serious"),
   teaser: line(8, 38).optional().describe("photo and carousel: one short line in italics. Only if it adds something. No arrow, the desk draws it"),
-  picture: z.enum(["photo", "idea"]).optional().describe("photo: a real, licensed photograph. idea: an idea picture we made with Canva and saved with desk_save_picture"),
+  picture: z.enum(["photo", "idea", "drawing"]).optional().describe("drawing: a hand-drawn illustration, only with look drawn. photo: a real, licensed photograph. idea: an idea picture we made with Canva and saved with desk_save_picture"),
   idea: line(15, 160).optional().describe("Needed for an idea picture: what the picture says, in one plain sentence. The editors see it"),
   lettering: z.enum(["light", "dark"]).optional().describe("look full only: light words for a dark picture, dark words for a pale one"),
   accent: z.enum(Object.keys(ACCENTS)).optional().describe("The colour of the kicker, picked to suit the picture. blue and red are only for dark lettering"),
@@ -54,7 +54,7 @@ const artwork = {
   line: line(10, 130).optional().describe("number: finishes the sentence the number starts"),
   note: z.string().max(160).optional().describe("number: one more fact, such as a date"),
   source: line(5, 100).optional().describe("number and carousel: for example Source: Income Tax Department. On a photo post it is optional: give it when the headline carries a figure or an estimate"),
-  slides: z.array(z.object({ title: line(5, 60), paragraphs: z.array(line(10, 170)).max(2).optional(), rows: z.array(z.object({ label: line(2, 60), value: z.string().max(12).optional() }).strict()).max(4).optional().describe("A short list. Add a value to show it in large type on the right"), highlight: z.string().max(100).optional().describe("One line in the coloured box") }).strict()).min(3).max(7).optional().describe("carousel: the slides after the cover, which is made from title and photo")
+  slides: z.array(z.object({ title: line(5, 60), paragraphs: z.array(line(10, 170)).max(2).optional(), rows: z.array(z.object({ label: line(2, 60), value: z.string().max(12).optional() }).strict()).max(4).optional().describe("A short list. Add a value to show it in large type on the right"), highlight: z.string().max(100).optional().describe("One line in the coloured box"), drawing_url: z.string().max(1500).optional().describe("look drawn only: the address of this slide's own drawing") }).strict()).min(3).max(7).optional().describe("carousel: the slides after the cover, which is made from title and photo")
 };
 
 const HOW_LATE = "We told the editors about these stories hours after other newsrooms had them. Anshul wants each delay fixed for that kind of news, so that it does not happen again (method, step 12). For each one: think what KIND of news it was, not this one story. Find where that kind of news begins, such as an exchange filing, a regulator, a company newsroom or a research firm, and if we do not watch that place, add it with desk_save_source. Then give the fix in desk_scan_done under delay_fixes. The desk tests your words against three days of real headlines and says so if they miss the late story or catch too much.";
@@ -281,7 +281,7 @@ export function deskTools(env, read, write) {
     }
     if (insta) for (const [n, p] of a.posts.entries()) { need(p.sent_by && p.forward_text, `Post ${n + 1} needs sent_by and forward_text: who would forward it to whom, and the words they would type. If you cannot name them, choose another idea.`); need(!beg(p.text), `Post ${n + 1} asks people to share it. Make it worth sharing instead.`); }
     checkSocialPictures(label(s.section), a.posts, !j.version);
-    for (const u of new Set(a.posts.filter((p) => p.format !== "number").map((p) => p.photo_url))) await d.checkPicture({ url: u }, "posts");
+    for (const u of new Set(a.posts.filter((p) => p.format !== "number").flatMap((p) => [p.photo_url, ...(p.slides || []).map((x) => x.drawing_url).filter(Boolean)]))) await d.checkPicture({ url: u }, "posts");
     const date = storyDate(s), posts = [];
     for (const p of a.posts) posts.push({ angle: p.angle, recommended: p.recommended, headline: p.headline, text: p.text, alt: p.alt, format: p.format, slides: (p.slides?.length || 0) + 1, given: p, ...(insta ? {} : { who_to_tag: a.who_to_tag || [], no_one_to_tag: a.no_one_to_tag, divya_share: a.divya_share }), ...(await makeArt(env, s.section, date, p, network)) });
     if (a.preview) return { sent: false, look_at: posts.map((p, n) => ({ post: n + 1, picture: artUrl(p.preview || p.file) })), next: "Open and look at each picture. When every picture is right, call this tool again with preview set to false." };

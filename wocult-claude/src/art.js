@@ -30,7 +30,7 @@ h1{font:var(--w) calc(80px*var(--k))/1.22 M;letter-spacing:-.01em;text-wrap:bala
 .panel{display:flex;flex-direction:column;background:#0f0f10;color:#fff}.panel .pic{position:relative;flex:1;min-height:0}.panel .t{--h:54px;padding-top:44px;max-height:430px}.panel .foot{padding-top:34px;padding-bottom:58px}
 .full .t{--h:68px;padding-top:88px;max-height:560px}.full .foot{position:absolute;left:0;right:0;bottom:64px}.full .shade{position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.78),rgba(0,0,0,.5) 30%,rgba(0,0,0,0) 52%,rgba(0,0,0,0) 74%,rgba(0,0,0,.7))}
 .unwind{background:#f8e8cd;color:#15161a}.unwind .t{--h:80px;padding:88px 76px 0;max-height:500px}.unwind .t h1{line-height:1.2;letter-spacing:-.02em}.unwind .tease{font-size:40px;margin-top:22px}.unwind .pic{position:absolute;left:0;right:0;bottom:150px;height:690px}.unwind .foot{position:absolute;left:0;right:0;bottom:52px;padding:0 76px;align-items:center}.unwind .fine{opacity:1;margin:0}.unwind .foot .mark svg{width:54px;height:54px}.unwind .foot .mark img{width:182px}
-.mark{position:absolute;right:76px;bottom:52px;display:flex;align-items:center;gap:16px}.mark svg{width:62px;height:62px}.mark img{width:210px;display:block}.c{position:absolute;left:76px;bottom:62px;width:600px;font:500 25px/1.35 D}.sp{position:absolute;inset:0;background:url(${uri("image/png", speck)}) 0 0/540px}
+.drawn{background:#fcfaf6;color:#15161a}.drawn .draw{position:absolute;left:0;bottom:128px;width:1080px;height:720px;object-fit:cover;filter:brightness(1.03);mix-blend-mode:multiply}.drawn .t{--h:76px;padding-top:84px;max-height:500px}.drawn .t h1{line-height:1.17}.drawn .t p.say{font:500 calc(40px*var(--k))/1.42 D;margin-top:calc(22px*var(--k));text-wrap:pretty}.drawn .t .kick{color:#14275c}.drawn .n{float:right;font:500 28px/1.6 D;opacity:.6}.drawn .tease{margin-top:18px;font-size:36px}.drawn .fine{position:absolute;left:76px;bottom:62px;margin:0;max-width:640px}.drawn .mark{color:#111}.mark{position:absolute;right:76px;bottom:52px;display:flex;align-items:center;gap:16px}.mark svg{width:62px;height:62px}.mark img{width:210px;display:block}.c{position:absolute;left:76px;bottom:62px;width:600px;font:500 25px/1.35 D}.sp{position:absolute;inset:0;background:url(${uri("image/png", speck)}) 0 0/540px}
 .rows{margin-top:calc(8px*var(--k));border-bottom:4px solid currentColor}.row{display:flex;justify-content:space-between;align-items:center;gap:40px;padding:calc(34px*var(--k)) 0;border-top:4px solid currentColor;font:500 calc(48px*var(--k))/1.3 D}.row b{font:var(--w) calc(74px*var(--k))/1.1 M;text-align:right;white-space:nowrap}.row.one{font-weight:700}p+.rows{margin-top:calc(44px*var(--k))}
 .box{border-radius:18px;padding:40px 44px;font:700 calc(48px*var(--k))/1.34 D;margin:auto 0 24px}.pad{height:44px;flex:none}
 body.sheet{width:1668px;display:grid;grid-template-columns:repeat(3,540px);gap:24px;background:#FAF7F2}body.sheet .s{zoom:.5}`;
@@ -50,8 +50,11 @@ export const ACCENTS = { gold: "#e0a526", coral: "#ff6a55", peach: "#f0c9b4", mi
 export const DARK_ACCENTS = ["blue", "red"];
 const ARROW = `<svg viewBox="0 0 30 20"><path d="M1 10h26M19 2l8 8-8 8" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>`;
 const mark = (light) => `<div class="mark">${logo(light)}<img alt="" src="${uri("image/png", light ? markLight : markDark)}"></div>`;
+// The hand-drawn look (Anshul, 29 December 2026): words at the top of a light page, a drawing below them.
+const drawn = (section, o) => `<section class="s drawn"><div class="t">${o.count ? `<span class="n">${o.count}</span>` : ""}<p class="kick">${t(o.kicker || label(section))}</p><h1>${t(o.title)}</h1>${(o.paragraphs || []).map((p) => `<p class="say">${t(p)}</p>`).join("")}${o.teaser ? `<p class="tease"><span>${t(o.teaser)}</span>${ARROW}</p>` : ""}</div>${o.url ? `<img class="draw" alt="" src="${escapeHtml(o.url)}">` : ""}${o.fine ? `<p class="fine">${t(o.fine)}</p>` : ""}${mark(false)}</section>`;
 // The cover of every post with a picture.
 function cover(section, o) {
+  if (o.look === "drawn") return drawn(section, { ...o, url: o.photo_url, fine: o.photo_credit });
   const look = label(section) === "Unwind" ? "unwind" : o.look || "panel", light = look === "panel" || (look === "full" && o.lettering !== "dark"), unwind = look === "unwind";
   const pic = `<img class="art" alt="" src="${escapeHtml(o.photo_url)}" style="object-position:${o.photo_focus?.x ?? 50}% ${o.photo_focus?.y ?? 50}%">`;
   // Our own idea pictures carry no credit on the artwork, but every photographer is named.
@@ -63,12 +66,14 @@ function cover(section, o) {
   return unwind ? `<section class="s u unwind">${words}<div class="pic">${pic}</div>${foot}</section>` : `<section class="s panel"><div class="pic">${pic}</div>${words}${foot}</section>`;
 }
 
+const inner = (section, i, x, tone) => `<h1 class="gap">${t(x.title)}</h1>${(x.paragraphs || []).map((p) => `<p>${t(p)}</p>`).join("")}${x.rows?.length ? `<div class="rows">${x.rows.map((r) => `<div class="row${r.value ? "" : " one"}"><span>${t(r.label)}</span>${r.value ? `<b>${t(r.value)}</b>` : ""}</div>`).join("")}</div>` : ""}${x.highlight ? box(tone || theme(section, i + 1), x.highlight) : ""}`;
 export function slides(section, date, a) {
   if (a.format === "photo") return [cover(section, a)];
   if (a.format === "number") return [slide(section, 0, date, a.source, `<div class="big" style="color:${theme(section, 0)[2]}">${t(a.number)}</div><h1 class="line">${t(a.line)}</h1>${a.note ? `<p class="note">${t(a.note)}</p>` : ""}`)];
   // After its cover a carousel stays black with the cover's accent, so that it reads as one piece. Unwind keeps its colours.
+  if (a.look === "drawn") return [cover(section, a), ...a.slides.map((x, i) => drawn(section, { title: x.title, paragraphs: x.paragraphs, url: x.drawing_url, count: `${i + 2} of ${a.slides.length + 1}`, fine: a.source }))];
   const total = a.slides.length + 1, tone = label(section) === "Unwind" ? null : ["#0f0f10", "#ffffff", (!DARK_ACCENTS.includes(a.accent) && ACCENTS[a.accent]) || ACCENTS.gold, INK];
-  return [cover(section, a), ...a.slides.map((x, i) => slide(section, i + 1, `${i + 2} of ${total}`, a.source, `<h1 class="gap">${t(x.title)}</h1>${(x.paragraphs || []).map((p) => `<p>${t(p)}</p>`).join("")}${x.rows?.length ? `<div class="rows">${x.rows.map((r) => `<div class="row${r.value ? "" : " one"}"><span>${t(r.label)}</span>${r.value ? `<b>${t(r.value)}</b>` : ""}</div>`).join("")}</div>` : ""}${x.highlight ? box(tone || theme(section, i + 1), x.highlight) : ""}`, tone))];
+  return [cover(section, a), ...a.slides.map((x, i) => slide(section, i + 1, `${i + 2} of ${total}`, a.source, inner(section, i, x, tone), tone))];
 }
 export const artHtml = (list, sheet = false) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>${CSS}</style></head><body${sheet ? ' class="sheet"' : ""}>${list.join("")}<script>${FIT}</script></body></html>`;
 
