@@ -84,11 +84,22 @@ export function desk(env) {
     return r.ok ? "started" : `refused_${r.status}`;
   }
 
+  // Later parks an idea for the editor who pressed it (Anshul, 29 December 2026). It stays open to both, and comes back in that editor's
+  // ideas emails until one of them drafts, changes or passes it. Their own pass can still be turned into a later.
+  async function park(id, who) {
+    await q("UPDATE stories SET status = 'pitched', chosen_by = NULL, chosen_at = NULL, updated_at = ? WHERE id = ? AND status = 'passed' AND version = 0 AND chosen_by = ?", now(), id, who).run();
+    const s = await story(id); if (s.status !== "pitched") return { changed: false, story: s };
+    const r = await q("INSERT INTO meta (key, value) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM stories WHERE id = ? AND status = 'pitched') ON CONFLICT(key) DO NOTHING", `later:${id}:${who}`, now(), id).run();
+    if (r.meta.changes) await log(id, who, "chose_later");
+    return { changed: true, story: s };
+  }
+
   async function choose(id, who, action) {
+    if (action === "later") return park(id, who);
     const status = { draft: "draft_requested", work: "work_requested", pass: "passed" }[action];
     const r = await q("UPDATE stories SET status = ?, chosen_by = ?, chosen_at = ?, updated_at = ?, claimed_at = NULL, tries = 0 WHERE id = ? AND (status = 'pitched' OR (status = 'passed' AND chosen_by = ?)) AND status != ?", status, who, now(), now(), id, who, status).run();
     if (!r.meta.changes) return { changed: false, story: await story(id) };
-    await log(id, who, `chose_${action}`);
+    await log(id, who, `chose_${action}`); await q(`DELETE FROM meta WHERE key IN (${Object.keys(PEOPLE).map(() => "?").join(",")})`, ...Object.keys(PEOPLE).map((w) => `later:${id}:${w}`)).run();
     const started = action === "pass" ? "" : await wake().catch(() => "failed");
     if (action !== "pass") { await setMeta(`pick_due:${id}`, `${who}:${action}:0`); await tellOther(id).catch(() => {}); }
     return { changed: true, started, story: await story(id) };
@@ -628,7 +639,7 @@ export function readReply(raw, secret) {
   const text = String(raw || "").replace(/\r/g, "").replace(/\u00a0/g, " ").trim();
   if (!text) return { type: "empty" };
   const code = String(secret || "").trim(), first = text.split("\n").find((l) => l.trim())?.trim() || "";
-  const choice = /^draft( it)?\b/i.test(first) ? "draft" : /^work( on it)?\b/i.test(first) ? "work" : /^pass( it)?\b/i.test(first) ? "pass" : null;
+  const choice = /^draft( it)?\b/i.test(first) ? "draft" : /^work( on it)?\b/i.test(first) ? "work" : /^later\b[.!\s]*$/i.test(first) ? "later" : /^pass( it)?\b/i.test(first) ? "pass" : null;
   const lines = text.split("\n"), at = /^\d{6}$/.test(code) ? lines.findIndex((l) => new RegExp(`(^|\\D)${code}(\\D|$)`).test(l)) : -1;
   if (at >= 0) {
     // Everything up to the code must be plain approval. A signature may follow it, a change request may not.
@@ -734,6 +745,16 @@ export async function kindsEmail(d, list, who) {
 }
 // Only on alerts. A click tells the desk that the news came late, and the next scan must find out why.
 const lateButtons = async (d, id, who) => { const link = async (level) => `${BASE}/desk/late/${id}/${level}/${who}/${await d.sign("late", id, level, who)}`; return `<div style="border-top:1px solid #CFC7BA;padding:16px 0 4px"><p style="margin:0 0 8px"><b>Did this reach you late?</b></p>${button(await link("late"), LEVELS.late)}${button(await link("very"), LEVELS.very)}<p class="m" style="margin:8px 0 0">The next scan then has to find out why and fix it.</p></div>`; };
+// Ideas this editor has parked, oldest first, in every ideas email until they are answered.
+async function parkedHtml(d, who, here) {
+  const { results } = await d.q("SELECT s.id, s.title, s.section, s.source_name, s.source_url, s.story_time, m.value AS at FROM stories s JOIN meta m ON m.key = 'later:' || s.id || ':' || ? WHERE s.status = 'pitched' ORDER BY m.value", who).all(), list = results.filter((s) => !here.includes(s.id)); if (!list.length) return "";
+  let html = `<div style="border-top:3px solid #2E2E30;margin-top:26px;padding-top:16px"><h1 style="margin:0 0 6px">Later</h1><p style="margin:0 0 14px">${list.length === 1 ? "You parked this idea. It stays" : `You parked these ${list.length} ideas. They stay`} here until you decide.</p>`;
+  for (const s of list) {
+    const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
+    html += `<div style="border-top:1px solid #CFC7BA;padding:16px 0 10px"><p class="m" style="margin:0 0 4px">#${s.id} · ${escapeHtml(s.section)} · Parked ${holdTime(s.at)}</p><p style="margin:0 0 4px"><a href="${BASE}${await windowLink(d, s.id, who)}"><b>${escapeHtml(s.title)}</b></a></p><p class="m" style="margin:0 0 6px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}</div>`;
+  }
+  return `${html}</div>`;
+}
 export async function pitchEmail(d, stories, who, none = "", late = null, noOwn = "") {
   let html = `<h1>${stories.length === 1 ? "One story idea" : `${stories.length} story ideas`}</h1><p>Hi ${escapeHtml(PEOPLE[who].name)}, one click is enough. The first answer from either of you counts.</p>`;
   // Original ideas have their own section, first (Anshul, 28 December 2026).
@@ -747,8 +768,9 @@ export async function pitchEmail(d, stories, who, none = "", late = null, noOwn 
     if (split && first.length && n === first.length && (own.length || noOwn)) html += ownPart();
     if (split && n === first.length + own.length) html += part("More story ideas", "Other outlets may already have run these. Each one says who has.");
     const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
-    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.local ? " · State or city news" : ""}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${s.original ? originalHtml(s.original, await link("draft")) : coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}</div>`;
+    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.local ? " · State or city news" : ""}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${s.original ? originalHtml(s.original, await link("draft")) : coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("later"), "Later")}${button(await link("pass"), "Pass")}</div>`;
   }
+  if (late || stories.length > 1) html += await parkedHtml(d, who, stories.map((s) => s.id));
   if (late) html += await lateHtml(d, who, late);
   if (stories.length > 1) html += await sitesHtml(d, who);
   const { results: waiting } = stories.length > 1 ? await d.q("SELECT s.id, s.title, m.value FROM meta m JOIN stories s ON m.key = 'hold:' || s.id WHERE s.status != 'published' ORDER BY s.id").all() : { results: [] };
@@ -759,7 +781,7 @@ export async function pitchEmail(d, stories, who, none = "", late = null, noOwn 
 // Sent when a story could not be drafted as asked. Says so first, then why, then what they can do.
 export async function noteEmail(d, s, message, who) {
   const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
-  return `<p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · Not drafted yet</p><h1>${escapeHtml(s.title)}</h1>${richText(message)}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p style="margin:0 0 8px"><b>What would you like to do?</b></p>${button(await link("draft"), "Try the draft again", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}<p class="m" style="margin:12px 0 0">To add information, click one of the first two and use the note box.</p>${s.source_url ? `<p class="m">Source: <a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a></p>` : ""}</div>`;
+  return `<p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · Not drafted yet</p><h1>${escapeHtml(s.title)}</h1>${richText(message)}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p style="margin:0 0 8px"><b>What would you like to do?</b></p>${button(await link("draft"), "Try the draft again", true)}${button(await link("work"), "Change the idea")}${button(await link("later"), "Later")}${button(await link("pass"), "Pass")}<p class="m" style="margin:12px 0 0">To add information, click one of the first two and use the note box.</p>${s.source_url ? `<p class="m">Source: <a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a></p>` : ""}</div>`;
 }
 
 const SHOW = { news: [["standfirst", "Standfirst"], ["seo-description", "SEO description"]], posts: [["sub-title-heading", "Subtitle"], ["story-intro", "Opening paragraph"], ["seo-description", "SEO description"], ["excerpt", "Excerpt"], ["excerpt-2", "Excerpt 2"], ["40-word-intro", "Short intro"], ["four-line-intro", "Short brief"], ["takeaway", "Takeaway"], ["stat-figure", "Stat figure"], ["stat-unit", "Stat unit"], ["stat-line", "Stat line"], ["stat-source", "Stat source"], ["best-with", "Best with"], ["writer", "Writer"]] };
@@ -862,6 +884,7 @@ async function windowNote(d, env, s, who, raw) {
 // Every confirmation says what happens next, in what form and to whom.
 const next = (text) => `<p style="margin-bottom:0"><b>What happens next</b></p><p style="margin-top:4px">${text}</p><p>You can close this tab.</p>`;
 const NEXT = {
+  later: "This idea will be under Later in every ideas email you get, until you draft it, change it or pass it. The other editor can still pick it.",
   pass: "Nothing for now. We take a pass as not now, so similar news will still come to you, and this story may come back if it still matters or something changes.",
   linkedin: "Three LinkedIn posts, each with its artwork, come to you and the other editor by email, usually within 10 minutes. Open the one you like and post it with the code. After that, the page asks if you want Instagram too.",
   instagram: "The Instagram options, one image or a carousel, come to you and the other editor by email, usually within 10 minutes. Open the one you like on your phone. From there you save the pictures, add music in Instagram and share the post yourself."
@@ -895,7 +918,7 @@ export async function deskSite(request, env) {
   const d = desk(env), form = request.method === "POST" ? await request.formData().catch(() => null) : null;
   if (parts[0] === "pick" && parts.length === 5) {
     const [, id, action, who, sig] = parts;
-    if (!/^\d+$/.test(id) || !["draft", "work", "pass"].includes(action) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("pick", Number(id), action, who)))) return gone();
+    if (!/^\d+$/.test(id) || !["draft", "work", "later", "pass"].includes(action) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("pick", Number(id), action, who)))) return gone();
     const s = await d.story(Number(id)); if (!s) return gone();
     // Mail scanners open links on their own. The page saves the click itself, so a scanner that only reads the link changes nothing.
     if (!form) return page(`<h1>Saving your answer</h1><p>${escapeHtml(s.title)}</p><form method="post" id="f"><noscript><button>Save</button></noscript></form>`, 200, "document.getElementById('f').submit()");
@@ -913,6 +936,7 @@ export async function deskSite(request, env) {
     if (!r.changed) return taken(d, c, who);
     const way = action === "draft" && s.original && JSON.parse(s.original).angles[Number(new URL(request.url).searchParams.get("angle")) - 1];
     if (way) await d.addNote(s.id, who, `Write it from this angle: ${way.angle}. ${way.how}`);
+    if (action === "later") return page(`<h1>Saved for later</h1><p>${escapeHtml(s.title)}</p>${next(NEXT.later)}`);
     if (action === "pass") return page(`<h1>You have passed this idea</h1><p>${escapeHtml(s.title)}</p>${next(NEXT.pass)}`);
     return storyWindow(d, c, who);
   }

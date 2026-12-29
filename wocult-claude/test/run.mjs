@@ -588,6 +588,17 @@ await test("desk: pictures follow the photo guide, and Unwind gets posters", asy
   const m = sent.length, ok = await send({}); assert.equal(ok.version, 1, JSON.stringify(ok)); await post(links(sent[m].html, `/picture/${id}/`).find((l) => /\/1\/(ash|divya)\//.test(l)) || links(sent[m].html, `/picture/${id}/`)[1]);
   assert.match(deskItems.get(I).fieldData.body, /Lead picture: Illustration by Wocult/); assert.ok(!/workers\.dev/.test(deskItems.get(I).fieldData.body));
 });
+await test("desk: Later parks an idea for one editor, and every ideas email brings it back until it is answered", async () => {
+  const one = async (t) => { await anHourLater(); const n = sent.length, r = await call("desk_send_pitches", { pitches: [pitch({ title: t, source_url: `https://example.org/${t.replace(/\W+/g, "-")}` })] }); assert.ok(r.ids, JSON.stringify(r)); const h = (w) => sent.slice(n).find((m) => m.to === `${w}@wocult.com`).html; return { id: r.ids[0].id, ash: h("ash"), divya: h("divya") }; };
+  const later = (h) => (h.split(">Later</h1>")[1] || ""), a = await one("Parked idea about lunch breaks"), l = links(a.ash, `/pick/${a.id}/later/`)[0]; assert.ok(l && links(a.divya, `/pick/${a.id}/later/`)[0]);
+  await hit(l); let b = await one("Second idea about office chairs"); assert.equal(later(b.ash), "", "opening the link parks nothing");
+  assert.match(await (await post(l)).text(), /Saved for later/); await post(l); assert.equal(await statusOf(a.id), "pitched");
+  b = await one("Third idea about night buses"); assert.match(later(b.ash), /You parked this idea.*Parked idea about lunch breaks.*Draft it/s); assert.equal(later(b.divya), ""); b = await one("Fourth idea about canteen food"); assert.match(later(b.ash), /lunch breaks/);
+  await post(links(b.ash, `/pick/${a.id}/pass/`)[0]); b = await one("Fifth idea about lift queues"); assert.equal(later(b.ash), "");
+  assert.match(await (await post(l)).text(), /Saved for later/, "a pass can become a later"); b = await one("Sixth idea about desk plants"); assert.match(later(b.ash), /lunch breaks/);
+  await post(links(a.divya, `/pick/${a.id}/draft/`)[0]); assert.equal(await statusOf(a.id), "draft_requested"); assert.doesNotMatch(await (await post(l)).text(), /Saved for later/); b = await one("Seventh idea about tea stalls"); assert.equal(later(b.ash), "", "once either editor picks it, it leaves the list");
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"); await db.prepare("UPDATE stories SET status = 'passed' WHERE id = ?").bind(a.id).run();
+});
 await test("desk: every Friday Anshul, and only he, is asked to pick four for Off the clock", async () => {
   const db = await mf.getD1Database("DESK_DB", "wocult-claude"), n = sent.length; await db.prepare("INSERT INTO meta (key, value) VALUES ('clock_now', '1')").run(); await tick(); await tick();
   const got = sent.slice(n).filter((m) => m.subject === "Pick four for Off the clock"); assert.equal(got.length, 1); assert.equal(got[0].to, "ash@wocult.com"); assert.match(got[0].html, /one place to go.*Nothing changes on the page/s);

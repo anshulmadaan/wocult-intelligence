@@ -41,7 +41,8 @@ export async function boardData(env, who) {
   const d = desk(env); await d.setup();
   const { results } = await d.q(`SELECT s.id, s.section, s.title, s.status, s.version, s.created_at, s.updated_at, s.chosen_by, s.chosen_at, s.live_url, s.published_at, l.status AS linkedin, i.status AS instagram, h.value AS hold, x.value AS dropped,
     (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'draft_sent') AS drafted,
-    (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'comment') AS changed
+    (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'comment') AS changed,
+    (SELECT group_concat(m.key) FROM meta m WHERE m.key IN ('later:' || s.id || ':ash', 'later:' || s.id || ':divya')) AS later
     FROM stories s LEFT JOIN social l ON l.story_id = s.id LEFT JOIN instagram i ON i.story_id = s.id LEFT JOIN meta h ON h.key = 'hold:' || s.id LEFT JOIN meta x ON x.key = 'dropped:' || s.id WHERE s.status != 'passed' OR x.value IS NOT NULL ORDER BY s.id DESC`).all();
   const name = (k) => PEOPLE[k]?.name || "", out = { needs: [], hold: [], writing: [], published: [], ideas: [], dropped: [] };
   for (const s of results) {
@@ -50,7 +51,7 @@ export async function boardData(env, who) {
     else if (s.status === "published") out.published.push({ ...row, at: s.published_at, live: s.live_url, linkedin: s.linkedin || "", instagram: s.instagram || "" });
     else if (WORK[s.status]) out.writing.push({ ...row, doing: WORK[s.status], by: s.status === "changes_requested" ? "" : name(s.chosen_by), at: (s.status === "changes_requested" ? s.changed : s.status === "publishing" ? s.updated_at : s.chosen_at) || s.updated_at });
     else if (hold) out.hold.push({ ...row, version: s.version, company: hold.company, by: name(hold.who), at: hold.at });
-    else if (s.status === "pitched") out.ideas.push({ ...row, at: s.created_at });
+    else if (s.status === "pitched") out.ideas.push({ ...row, at: s.created_at, ...(s.later && { later: s.later.split(",").map((k) => name(k.split(":")[2])).sort().join(" and ") }) });
     else out.needs.push({ ...row, version: s.version, at: s.drafted || s.updated_at });
   }
   const late = (a, b) => (a.at < b.at ? 1 : -1);

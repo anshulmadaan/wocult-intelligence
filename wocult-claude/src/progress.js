@@ -72,8 +72,8 @@ export async function storyState(d, s, who, { link, names, idea, richText, holdT
   if (s.status === "passed") return at0(0, box("done", `${s.chosen_by === who ? "You have" : `${other(s.chosen_by)} has`} passed this idea`, "<p>That means not now. Similar news will still come, and this story may return if something changes.</p>"));
   if (s.status === "pitched") {
     const last = await d.q("SELECT type, text FROM events WHERE story_id = ? AND type IN ('desk_note','pitched_again') ORDER BY id DESC LIMIT 1", s.id).first(), stopped = last?.type === "desk_note";
-    const act = async (a) => link("pick", s.id, a, who), buttons = `${go(await act("draft"), stopped ? "Try the draft again" : "Draft it", true)} ${go(await act("work"), "Change the idea")} ${go(await act("pass"), "Pass")}`;
-    return at0(0, stopped ? box("problem", "We could not finish this one", `${richText(last.text)}<p>${buttons}</p>`) : box("ready", last ? "The new version of the idea is ready" : "This idea is waiting for an answer", `${idea}<p>${buttons}</p>`));
+    const act = async (a) => link("pick", s.id, a, who), parked = await d.q("SELECT 1 FROM meta WHERE key = ?", `later:${s.id}:${who}`).first(), buttons = `${go(await act("draft"), stopped ? "Try the draft again" : "Draft it", true)} ${go(await act("work"), "Change the idea")} ${parked ? "" : `${go(await act("later"), "Later")} `}${go(await act("pass"), "Pass")}`;
+    return at0(0, stopped ? box("problem", "We could not finish this one", `${richText(last.text)}<p>${buttons}</p>`) : box("ready", parked ? "You parked this idea for later" : last ? "The new version of the idea is ready" : "This idea is waiting for an answer", `${idea}<p>${buttons}</p>`));
   }
   if (s.status === "publishing") return at0(1, box("working", "Putting the story live", "<p>This takes a few seconds.</p>"));
   const hold = s.status === "with_editors" ? await d.holdOf(s.id) : null;

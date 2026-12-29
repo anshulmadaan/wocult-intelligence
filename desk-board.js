@@ -28,7 +28,7 @@
     ['hold','On hold','Nothing is on hold.', s => draftRow(s, `Waiting for <strong>${esc(s.company)}</strong> · ${esc(s.by || 'Someone')} asked ${esc(when(s.at))}`)],
     ['writing','Being written','Nothing is being written right now.', s => row(s, `${esc(s.section)} · ${esc(s.doing)} · ${s.by ? 'Asked by '+esc(s.by)+', ' : 'Asked '}${esc(when(s.at))}`)],
     ['published','Published','Nothing has been published yet.', s => row(s, `${esc(s.section)} · ${esc(when(s.at))}${/^https:\/\//.test(s.live || '') ? ` · <a href="${esc(s.live)}" target="_blank" rel="noopener noreferrer">Read it on wocult.com</a>` : ''}`, `<div class="desk-chips">${chip('LinkedIn',s.linkedin)}${chip('Instagram',s.instagram)}</div>`)],
-    ['ideas','Ideas not answered','Every idea has been answered.', s => row(s, `${esc(s.section)} · Sent ${esc(when(s.at))}`)],
+    ['ideas','Ideas not answered','Every idea has been answered.', s => row(s, `${esc(s.section)} · Sent ${esc(when(s.at))}${s.later ? ` · Parked for later by ${esc(s.later)}` : ''}`)],
     ['dropped','Dropped','Nothing has been dropped.', s => row({...s,open:''}, `${esc(s.section)} · Dropped by ${esc(s.by || 'someone')} ${esc(when(s.at))}`, '', false, act(s,'back','Bring back'))]
   ];
   let teardown;
