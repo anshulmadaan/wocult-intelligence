@@ -121,6 +121,12 @@ export async function localFirst(db, hours = 40) {
 }
 // Health tips and celebrity fitness fill the lifestyle feeds and are not Unwind stories.
 const BODY = /protein|workout|squat|plank|calf raise|kidney|heart|gut health|menopause|painful|fitness|diet\b|skin|weight loss|blood sugar|sleep target|parenting|symptom/i;
+// Work culture, life and research from the rest of the world (Anshul, 29 December 2026). Never used for alerts.
+export async function world(db, days = 7) {
+  const since = ago(days * 24), results = (await fromShelf(db, ["world"], since)).filter((r) => (r.published || !r.first) && r.at > since).sort((a, b) => b.at.localeCompare(a.at));
+  const seen = new Set(), each = new Map(), ours = (r) => WORK.test(r.title) || LIFE.test(r.title) || /office|career|colleague|friend|lonel|introvert|personalit|habit|sleep|commut|retire|marriage|parent|young people|gen z|millennial|overtime|leave\b|burnout|\bAI\b|study|psycholog|culture|trend|why /i.test(r.title);
+  return results.filter((r) => !seen.has(r.url) && seen.add(r.url) && ours(r) && !OTHER.test(r.title) && !POLITICS.test(r.title)).filter((r) => { const n = (each.get(r.outlet) || 0) + 1; each.set(r.outlet, n); return n <= 10; }).slice(0, 150).map((r) => ({ ...r, outlet: r.outlet.replace(/^World: /, "") }));
+}
 export async function leisure(db, days = 10) {
   const since = ago(days * 24), results = (await fromShelf(db, ["unwind"], since)).filter((r) => (r.published || !r.first) && r.at > since).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 400);
   const seen = new Set(), each = new Map(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url) && !OTHER.test(r.title.replace(/wedding/i, "")) && !POLITICS.test(r.title) && !BODY.test(r.title)).filter((r) => { const n = (each.get(r.outlet) || 0) + 1; each.set(r.outlet, n); return n <= 14; }).slice(0, 130).map((r) => ({ ...r, outlet: r.outlet.replace(/^Unwind: /, "") }));

@@ -41,7 +41,7 @@ export async function fillShelf(db) {
   const line = ["i.outlet", "i.title", "i.url", "i.published", "i.found_at"].map(c).join(" || char(9) || ") + " || char(9) || CASE i.first WHEN 1 THEN '1' ELSE '' END || char(10)";
   await db.batch([
     db.prepare("DELETE FROM shelf"),
-    db.prepare(`INSERT INTO shelf (kind, slot, lines) SELECT kind, slot || CASE part WHEN 0 THEN '' ELSE '~' || part END, group_concat(line, '') FROM (SELECT i.kind, substr(i.found_at, 1, 15) AS slot, (row_number() OVER (PARTITION BY i.kind, substr(i.found_at, 1, 15) ORDER BY i.found_at) - 1) / 800 AS part, ${line} AS line FROM (SELECT s.kind, s.name AS outlet, x.title, x.url, x.published, x.found_at, x.first FROM sources s CROSS JOIN source_items x ON x.source_id = s.id WHERE s.kind IN ('media','local','unwind') AND s.active = 1) i) GROUP BY kind, slot, part`),
+    db.prepare(`INSERT INTO shelf (kind, slot, lines) SELECT kind, slot || CASE part WHEN 0 THEN '' ELSE '~' || part END, group_concat(line, '') FROM (SELECT i.kind, substr(i.found_at, 1, 15) AS slot, (row_number() OVER (PARTITION BY i.kind, substr(i.found_at, 1, 15) ORDER BY i.found_at) - 1) / 800 AS part, ${line} AS line FROM (SELECT s.kind, s.name AS outlet, x.title, x.url, x.published, x.found_at, x.first FROM sources s CROSS JOIN source_items x ON x.source_id = s.id WHERE s.kind IN ('media','local','unwind','world') AND s.active = 1) i) GROUP BY kind, slot, part`),
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('shelf_ready', ?)").bind(new Date().toISOString())
   ]);
 }

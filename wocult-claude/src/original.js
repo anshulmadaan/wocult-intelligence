@@ -9,7 +9,7 @@ const under = (host, list) => list.some((h) => host === h || host.endsWith(`.${h
 const hostOf = (url) => { try { return siteOf(new URL(url)); } catch { return ""; } };
 export async function reportsNews(db, url) {
   const host = hostOf(url); if (!host || under(host, REPORTS_NEWS)) return true;
-  const { results } = await db.prepare("SELECT url FROM sources WHERE kind IN ('media','local','unwind')").all();
+  const { results } = await db.prepare("SELECT url FROM sources WHERE kind IN ('media','local','unwind','world')").all();
   // Some papers publish their feed on a shared service, which says nothing about the page itself.
   return results.some((r) => { const h = hostOf(r.url).replace(/^(feeds?|rss)\./, ""); return h.includes(".") && !/google|feedburner|feedspot/.test(h) && (host === h || host.endsWith(`.${h}`)); });
 }

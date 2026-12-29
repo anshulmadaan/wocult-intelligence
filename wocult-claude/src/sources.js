@@ -81,7 +81,7 @@ const EMPLOYERS = /tata consultancy|\btcs\b|infosys|wipro|hcl tech|tech mahindra
 // What the big media houses have run, from the news feeds they publish for other systems to read. Feeds give the exact time.
 export async function searchMedia(db, words, hours) {
   const terms = words.map((w) => w.trim()).filter(Boolean).slice(0, 5);
-  const found = await fromShelf(db, ["media", "local", "unwind"], new Date(Date.now() - hours * 3600000).toISOString(), { words: terms });
+  const found = await fromShelf(db, ["media", "local", "unwind", "world"], new Date(Date.now() - hours * 3600000).toISOString(), { words: terms });
   const results = found.sort((a, b) => a.at.localeCompare(b.at)).slice(-200);
   const seen = new Set(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0] }));
 }
@@ -107,16 +107,16 @@ export const workHeadlines = async (db, hours) => (await recentMedia(db, hours))
 // The time a feed gave for one story.
 export async function feedItem(db, url) {
   const u = tidyUrl(url, url); if (!u) return null;
-  return await db.prepare("SELECT i.published, i.title FROM source_items i JOIN sources s ON s.id = i.source_id WHERE i.url = ? AND s.kind IN ('media','local','unwind') AND i.published IS NOT NULL LIMIT 1").bind(u).first();
+  return await db.prepare("SELECT i.published, i.title FROM source_items i JOIN sources s ON s.id = i.source_id WHERE i.url = ? AND s.kind IN ('media','local','unwind','world') AND i.published IS NOT NULL LIMIT 1").bind(u).first();
 }
 
 // Called every minute, eight pages at a time: media every 10 minutes, original sources every 30, state and city papers every 45, leisure titles every six hours.
 export async function checkSources(db) {
   await db.batch(SOURCE_SCHEMA.map((x) => db.prepare(x)));
-  const { results } = await db.prepare("SELECT * FROM sources WHERE active = 1 AND (checked_at IS NULL OR checked_at < CASE kind WHEN 'media' THEN ? WHEN 'local' THEN ? WHEN 'unwind' THEN ? ELSE ? END) ORDER BY checked_at LIMIT 8").bind(new Date(Date.now() - MEDIA_EVERY * 60000).toISOString(), new Date(Date.now() - 45 * 60000).toISOString(), new Date(Date.now() - 360 * 60000).toISOString(), new Date(Date.now() - EVERY * 60000).toISOString()).all();
+  const { results } = await db.prepare("SELECT * FROM sources WHERE active = 1 AND (checked_at IS NULL OR checked_at < CASE kind WHEN 'media' THEN ? WHEN 'local' THEN ? WHEN 'unwind' THEN ? WHEN 'world' THEN ? ELSE ? END) ORDER BY checked_at LIMIT 8").bind(new Date(Date.now() - MEDIA_EVERY * 60000).toISOString(), new Date(Date.now() - 45 * 60000).toISOString(), new Date(Date.now() - 360 * 60000).toISOString(), new Date(Date.now() - 360 * 60000).toISOString(), new Date(Date.now() - EVERY * 60000).toISOString()).all();
   await fillShelf(db);
   const read = await Promise.all(results.map((s) => checkSource(db, s)));
-  for (const kind of ["media", "local", "unwind"]) { const fresh = results.flatMap((s, n) => (s.kind === kind ? read[n]?.fresh || [] : [])); if (fresh.length) await putOnShelf(db, kind, fresh); }
+  for (const kind of ["media", "local", "unwind", "world"]) { const fresh = results.flatMap((s, n) => (s.kind === kind ? read[n]?.fresh || [] : [])); if (fresh.length) await putOnShelf(db, kind, fresh); }
   // Media headlines are kept for 45 days.
   if (new Date().getUTCMinutes() === 7) await db.prepare("DELETE FROM source_items WHERE found_at < ? AND source_id IN (SELECT id FROM sources WHERE kind != 'original')").bind(new Date(Date.now() - KEEP_DAYS * 86400000).toISOString()).run();
   if (new Date().getUTCMinutes() === 8) await tidyShelf(db);
