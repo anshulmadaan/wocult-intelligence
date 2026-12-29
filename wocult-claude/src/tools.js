@@ -75,7 +75,7 @@ export function createServer(env) {
     inputSchema: schemaFor(name, shape),
     annotations: { title, readOnlyHint: kind === "read", destructiveHint: kind === "ask", idempotentHint: kind === "read", openWorldHint: false }
   }, async (input) => {
-    try { return { content: [{ type: "text", text: JSON.stringify(await run(input)) }] }; }
+    try { const out = await run(input), { _picture, ...rest } = out && typeof out === "object" && !Array.isArray(out) ? out : { rest: out }; return { content: [{ type: "text", text: JSON.stringify(_picture === undefined ? out : rest) }, ...(_picture ? [{ type: "image", data: _picture, mimeType: "image/jpeg" }] : [])] }; }
     catch (e) {
       if (!(e instanceof ToolError)) console.error(name, e?.message);
       return { isError: true, content: [{ type: "text", text: e instanceof ToolError ? e.message : "Something went wrong and the result is unknown. Read the item again before retrying." }] };

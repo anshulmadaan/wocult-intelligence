@@ -596,7 +596,7 @@ export function desk(env) {
     if (stale || slow) await wake(5).catch(() => {});
   }
 
-  return { keepPicture: (url) => keepPicture(env, url), db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, askReel, goReel, saveReelVideo, reelPosted, reelBrief, reelVoice, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
+  return { keepPicture: (url) => keepPicture(env, url, { meta, setMeta }), db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, askReel, goReel, saveReelVideo, reelPosted, reelBrief, reelVoice, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId };
 }
 
 export const storyDate = (s) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" }).format(new Date(s.published_at));
