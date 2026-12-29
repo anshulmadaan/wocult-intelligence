@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '15.52';
+  var APP_VERSION = '15.53';
   var THEME_KEY = 'wocult_ui_theme';
   var currentSection = 'today';
   var lastDrawerFocus = null;
@@ -40,14 +40,15 @@
     var section = function(id){ return function(){ showAppSection(id); }; }, screen = function(name,id){ return function(){ openAppScreen(name,id); }; };
     var group = function(id,label,icon,items,was){ return {id:id,label:label,icon:icon,items:items,was:was,action:items[0].action}; };
     var today = navItem('today','Today','today',section('today'));
-    today.items = [navItem('home','Home','home',section('home')), navItem('todo','To-do','todo',section('todo'))]; today.count = 'today';
-    var stories = group('stories','Stories','draft',[navItem('desk','Desk','desk',section('desk')), navItem('ideas','Idea board','ideas',section('ideas')), navItem('draft','Draft new stories','draft',section('draft')), navItem('tracker','Editorial tracker','tracker',screen('showEditorialTracker','tracker'))]); stories.count = 'stories';
+    today.count = 'today';
+    var stories = group('stories','Stories','draft',[navItem('desk','Desk','desk',section('desk')), navItem('draft','Draft new stories','draft',section('draft')), navItem('tracker','Editorial tracker','tracker',screen('showEditorialTracker','tracker'))]); stories.count = 'stories';
     var people = group('people','People','community',[navItem('interviews','Interviews','interview',section('interviews')), navItem('podcast','Podcast','podcast',section('podcast')), navItem('community','Guest writers','community',section('community'))],'interviews, podcast, writers'); people.items[2].was = 'was Manage community'; people.count = 'people';
-    var items = [today, stories,
+    // Ideas and to-dos can be about anything at Wocult, so they stand on their own (Anshul, 29 December 2026).
+    var items = [today, navItem('ideas','Ideas','ideas',section('ideas')), navItem('todo','To-do','todo',section('todo')), stories,
       navItem('calendar','Calendar','calendar',screen('showEditorialCalendar','calendar')), people,
       group('readers','Readers','web',[navItem('comments','Blog comments','interview',screen('showBlogCommentsAdmin','comments')), navItem('unsent','UNSENT','web',screen('showUnsentAdmin','unsent'))],'was Web Comm')
     ];
-    items[2].was = 'was in Editorial tracker';
+    items[4].was = 'was in Editorial tracker';
     if (typeof isAdminUser === 'function' && isAdminUser(currentUser)) { var settings = navItem('admin','Settings','admin',section('admin')); settings.was = 'was Admin'; settings.last = true; items.push(settings); }
     return items;
   }
@@ -97,7 +98,7 @@
       var here = SAME_PLACE[currentSection] || currentSection, focused = nav.contains(document.activeElement) ? document.activeElement.getAttribute('data-nav') : '';
       nav.innerHTML = '';
       var add = function(item, box, child){
-        var kids = item.items || [], own = !kids.length || item.id === 'today', on = own && item.id === here, inside = kids.some(function(k){ return k.id === here; });
+        var kids = item.items || [], own = !kids.length, on = own && item.id === here, inside = kids.some(function(k){ return k.id === here; });
         var button = document.createElement('button'), count = item.count && navCounts[item.count];
         button.type = 'button';
         button.className = 'app-nav-item' + (child ? ' app-nav-child' : '') + (on ? ' active' : '') + (inside ? ' app-nav-open' : '') + (item.last ? ' app-nav-last' : '');
@@ -282,6 +283,8 @@
     if (!options || !options.skipHide) { if(typeof hideStaffLandingPanels==='function')hideStaffLandingPanels(); document.getElementById('landing').style.display='block'; document.getElementById('landing-cards').style.display='flex'; document.getElementById('main').style.display='none'; document.getElementById('workflow').style.display='none'; }
     if(typeof stopIdeaBoard==='function')stopIdeaBoard(); if(typeof stopTodo==='function')stopTodo(); if(typeof stopDeskBoard==='function')stopDeskBoard(); if(typeof stopTodayBoard==='function')stopTodayBoard();
     // Without its own file, Today falls back to Home.
+    // Home is gone: Today shows everything it did (Anshul, 29 December 2026).
+    if(section==='home' && typeof mountTodayBoard==='function')section='today';
     if(section==='today' && typeof mountTodayBoard!=='function')section='home';
     setSection(section, section==='home'?'Home':null);
     if(section==='today'){mountTodayBoard(overviewRoot());return;}
