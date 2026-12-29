@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '15.58';
+  var APP_VERSION = '15.59';
   var THEME_KEY = 'wocult_ui_theme';
   var currentSection = 'today';
   var lastDrawerFocus = null;
