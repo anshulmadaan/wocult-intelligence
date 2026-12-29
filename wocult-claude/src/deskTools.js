@@ -94,7 +94,13 @@ export function deskTools(env, read, write) {
         checked: line(20, 300).describe("The exact words you searched for on the web and in desk_media, and that nothing came back. The editors read it"),
         words: z.array(z.string().min(3).max(40)).min(2).max(4).describe("Two to four words that any report of this story would have in its headline. The desk looks for them in 45 days of headlines")
       }).strict()).optional().describe("Only for an original idea: it starts from a document, data, a filing or an official page, no media house has run it, and source_url is that document, never a media report. Coverage must be an empty list")
-    }).strict()).min(1).max(10), no_original: z.string().max(300).default("").describe("Only when there is truly no original idea worth sending: which sources you read and why nothing held up. The editors read it"), no_unwind: z.string().max(300).default("").describe("Only when an Unwind idea is due and there is truly none worth sending: where you looked and why"), no_local: z.string().max(300).default("").describe("Only when there is truly no state or city story worth sending: where you looked and why"), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
+      , our_own: z.preprocess(listed, z.object({
+        why_ours: line(30, 300).describe("Why this matters to our readers now, though no news has prompted it, in one or two plain sentences"),
+        angles: z.array(z.object({ angle: line(10, 130).describe("The angle, written like a headline"), how: line(30, 320).describe("How we would tell it, and what the reader takes away") }).strict()).min(2).max(4),
+        proof: z.array(z.object({ name: line(5, 160).describe("The study, official data or guidance, with its year"), url: line(12, 1000), shows: line(20, 240).describe("What it shows that the story would rest on") }).strict()).min(2).max(5).describe("The evidence you found. Without real evidence the idea is only an opinion, so do not send it"),
+        who_sends: line(12, 160).describe("Who would send this story to whom, and why")
+      }).strict()).optional().describe("Only for an idea of our own: you thought of it from the reader's life, and no news, report or event prompted it. For example: Which kind of tired are you? source_url is the strongest piece of proof. Coverage is not needed")
+    }).strict()).min(1).max(10), no_own: z.string().max(300).default("").describe("Only when there is truly no idea of our own worth sending: which questions you thought about and why none held up. The editors read it"), no_original: z.string().max(300).default("").describe("Only when there is truly no original idea worth sending: which sources you read and why nothing held up. The editors read it"), no_unwind: z.string().max(300).default("").describe("Only when an Unwind idea is due and there is truly none worth sending: where you looked and why"), no_local: z.string().max(300).default("").describe("Only when there is truly no state or city story worth sending: where you looked and why"), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
     const d = await open(), out = [];
     // The exact time from the outlet's own feed is better than a date from search.
@@ -112,6 +118,13 @@ export function deskTools(env, read, write) {
       need(have >= due || a.no_unwind.length > 20, `At least two ideas in every six are for Unwind: ${due} due in this email, ${have} in it. Start from what people will do with their time off in the next eight weeks, and see desk_local. If there is truly no good one, say where you looked in no_unwind.`);
       need(((hour < 7 || hour >= 22) && !a.only_to) || fresh.some((p) => p.local) || a.no_local.length > 20, "This email has no state or city story. Call desk_local and add one that matters beyond its city, with local set to true. If there is truly none, say where you looked in no_local.");
     }
+    // Ideas of our own, which start from the reader's life and not from anyone's news (Anshul, 29 December 2026).
+    for (const p of a.pitches) if (p.our_own) {
+      need(!p.original, `"${p.title}" is either an original idea or an idea of our own, not both.`);
+      need(p.our_own.proof.every((x) => httpUrl(x.url)), `Give the full web address of each piece of proof for "${p.title}".`);
+      for (const x of p.our_own.proof) need(!(await reportsNews(env.DESK_DB, x.url)), `The proof for "${p.title}" must be the study, data or guidance itself, not a media report: ${x.url}`);
+      p.coverage ||= [];
+    }
     // Original ideas have their own section in the email, and every daytime scan looks for one (Anshul, 28 December 2026).
     for (const p of a.pitches) if (p.original) {
       need(p.coverage && !p.coverage.length, `"${p.title}" cannot be an original idea when an outlet has covered it. Send it as an ordinary idea.`);
@@ -119,6 +132,7 @@ export function deskTools(env, read, write) {
       const hits = await searchMedia(env.DESK_DB, p.original.words, 1080);
       need(!hits.length, `These headlines have all your words for "${p.title}": ${hits.slice(0, 3).map((h) => `${h.outlet}: ${h.title}`).join(" / ")}. If one is the same story, send it as an ordinary idea with its coverage. If not, choose words that fit only this story.`);
     }
+    if (fresh.length > 2) need(((hour < 7 || hour >= 22) && !a.only_to) || fresh.some((p) => p.our_own) || a.no_own.length > 30, "This email has no idea of our own. Think about the reader's life: what do people live with at work and at home that nobody has put into words this week? Find real evidence for it and send it with our_own (method, step 14). If nothing holds up, say what you thought about in no_own.");
     if (fresh.length > 2) need(((hour < 7 || hour >= 22) && !a.only_to) || fresh.some((p) => p.original) || a.no_original.length > 30, "This email has no original idea. Read for_original_ideas in desk_sources and look for one that starts from a document or data and that no media house has run. If nothing holds up, say which sources you read in no_original.");
     // An old idea is not our pick unless there is real news in it (Anshul, 27 December 2026).
     const pick = fresh.find((p) => p.recommended && p.whats_new.length <= 15);
@@ -140,7 +154,7 @@ export function deskTools(env, read, write) {
     }
     for (const p of a.pitches) {
       const legal = p.needs_ajay || p.section === "Legally Yours" || legalCheck({ headlines: [p.title] }).blocked ? 1 : 0, t = now();
-      const values = [p.section, p.kind, p.title, p.angle, p.source_name, p.source_url, p.story_time, p.recommended ? 1 : 0, p.coverage ? JSON.stringify(p.coverage) : null, legal, p.original ? JSON.stringify(p.original) : null];
+      const values = [p.section, p.kind, p.title, p.angle, p.source_name, p.source_url, p.story_time, p.recommended ? 1 : 0, p.coverage ? JSON.stringify(p.coverage) : null, legal, p.original ? JSON.stringify(p.original) : p.our_own ? JSON.stringify({ ...p.our_own, own: true }) : null];
       const row = p.id
         ? await d.q("UPDATE stories SET section=?, kind=?, title=?, angle=?, source_name=?, source_url=?, story_time=?, recommended=?, coverage=coalesce(?, coverage), legal=max(legal, ?), original=coalesce(?, original), status='pitched', claimed_at=NULL, updated_at=? WHERE id=? RETURNING *", ...values, t, p.id).first()
         : await d.q("INSERT INTO stories (section, kind, title, angle, source_name, source_url, story_time, recommended, coverage, legal, original, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'pitched',?,?) RETURNING *", ...values, t, t).first();
@@ -153,7 +167,7 @@ export function deskTools(env, read, write) {
     const asked = out.length > 1 && !a.only_to ? (await sitesToAsk(env.DESK_DB)).map((s) => s.host) : [];
     // Time every new story against the other newsrooms. A slip here must never stop the email.
     const late = a.pitches.some((p) => !p.id) ? { now: await timeStories(env.DESK_DB, out.filter((s) => s.created_at > ago(10))).catch(() => []), fixed: await newsOfFixes(env.DESK_DB).catch(() => []) } : null;
-    const email = await d.mail(subject, (who) => pitchEmail(d, out, who, a.no_original, late), a.only_to ? [a.only_to] : undefined);
+    const email = await d.mail(subject, (who) => pitchEmail(d, out, who, a.no_original, late, a.no_own), a.only_to ? [a.only_to] : undefined);
     // A website is asked about once, and one that refuses our reader is mentioned once, not in every email.
     if (asked.length) await sitesAsked(env.DESK_DB, asked);
     if (out.length > 1 && !a.only_to) await d.q("UPDATE sites SET told = 1 WHERE status = 'allowed' AND problem IS NOT NULL AND ok_at IS NULL").run();
@@ -187,7 +201,7 @@ export function deskTools(env, read, write) {
     await d.log(s.id, "claude", "started").catch(() => {});
     const { results } = await d.q("SELECT at, who, type, text FROM events WHERE story_id = ? AND type IN ('note','comment','draft_sent','desk_note') ORDER BY id", s.id).all();
     const left = await d.q(`SELECT count(*) AS n FROM stories WHERE ${WAITING}`, ago(45)).first();
-    return { next: { id: s.id, claim: t, wanted: { draft_requested: "draft", work_requested: "work on the idea and send a sharper pitch", changes_requested: "revise the draft" }[s.status], section: s.section, kind: s.kind, title: s.title, angle: s.angle, ...(s.original && { original_idea: JSON.parse(s.original), about_original: "No media house had this story when it was pitched. Write it from the document itself, link to it, and say in the story what we read. Check again that nobody has run it. If someone now has, say so in your note to the editors." }), source_name: s.source_name, source_url: s.source_url, story_time: s.story_time, needs_ajay: Boolean(s.legal), chosen_by: PEOPLE[s.chosen_by]?.name, draft_version: s.version, collection: s.collection, webflow_item_id: s.item_id, ...(s.status !== "work_requested" && { pictures: pictureRule(s.section) }), learned: await learned(s), history: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, type: e.type, text: e.text })) }, still_waiting: left.n };
+    return { next: { id: s.id, claim: t, wanted: { draft_requested: "draft", work_requested: "work on the idea and send a sharper pitch", changes_requested: "revise the draft" }[s.status], section: s.section, kind: s.kind, title: s.title, angle: s.angle, ...(s.original && { original_idea: JSON.parse(s.original), about_original: JSON.parse(s.original).own ? "This is an idea of our own: no news prompted it. Rest it on the proof listed here and on any stronger evidence you find, open each source before you use it, and say plainly how sure the evidence is. Start from the feeling the reader knows, never from a study. Never invent a person or an experience." : "No media house had this story when it was pitched. Write it from the document itself, link to it, and say in the story what we read. Check again that nobody has run it. If someone now has, say so in your note to the editors." }), source_name: s.source_name, source_url: s.source_url, story_time: s.story_time, needs_ajay: Boolean(s.legal), chosen_by: PEOPLE[s.chosen_by]?.name, draft_version: s.version, collection: s.collection, webflow_item_id: s.item_id, ...(s.status !== "work_requested" && { pictures: pictureRule(s.section) }), learned: await learned(s), history: results.map((e) => ({ at: ist(e.at), who: PEOPLE[e.who]?.name || e.who, type: e.type, text: e.text })) }, still_waiting: left.n };
   });
 
   write("desk_suggest_rule", "Suggest a rule from the editors' feedback", "When editors have asked for the same thing on two or more different stories, suggest one standing rule. They get an email with their own words and two buttons, and only their yes makes it a rule. Use it after your work is sent, never for a request about one story only.", {
