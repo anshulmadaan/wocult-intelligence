@@ -66,7 +66,7 @@ export async function readPage(db, env, url, why = "") {
 
 // Each website is asked about in one email only (Anshul, 28 December 2026). `told` is 1 once that email has gone.
 // Later emails only say how many still wait, with a link to the list.
-export const answerSite = (db, host, status, who) => db.prepare("UPDATE sites SET status = ?, answered_at = ?, answered_by = ?, problem = NULL, told = 0 WHERE host = ? RETURNING *").bind(status, new Date().toISOString(), who, host).first();
+export const answerSite = (db, host, status, who, onlyWaiting = false) => db.prepare(`UPDATE sites SET status = ?, answered_at = ?, answered_by = ?, problem = NULL, told = 0 WHERE host = ?${onlyWaiting ? " AND status = 'asked'" : ""} RETURNING *`).bind(status, new Date().toISOString(), who, host).first();
 export const sitesToAsk = async (db) => (await db.prepare("SELECT * FROM sites WHERE status = 'asked' AND told = 0 ORDER BY asked_at LIMIT 15").all()).results;
 export const sitesWaiting = async (db) => (await db.prepare("SELECT count(*) AS n FROM sites WHERE status = 'asked' AND told = 1").first()).n;
 export const sitesAsked = (db, hosts) => db.batch(hosts.map((h) => db.prepare("UPDATE sites SET told = 1 WHERE host = ? AND status = 'asked'").bind(h)));

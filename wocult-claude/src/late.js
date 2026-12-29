@@ -20,9 +20,9 @@ export const heldBack = async (db) => (await db.prepare("SELECT title, first_at,
 export const hoursOld = (at, till = Date.now()) => Math.max(0, Math.round((till - Date.parse(at)) / HOUR * 10) / 10);
 
 // Saves one editor's report. It goes to the top of what the next scan must fix, and that scan cannot finish without a fix.
-export async function reportLate(db, s, name, level, note = "") {
+export async function reportLate(db, s, name, level, note = "", quick = false) {
   const cover = JSON.parse(s.coverage || "[]"), heads = [s.title, ...cover.map((c) => c.headline)].filter(Boolean), sent = Date.parse(s.created_at);
-  const times = cover.map((c) => c.published).filter((x) => String(x).length > 10).sort((a, b) => Date.parse(a) - Date.parse(b)), found = await firstReport(db, heads, { before: s.created_at }).catch(() => null);
+  const times = cover.map((c) => c.published).filter((x) => String(x).length > 10).sort((a, b) => Date.parse(a) - Date.parse(b)), found = quick ? null : await firstReport(db, heads, { before: s.created_at }).catch(() => null);
   const at = [found?.at, times[0]].filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))[0], hours = at ? hoursOld(at, sent) : 0;
   // A kind of news we already watch, and an editor calls late, no longer waits for a second newsroom (method, step 12).
   const match = (await kinds(db)).find((k) => k.newsrooms > 1 && heads.some((h) => k.fits(h))); if (match) { await db.prepare("UPDATE kinds SET newsrooms = 1 WHERE id = ?").bind(match.id).run(); await approveKind(db, match.id, name); }
