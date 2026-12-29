@@ -605,19 +605,6 @@ await test("desk: Later parks an idea for one editor, and every ideas email brin
   await post(links(a.divya, `/pick/${a.id}/draft/`)[0]); assert.equal(await statusOf(a.id), "draft_requested"); assert.doesNotMatch(await (await post(l)).text(), /Saved for later/); b = await one("Seventh idea about tea stalls"); assert.equal(later(b.ash), "", "once either editor picks it, it leaves the list");
   const db = await mf.getD1Database("DESK_DB", "wocult-claude"); await db.prepare("UPDATE stories SET status = 'passed' WHERE id = ?").bind(a.id).run();
 });
-await test("desk: Delete keeps a story out for good, Pass does not, and a mistake can be undone", async () => {
-  const send = (t, u, more = {}) => call("desk_send_pitches", { pitches: [pitch({ title: t, source_url: u, ...more })] }), t = "Quokka cafe in Shimla bans laptops", u = "https://example.org/quokka";
-  await anHourLater(); const n = sent.length, id = (await send(t, u)).ids[0].id, h = (w) => sent.slice(n).find((m) => m.to === `${w}@wocult.com`).html, l = links(h("ash"), `/pick/${id}/delete/`)[0]; assert.ok(l);
-  await hit(l); assert.equal(await statusOf(id), "pitched"); await post(links(h("ash"), `/pick/${id}/pass/`)[0]); const p = await (await post(l)).text(); assert.match(p, /Idea deleted.*Bring it back/s, "a pass can become a delete"); assert.match(await (await post(l)).text(), /already deleted/);
-  assert.match(await (await post(links(h("divya"), `/pick/${id}/draft/`)[0])).text(), /Anshul has deleted this idea/);
-  const db = await mf.getD1Database("DESK_DB", "wocult-claude"); await db.prepare("UPDATE stories SET chosen_at = '2026-01-01T00:00:00.000Z', created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").bind(id).run(); await anHourLater();
-  assert.match((await send(t, u, { whats_new: "Something has really changed since then" })).error, /never again/); assert.match((await send("Shimla quokka cafe bans all laptops", "https://example.org/other")).error, /never again/);
-  assert.match(JSON.stringify((await call("desk_list", { days: 120 })).stories.find((s) => s.id === id) || "deleted by an editor"), /deleted by an editor/);
-  const back = p.match(/\/desk\/pick\/\d+\/later\/[^"]+/)[0]; assert.match(await (await post(back)).text(), /Saved for later/); assert.equal(await statusOf(id), "pitched"); assert.equal(await db.prepare("SELECT 1 FROM meta WHERE key = ?").bind(`deleted:${id}`).first(), null);
-  const k = links(h("ash"), `/desk/late/${id}/keen/`)[0]; assert.match(h("ash"), />Interesting but delayed</); assert.match(await (await post(k)).text(), /Marked: Interesting but delayed.*first on the list/s); assert.equal(await statusOf(id), "pitched");
-  assert.match((await call("desk_gaps", {})).we_were_late_so_fix_these.stories[0].why, /look for the next ones early/); await db.prepare("DELETE FROM delays WHERE story_id = ?").bind(id).run();
-  await post(links(h("ash"), `/pick/${id}/pass/`)[0]);
-});
 await test("desk: stories from around the world reach the scan, but never an alert", async () => {
   const db = await mf.getD1Database("DESK_DB", "wocult-claude"), t = new Date(Date.now() - 3600000).toISOString(), line = (x) => ["World: The Seoul Test", x, `https://seoul.test/${x.length}`, t, t, ""].join("\t") + "\n";
   await db.prepare("INSERT OR REPLACE INTO shelf (kind, slot, lines) VALUES ('world', ?, ?)").bind(t.slice(0, 15), line("Korean office workers now eat lunch alone, by choice") + line("Opposition party wins by-election")).run();
@@ -895,6 +882,21 @@ const growTools = async (view) => {
   const badge = (email) => { const t = `${enc({ alg: "RS256", kid: "k1" })}.${enc({ iss: "https://securetoken.google.com/wocult-tasks", aud: "wocult-tasks", sub: "u", iat: sec - 5, exp: sec + 600, email, email_verified: true })}`; return `${t}.${createSign("RSA-SHA256").update(t).sign(google.privateKey, "base64url")}`; };
   return { db, one, A: "ash@wocult.com", H: "harvi.lade@wocult.com", at: (e, body) => hit(`/desk/board?view=${view}`, { headers: { authorization: `Bearer ${badge(e)}` }, ...(body && { method: "POST", body: new URLSearchParams(body) }) }) };
 };
+await test("desk: Delete keeps a story out for good, Pass does not, and a mistake can be undone", async () => {
+  const send = (t, u, more = {}) => call("desk_send_pitches", { pitches: [pitch({ title: t, source_url: u, ...more })] }), t = "Quokka cafe in Shimla bans laptops", u = "https://example.org/quokka";
+  await anHourLater(); const n = sent.length, id = (await send(t, u)).ids[0].id, h = (w) => sent.slice(n).find((m) => m.to === `${w}@wocult.com`).html, { at } = await growTools("board"), open = (await (await at("ash@wocult.com")).json()).ideas.find((i) => i.id === id).open, win = await (await hit(open.slice(BASE.length))).text(), l = win.match(new RegExp(`/desk/pick/${id}/delete/[\\w/=-]+`))?.[0]; assert.ok(l, `Delete is in the story window: ${win.slice(0, 1500)}`);
+  // Anshul, 29 December 2026: no Delete button in the emails.
+  for (const w of ["ash", "divya"]) { assert.equal(links(h(w), `/pick/${id}/delete/`).length, 0); assert.doesNotMatch(h(w), />Delete</); assert.ok(links(h(w), `/pick/${id}/pass/`)[0]); }
+  await hit(l); assert.equal(await statusOf(id), "pitched"); await post(links(h("ash"), `/pick/${id}/pass/`)[0]); const p = await (await post(l)).text(); assert.match(p, /Idea deleted.*Bring it back/s, "a pass can become a delete"); assert.match(await (await post(l)).text(), /already deleted/);
+  assert.match(await (await post(links(h("divya"), `/pick/${id}/draft/`)[0])).text(), /Anshul has deleted this idea/);
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"); await db.prepare("UPDATE stories SET chosen_at = '2026-01-01T00:00:00.000Z', created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").bind(id).run(); await anHourLater();
+  assert.match((await send(t, u, { whats_new: "Something has really changed since then" })).error, /never again/); assert.match((await send("Shimla quokka cafe bans all laptops", "https://example.org/other")).error, /never again/);
+  assert.match(JSON.stringify((await call("desk_list", { days: 120 })).stories.find((s) => s.id === id) || "deleted by an editor"), /deleted by an editor/);
+  const back = p.match(/\/desk\/pick\/\d+\/later\/[^"]+/)[0]; assert.match(await (await post(back)).text(), /Saved for later/); assert.equal(await statusOf(id), "pitched"); assert.equal(await db.prepare("SELECT 1 FROM meta WHERE key = ?").bind(`deleted:${id}`).first(), null);
+  const k = links(h("ash"), `/desk/late/${id}/keen/`)[0]; assert.match(h("ash"), />Interesting but delayed</); assert.match(await (await post(k)).text(), /Marked: Interesting but delayed.*first on the list/s); assert.equal(await statusOf(id), "pitched");
+  assert.match((await call("desk_gaps", {})).we_were_late_so_fix_these.stories[0].why, /look for the next ones early/); await db.prepare("DELETE FROM delays WHERE story_id = ?").bind(id).run();
+  await post(links(h("ash"), `/pick/${id}/pass/`)[0]);
+});
 await test("conversations: people named under ideas arrive by themselves, and an invitation leaves only with the code", async () => {
   const { at, one, db, A, H } = await growTools("talks"); const sid = (await db.prepare("INSERT INTO stories (created_at, updated_at, section, kind, title, angle, status, talk) VALUES ('2026-12-29', '2026-12-29', 'Signals', 'editorial', 'A study of trust', 'x', 'pitched', ?) RETURNING id").bind(JSON.stringify([{ name: "Dr <b>Rao</b>", role: "Chief executive", organisation: "Acme", format: "written interview", why: "She ran it", question: "What surprised you?", email: "rao@acme.example", email_page: "https://acme.example/people" }, { name: "Sam Lee", role: "Researcher", organisation: "Uni", format: "expert comment", why: "He wrote it", question: "Why?" }])).first()).id;
   await db.prepare("DELETE FROM meta WHERE key = 'talks_from'").run(); let g = (await (await at(A)).json()).talks; const rao = g.people.find((p) => p.name === "Dr <b>Rao</b>"); assert.equal(rao.leader, true); assert.equal(rao.stage, "suggested"); assert.equal(g.people.find((p) => p.name === "Sam Lee").leader, false); const n = g.people.length; assert.equal((await (await at(A)).json()).talks.people.length, n, "nobody arrives twice");
