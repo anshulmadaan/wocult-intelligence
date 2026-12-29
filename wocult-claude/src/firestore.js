@@ -1,13 +1,15 @@
 import { b64url, ToolError } from "./lib.js";
 
-let cached = null;
-async function accessToken(env) {
+const kept = new Map();
+// A short-lived Google sign-in for the desk's own login, for the named permissions only.
+export async function googleToken(env, scope) {
+  const cached = kept.get(scope);
   if (cached && cached.email === env.FIREBASE_CLIENT_EMAIL && cached.exp > Date.now() + 60000) return cached.token;
   if (!env.FIREBASE_CLIENT_EMAIL || !env.FIREBASE_PRIVATE_KEY) throw new ToolError("The Firebase secrets have not been added to this Worker yet.");
   const pem = env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, "\n").replace(/-----[^-]+-----/g, "").replace(/[^A-Za-z0-9+/=]/g, "");
   const now = Math.floor(Date.now() / 1000);
   const unsigned = `${b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }))}.${b64url(JSON.stringify({
-    iss: env.FIREBASE_CLIENT_EMAIL.trim(), scope: "https://www.googleapis.com/auth/datastore",
+    iss: env.FIREBASE_CLIENT_EMAIL.trim(), scope,
     aud: "https://oauth2.googleapis.com/token", iat: now, exp: now + 3600
   }))}`;
   let key;
@@ -21,9 +23,11 @@ async function accessToken(env) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.access_token) throw new ToolError("Google did not accept the Firebase service account.");
-  cached = { email: env.FIREBASE_CLIENT_EMAIL, token: data.access_token, exp: Date.now() + Number(data.expires_in || 3600) * 1000 };
-  return cached.token;
+  kept.set(scope, { email: env.FIREBASE_CLIENT_EMAIL, token: data.access_token, exp: Date.now() + Number(data.expires_in || 3600) * 1000 });
+  return data.access_token;
 }
+
+const accessToken = (env) => googleToken(env, "https://www.googleapis.com/auth/datastore");
 
 export function encode(v) {
   if (v === null || v === undefined) return { nullValue: null };

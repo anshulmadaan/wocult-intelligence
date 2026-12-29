@@ -18,6 +18,7 @@ const get = (path) => { const d = docs.get(path); return d && Object.fromEntries
 const json = (d, s = 200) => new MfResponse(JSON.stringify(d), { status: s, headers: { "content-type": "application/json" } });
 
 let sourcePage = null, taskReply = { ok: true }; const taskMail = []; const painted = []; let painterSays = "";
+let noSearch = false; const numbersAsked = [];
 let webPages = {}; const webAsked = [];
 async function outbound(req) {
   const url = new URL(req.url); if (url.href in webPages) { webAsked.push(url.href); const p = webPages[url.href]; return p.to ? new MfResponse(null, { status: 302, headers: { location: p.to } }) : typeof p === "number" ? new MfResponse("no", { status: p }) : new MfResponse(p, { headers: { "content-type": "text/html" } }); }
@@ -25,6 +26,8 @@ async function outbound(req) {
   if (url.host === "source.test" && url.pathname === "/r2.pdf") return new MfResponse(`<nav>Menu India</nav><main><h1>Employer table</h1><p>${"Approvals rose at Amazon and Google this year. ".repeat(30)}</p><table><tr><td>Infosys &amp; TCS: registrations fell 91 per cent</td></tr></table></main>`, { headers: { "content-type": "text/html" } }); if (url.host === "source.test") return new MfResponse(sourcePage || "no", { status: sourcePage ? 200 : 403, headers: { "content-type": "text/html" } }); outside.push(`${req.method} ${url.host}${url.pathname}`);
   if (url.host === "www.googleapis.com" && url.pathname.includes("/jwk/securetoken")) return json({ keys: [{ kid: "k1", ...google.publicKey.export({ format: "jwk" }) }] });
   if (url.host === "oauth2.googleapis.com") return json({ access_token: "t", expires_in: 3600 });
+  if (url.host === "analyticsdata.googleapis.com") { const b = await req.json(), d = b.dimensions?.[0]?.name; numbersAsked.push(url.pathname); return json(d ? { rows: [{ dimensionValues: [{ value: d === "pagePath" ? "/a-story" : "Direct" }], metricValues: [{ value: "9" }, { value: "4" }] }] } : { rows: [{ dimensionValues: [{ value: "week" }], metricValues: [{ value: "40" }, { value: "50" }, { value: "90" }] }] }); }
+  if (url.host === "www.googleapis.com" && url.pathname.startsWith("/webmasters/")) { if (noSearch) return json({ error: { message: "User does not have sufficient permission" } }, 403); if (req.method === "GET") return json({ siteEntry: [{ siteUrl: "https://www.wocult.com/" }] }); const b = await req.json(); return json({ rows: [{ ...(b.dimensions && { keys: ["wocult"] }), clicks: 7, impressions: 70, position: 3.14 }] }); }
   if (url.host === "script.google.com") {
     const now = new Date(Date.now() + 330 * 60000);
     const items = Array.from({ length: trackerRows || 3 }, (_, i) => { const d = new Date(now - i * 60000); return { dateFound: `${d.toISOString().slice(0, 10)} ${d.getUTCHours()}:${String(d.getUTCMinutes()).padStart(2, "0")}`, source: "x.com", headline: i === 1 ? "Repeat story" : i === 2 ? "Repeat  Story!" : `Story ${i} with "}," inside`, link: "https://x.com", theme: "AI at Work", priority: "P1 today", status: "New", whyItMatters: "y".repeat(100) }; });
@@ -42,6 +45,7 @@ async function outbound(req) {
     const { query, variables: v } = await req.json(); assert.equal(req.headers.get("authorization"), "Bearer buf");
     if (/createPost/.test(query)) { if (buffer.refuse === "crash") return json({}, 500); if (buffer.refuse) return json({ data: { createPost: { __typename: "InvalidInputError", message: buffer.refuse } } }); buffer.posts.push(v.input); return json({ data: { createPost: { __typename: "PostActionSuccess", post: { id: "p1" } } } }); }
     if (/channels/.test(query)) return json({ data: { channels: buffer.channels } });
+    if (/posts\(/.test(query)) { assert.deepEqual(v.input.filter.status, ["sent"]); return json({ data: { posts: { edges: [{ node: { id: "p1", text: "Hello", dueAt: "2026-12-28T04:00:00Z", metricsUpdatedAt: "2026-12-29T04:00:00Z", metrics: [{ type: "impressions", value: 120 }] } }] } } }); }
     if (/post\(/.test(query)) return json({ data: { post: { status: buffer.state, externalLink: "https://www.linkedin.com/feed/update/1", error: null } } });
     return json({ data: { account: { organizations: [{ id: "o1" }] } } });
   }
@@ -826,6 +830,14 @@ await test("desk: an ordinary email goes only to Anshul or Divya, once, and cann
   mailWorks = false; const both = { ...ask, to: ["ash", "divya"], subject: "A second email" }; assert.match((await call("desk_email_editor", both)).email.Divya, /^not sent/); mailWorks = true;
   assert.deepEqual((await call("desk_email_editor", both)).email, { Anshul: "sent", Divya: "sent" }); assert.match(sent.at(-2).html, /because you asked for it/);
   for (let i = 0; i < 17; i++) assert.equal((await call("desk_email_editor", { ...ask, subject: `Email number ${i}` })).email.Divya, "sent"); const full = sent.length; assert.match((await call("desk_email_editor", { ...ask, subject: "One too many" })).error, /at most 20/); assert.equal(sent.length, full);
+});
+await test("numbers: visits, searches and posts are read, and one failure does not hide the rest", async () => {
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"), v = async (k) => (await db.prepare("SELECT value FROM meta WHERE key = ?").bind(k).first())?.value, go = async () => { await db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('numbers_now', '1')").run(); await tick(); };
+  await go(); const seen = JSON.parse(await v("numbers:visits")).data; assert.deepEqual(seen.week, { people: 40, visits: 50, views: 90 }); assert.deepEqual(seen.before, { people: 0, visits: 0, views: 0 }); assert.deepEqual(seen.pages, [{ name: "/a-story", views: 9, people: 4 }]);
+  const found = JSON.parse(await v("numbers:searches")).data; assert.deepEqual(found.week, { clicks: 7, shown: 70, place: 3.1 }); assert.equal(found.words[0].name, "wocult");
+  assert.equal(JSON.parse(await v("numbers:linkedin")).data[0].results.impressions, 120, await v("numbers_error:linkedin")); assert.equal(await v("numbers_now"), undefined);
+  const n = numbersAsked.length; await tick(); assert.equal(numbersAsked.length, n, "read once a day only");
+  noSearch = true; await go(); noSearch = false; assert.match(await v("numbers_error:searches"), /403.*sufficient permission/); assert.ok(numbersAsked.length > n && !(await v("numbers_error:visits")));
 });
 await test("desk: status is clear and shows no secrets", async () => { const r = await call("desk_status"); assert.equal(r.publish_code_ready, true); assert.equal(r.replies_by_email, true); assert.ok(!JSON.stringify(r).includes(CODE) && !JSON.stringify(r).includes("tok")); });
 await test("sixth sign-in attempt in a minute is blocked", async () => { let last; for (let i = 0; i < 7; i++) last = await hit(authUrl, { method: "POST", body: new URLSearchParams({ password: "no" }) }); assert.equal(last.status, 429); });

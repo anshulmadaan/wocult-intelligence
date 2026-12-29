@@ -61,3 +61,6 @@ export async function saveDraft(env, { text, tags }) {
   return r.post;
 }
 export const postState = async (env, id) => (await gql(env, "query($input: PostInput!) { post(input: $input) { status externalLink error { message } } }", { input: { id } })).post;
+
+// What the page's latest posts did. Reading only.
+export const postResults = async (env, page, first) => (await gql(env, "query($first: Int, $input: PostsInput!) { posts(first: $first, input: $input) { edges { node { id text dueAt metrics { type name value unit } metricsUpdatedAt } } } }", { first, input: { organizationId: page.organizationId, filter: { status: ["sent"], channelIds: [page.id] } } })).posts.edges.map((e) => e.node);

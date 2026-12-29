@@ -18,6 +18,7 @@ import { TASK_SCHEMA, mailMoved, mailTasks } from "./tasks.js";
 import { EACH_GO, OUTBOX_SCHEMA, batchOf, outboxPage, planOf, planOutbox, runPlan, sendOutbox } from "./outbox.js";
 import { keepPicture, isOurs } from "./pictures.js";
 import { drawSamples, redraw } from "./guide.js";
+import { readNumbers } from "./numbers.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
 
 export const PEOPLE = { ash: { name: "Anshul", email: "ash@wocult.com" }, divya: { name: "Divya", email: "divya@wocult.com" } };
@@ -587,6 +588,7 @@ export function desk(env) {
     await weekly().catch(() => {});
     await clockReminder().catch((e) => setMeta("clock_error", `${now()} ${String(e.message).slice(0, 200)}`));
     await drawSamples(env, db).catch(() => {}); await redraw(env, db).catch(() => {});
+    await readNumbers(env, { meta, setMeta, q }).catch(() => {});
     const askNow = await meta("early_ask"); if (askNow && PEOPLE[askNow]) { await q("DELETE FROM meta WHERE key = 'early_ask'").run(); const { undecided } = await earlyList(db); if (undecided.length) await setMeta("early_asked", `${now()} ${JSON.stringify(await mail("Which of these should reach us early?", (who) => kindsEmail({ sign }, undecided, who), [askNow]))}`); }
     await checkScan().catch(() => {});
     await checkSources(db).then(() => readDocuments(db, env)).catch(() => {});
