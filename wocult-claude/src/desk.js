@@ -509,7 +509,7 @@ export function desk(env) {
       const s = await q("INSERT INTO stories (section, kind, title, angle, source_name, source_url, story_time, recommended, coverage, legal, status, created_at, updated_at) VALUES ('News brief','brief',?,?,?,?,?,0,?,?,'pitched',?,?) RETURNING *", title, angle, g.source ? lead.outlet : `${lead.outlet}, the first we saw`, lead.url, `First published ${istTime(lead.at)}`, g.source ? null : JSON.stringify(list.map((i) => ({ outlet: i.outlet, url: i.url, published: i.at, headline: i.title }))), legal, t, t).first();
       await q("INSERT INTO radar (kind, title, urls, first_at, second_at, at, story_id, who) VALUES ('alert',?,?,?,?,?,?,?)", title, JSON.stringify(all.items.map((i) => i.url)), lead.at, all.topic ? list[1]?.at || null : g.second_at, t, s.id, g.topic ? `topic:${g.topic.id}` : null).run();
       await log(s.id, "claude", "breaking_alert", `${all.topic ? first.size : g.outlets.length} newsrooms`);
-      await mail(`[Wocult #${s.id} v0] ${g.topic ? g.topic.name : "Breaking"}: ${title}`, (who) => pitchEmail({ db, q, sign }, [s], who)).catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
+      await mail(g.topic ? `Alert | ${g.topic.name}: ${title} [Wocult #${s.id} v0]` : `[Wocult #${s.id} v0] Breaking: ${title}`, (who) => pitchEmail({ db, q, sign }, [s], who)).catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
     }
   }
 
