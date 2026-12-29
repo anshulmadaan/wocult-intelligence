@@ -2,7 +2,7 @@
 // It shows stories, opens their windows, and can drop a draft or bring it back. Publishing still needs the 6-digit code on the draft page.
 import { firestore } from "./firestore.js";
 import { PEOPLE, BASE, SCANS, desk, windowLink } from "./desk.js";
-import { todayData, askFollowUp, skip } from "./today.js";
+import { todayData, askFollowUp, skip, complete } from "./today.js";
 import { GUIDES, guide } from "./guide.js";
 
 const APP = "https://intelligence.wocult.com";
@@ -81,6 +81,7 @@ export async function board(request, env) {
       if (!who) return say({ error: "Only Anshul and Divya can do this." }, 403);
       const form = await request.formData().catch(() => null);
       if (form?.get("action") === "followup") { const ok = await askFollowUp(desk(env), who, String(form.get("path") || "")); return say({ ...(!ok && { error: "A follow-up to this story has already been asked for." }), ...(await wide()) }, ok ? 200 : 409); }
+      if (["complete", "reopen"].includes(form?.get("action"))) { const ok = await complete(desk(env), who, String(form.get("kind") || ""), String(form.get("id") || ""), form.get("action") === "reopen"); return say({ ...(!ok && { error: "This has moved on, so nothing was changed." }), ...(await wide()) }, ok ? 200 : 409); }
       if (["skip", "unskip"].includes(form?.get("action"))) { const ok = await skip(desk(env), who, String(form.get("kind") || ""), String(form.get("id") || ""), form.get("action") === "unskip"); return say({ ...(!ok && { error: "This has moved on, so nothing was changed." }), ...(await wide()) }, ok ? 200 : 409); }
       const [id, version] = ["id", "version"].map((k) => Number(form?.get(k))), act = { drop: "drop", back: "bringBack" }[form?.get("action")];
       if (!act || !Number.isInteger(id) || !Number.isInteger(version)) return say({ error: "That did not work." }, 400);

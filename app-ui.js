@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '15.54';
+  var APP_VERSION = '15.55';
   var THEME_KEY = 'wocult_ui_theme';
   var currentSection = 'today';
   var lastDrawerFocus = null;
@@ -57,7 +57,7 @@
   var SHOW_OLD_NAMES = Date.now() < Date.parse('2027-01-13T00:00:00+05:30');
   // Two older pages of cards are still reached by Back. They light up the menu item that replaced them.
   var SAME_PLACE = {editorial:'tracker', webcomm:'comments'};
-  var navCounts = {};
+  var navCounts = {}, foldedGroup = '';
   window.setNavCounts = function (counts) { if (JSON.stringify(counts) === JSON.stringify(navCounts)) return; navCounts = counts; renderAppShell(); };
   // Opens one of the older full screens straight from the menu, leaving whatever was open cleanly.
   function openAppScreen(name, id) {
@@ -106,11 +106,16 @@
         button.setAttribute('data-nav', item.id);
         if (own) { button.setAttribute('data-section', item.id); button.setAttribute('aria-current', on ? 'page' : 'false'); }
         button.innerHTML = (child ? '' : svg(item.icon,'app-nav-icon')) + '<span class="app-nav-label">'+safe(item.label)+(SHOW_OLD_NAMES && item.was ? '<small>'+safe(item.was)+'</small>' : '')+'</span>'+(count ? '<span class="app-nav-count" aria-label="'+Number(count)+' waiting">'+Number(count)+'</span>' : '');
-        button.addEventListener('click', function(){ closeAppDrawer(); item.action(); });
+        if (kids.length) button.setAttribute('aria-expanded', String(inside && foldedGroup !== item.id));
+        button.addEventListener('click', function(){
+          // A second click on the group you are in folds it, and the next one opens it again. The page stays as it is.
+          if (inside) { foldedGroup = foldedGroup === item.id ? '' : item.id; renderAppShell(); return; }
+          foldedGroup = ''; closeAppDrawer(); item.action();
+        });
         box.appendChild(button);
         if (!kids.length) return;
         var list = document.createElement('div');
-        list.className = 'app-nav-group' + (on || inside ? ' open' : ''); list.setAttribute('role','group'); list.setAttribute('aria-label', item.label);
+        list.className = 'app-nav-group' + (inside && foldedGroup !== item.id ? ' open' : '') + (foldedGroup === item.id ? ' folded' : ''); list.setAttribute('role','group'); list.setAttribute('aria-label', item.label);
         kids.forEach(function(k){ add(k, list, true); });
         box.appendChild(list);
       };

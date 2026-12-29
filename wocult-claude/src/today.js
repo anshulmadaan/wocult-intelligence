@@ -12,7 +12,7 @@ export function nextScan(hours, now = Date.now()) {
 
 export async function todayData(d, hours, now = Date.now()) {
   const start = new Date(Date.parse(new Date(now + IST).toISOString().slice(0, 10) + "T00:00:00Z") - IST).toISOString();
-  const { results: kept } = await d.q("SELECT key, value FROM meta WHERE key IN ('goals','numbers:visits','numbers:searches','numbers:linkedin') OR key LIKE 'numbers_error:%' OR key LIKE 'followup:%' OR key LIKE 'skip:%'").all();
+  const { results: kept } = await d.q("SELECT key, value FROM meta WHERE key IN ('goals','numbers:visits','numbers:searches','numbers:linkedin') OR key LIKE 'numbers_error:%' OR key LIKE 'followup:%' OR key LIKE 'skip:%' OR key LIKE 'completed:%'").all();
   const m = Object.fromEntries(kept.map((r) => [r.key, r.value])), part = (k) => parse(m[`numbers:${k}`]);
   const { results: ev } = await d.q("SELECT type, count(*) AS n, max(at) AS last FROM events WHERE at >= ? AND type IN ('published','social_posted','insta_posted','reel_posted','pitched') GROUP BY type", start).all();
   const did = (t) => ev.find((e) => e.type === t) || { n: 0 }, v = part("visits"), s = part("searches"), l = part("linkedin");
@@ -24,6 +24,7 @@ export async function todayData(d, hours, now = Date.now()) {
     now: { people: week?.people ?? null, people_before: v?.data.before?.people ?? null, clicks: s?.data.week?.clicks ?? null, clicks_until: s?.data.until ?? null, linkedin: shown.length ? Math.max(...shown) : null, share },
     top: top && share >= 10 ? { ...top, share, asked: Boolean(m[`followup:${top.path}`]) } : null,
     skips: Object.fromEntries(Object.keys(m).filter((k) => k.startsWith("skip:")).map((k) => [k.slice(5), parse(m[k])])),
+    completed: Object.fromEntries(Object.keys(m).filter((k) => k.startsWith("completed:")).map((k) => [k.slice(10), parse(m[k])])),
     trouble: Object.keys(m).filter((k) => k.startsWith("numbers_error:")).map((k) => k.slice(14))
   };
 }
@@ -63,5 +64,30 @@ export async function skip(d, who, kind, id, back) {
   let version = 0;
   if (TABLES[kind]) { const row = await d.q(`SELECT version FROM ${TABLES[kind]} WHERE story_id = ? AND status = 'with_editors'`, Number(id)).first(); if (!row) return false; version = row.version; }
   await d.setMeta(key, JSON.stringify({ who, at: new Date().toISOString(), version })); await note("post_dropped");
+  return true;
+}
+
+// Marks something as finished, or takes that back (Anshul, 29 December 2026). A post counts as posted from then on, so the desk will not send it again.
+// For a guest's work it only says that an editor has dealt with it. A web story is finished by publishing it, which needs the code, so it is not here.
+export async function complete(d, who, kind, id, back) {
+  if (!["linkedin", "instagram", "podcast", "writer"].includes(kind) || !/^[A-Za-z0-9_-]{1,80}$/.test(id)) return false;
+  const key = `completed:${kind}:${id}`, at = new Date().toISOString(), table = TABLES[kind], sent = `${kind === "linkedin" ? "social" : "insta"}_post:${id}`;
+  if (back) {
+    const was = parse((await d.q("SELECT value FROM meta WHERE key = ?", key).first())?.value); if (!was) return false;
+    if (table) {
+      const r = await d.q(`UPDATE ${table} SET status = ?, updated_at = ? WHERE story_id = ? AND version = ? AND status = 'posted'`, was.was, at, Number(id), was.version).run(); if (!r.meta.changes) return false;
+      if (was.noted) await d.q("DELETE FROM meta WHERE key = ?", sent).run();
+      await d.log(Number(id), who, "post_reopened", kind);
+    }
+    await d.q("DELETE FROM meta WHERE key = ?", key).run(); return true;
+  }
+  const note = { who, at };
+  if (table) {
+    const row = await d.q(`SELECT version, status FROM ${table} WHERE story_id = ? AND status IN ('with_editors','post_unsure')`, Number(id)).first(); if (!row) return false;
+    const r = await d.q(`UPDATE ${table} SET status = 'posted', updated_at = ? WHERE story_id = ? AND version = ? AND status = ?`, at, Number(id), row.version, row.status).run(); if (!r.meta.changes) return false;
+    const mine = await d.q("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", sent, JSON.stringify({ who })).run();
+    Object.assign(note, { was: row.status, version: row.version, noted: !!mine.meta.changes }); await d.log(Number(id), who, "post_completed", kind);
+  }
+  await d.setMeta(key, JSON.stringify(note)); await d.q("DELETE FROM meta WHERE key = ?", `skip:${kind}:${id}`).run();
   return true;
 }
