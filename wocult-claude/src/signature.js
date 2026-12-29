@@ -8,11 +8,14 @@ const FONT = "font-family:Arial,Helvetica,sans-serif", LINK = "color:#111111;tex
 // Outlook on phones shrinks pictures to their column. The column is fixed, and the height follows the width, so the logo stays square.
 const card = (src) => `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse"><tr><td width="72" style="width:72px;min-width:72px;padding:0 16px 0 0;vertical-align:middle"><div style="width:72px"><img src="${src}" width="72" height="72" alt="Wocult" style="display:block;width:72px;height:auto;max-width:none;border:0"></div></td><td style="border-left:3px solid #FFC500;padding:0 0 0 16px;vertical-align:middle;${FONT};color:#111111"><div style="font-family:Georgia,'Times New Roman',serif;font-size:19px;line-height:25px;font-weight:bold">Divya Madaan</div><div style="font-size:14px;line-height:21px">Co-founder, Wocult</div><div style="font-size:12px;line-height:18px;color:#6B665F;padding:5px 0 3px">Everything that matters to your working life, in one place.</div><div style="font-size:12px;line-height:18px"><a href="https://www.wocult.com" style="${LINK}">wocult.com</a> &nbsp;|&nbsp; <a href="https://www.linkedin.com/company/wocult/" style="${LINK}">LinkedIn</a> &nbsp;|&nbsp; <a href="https://www.instagram.com/wocult/" style="${LINK}">Instagram</a></div></td></tr></table>`;
 
+// Words between ** and ** are bold (Anshul, 29 December 2026).
+const bold = (html) => html.replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>");
+export const unmarked = (text) => text.replace(/\*\*([^*\n]+)\*\*/g, "$1");
 // For the page where an editor reads the email before it goes.
-export const signedForPage = (text) => (PLAIN.test(text) ? `<p style="white-space:pre-wrap">${escapeHtml(text.replace(PLAIN, "\n\nThanks,"))}</p>${card(`data:image/png;base64,${LOGO}`)}` : `<p style="white-space:pre-wrap">${escapeHtml(text)}</p>`);
+export const signedForPage = (text) => (PLAIN.test(text) ? `<p style="white-space:pre-wrap">${bold(escapeHtml(text.replace(PLAIN, "\n\nThanks,")))}</p>${card(`data:image/png;base64,${LOGO}`)}` : `<p style="white-space:pre-wrap">${bold(escapeHtml(text))}</p>`);
 // For the email itself. Without the usual sign-off, the email stays plain text.
 export const signedForMail = (text) => {
   if (!PLAIN.test(text)) return {};
-  const paras = text.replace(PLAIN, "\n\nThanks,").split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px">${escapeHtml(p).replace(/\n/g, "<br>").replace(/\bdesk@wocult\.com\b/g, `<a href="mailto:desk@wocult.com" style="${LINK}">desk@wocult.com</a>`).replace(/\(((?:www\.)?wocult\.com)\)/g, `(<a href="https://www.wocult.com" style="${LINK}">$1</a>)`)}</p>`).join("");
+  const paras = text.replace(PLAIN, "\n\nThanks,").split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px">${bold(escapeHtml(p)).replace(/\n/g, "<br>").replace(/\bdesk@wocult\.com\b/g, `<a href="mailto:desk@wocult.com" style="${LINK}">desk@wocult.com</a>`).replace(/\(((?:www\.)?wocult\.com)\)/g, `(<a href="https://www.wocult.com" style="${LINK}">$1</a>)`)}</p>`).join("");
   return { html: `<div style="${FONT};font-size:14px;line-height:21px;color:#111111">${paras}${card("cid:wocult-logo")}</div>`, logo: LOGO };
 };

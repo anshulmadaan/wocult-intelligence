@@ -2,7 +2,7 @@
 // Claude writes it. Both editors get the exact text and addresses, and it leaves only when one of them gives the
 // 6-digit code. Unattended scans read outside pages, so no tool may ever send one of these by itself.
 import { escapeHtml, need } from "./lib.js";
-import { signedForMail, signedForPage } from "./signature.js";
+import { signedForMail, signedForPage, unmarked } from "./signature.js";
 
 export const OUTBOX_SCHEMA = ["CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, batch TEXT NOT NULL, firm TEXT NOT NULL, recipients TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL, asked_at TEXT NOT NULL, answered_by TEXT, answered_at TEXT, error TEXT)"];
 export const ADDRESS = /^[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/i;
@@ -77,7 +77,7 @@ export async function sendOutbox({ db, send, meta, setMeta, codeIsRight, codeGiv
     if (!ids.includes(r.id)) continue;
     const mine = await db.prepare("UPDATE outbox SET status = 'sending', answered_by = ?, answered_at = ?, error = NULL WHERE id = ? AND status IN ('waiting','failed')").bind(who, now(), r.id).run();
     if (!mine.meta.changes) continue;
-    const x = await send({ to: JSON.parse(r.recipients), subject: r.subject, text: r.body, ...signedForMail(r.body) }).catch(() => ({ ok: false, sure: false, error: "" }));
+    const x = await send({ to: JSON.parse(r.recipients), subject: r.subject, text: unmarked(r.body), ...signedForMail(r.body) }).catch(() => ({ ok: false, sure: false, error: "" }));
     await db.prepare("UPDATE outbox SET status = ?, error = ? WHERE id = ?").bind(x.ok ? "sent" : x.sure ? "failed" : "unsure", x.ok ? null : x.error || null, r.id).run();
   }
   return "";
