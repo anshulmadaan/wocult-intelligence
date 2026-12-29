@@ -64,9 +64,9 @@ export async function mediaItems(db, hours) {
   const seen = new Set(); return results.filter((r) => r.at < new Date(Date.now() + HOUR).toISOString() && !seen.has(r.url) && seen.add(r.url)).map((r) => ({ ...r, outlet: r.outlet.split(":")[0].replace(/ Profit$/, "") }));
 }
 // Stories we have already sent, so nobody hears about one twice.
-async function ours(db) { return (await db.prepare("SELECT id, title, source_url, coverage, created_at, status, chosen_at FROM stories WHERE created_at > ?").bind(ago(24 * 10)).all()).results.map((s) => ({ ...s, urls: new Set([s.source_url, ...JSON.parse(s.coverage || "[]").map((c) => c.url)]), heads: [s.title, ...JSON.parse(s.coverage || "[]").slice(0, 4).map((c) => c.headline || "")] })); }
-// Pass means not now, so a story passed more than a day ago can show up again.
-const notPassed = (mine) => mine.filter((s) => s.status !== "passed" || (s.chosen_at || "") > ago(24));
+async function ours(db) { return (await db.prepare("SELECT id, title, source_url, coverage, created_at, status, chosen_at, EXISTS (SELECT 1 FROM meta WHERE key = 'deleted:' || stories.id) AS deleted FROM stories WHERE created_at > ?1 OR id IN (SELECT CAST(substr(key, 9) AS INTEGER) FROM meta WHERE key LIKE 'deleted:%')").bind(ago(24 * 10)).all()).results.map((s) => ({ ...s, urls: new Set([s.source_url, ...JSON.parse(s.coverage || "[]").map((c) => c.url)]), heads: [s.title, ...JSON.parse(s.coverage || "[]").slice(0, 4).map((c) => c.headline || "")] })); }
+// Pass means not now, so a story passed more than a day ago can show up again. A deleted one never does.
+const notPassed = (mine) => mine.filter((s) => s.status !== "passed" || s.deleted || (s.chosen_at || "") > ago(24));
 const haveIt = (g, mine, idf) => mine.find((s) => g.items.some((i) => s.urls.has(i.url) || s.heads.some((h) => alike(i.title, h, idf) >= 0.4)) || (g.company && Date.parse(s.created_at) > Date.now() - 24 * HOUR && companyIn(s.title) === g.company));
 const secondAt = (g) => { const seen = new Set(); for (const i of [...g.items].sort((a, b) => a.at.localeCompare(b.at))) { seen.add(i.outlet); if (seen.size === 2) return i.at; } return null; };
 

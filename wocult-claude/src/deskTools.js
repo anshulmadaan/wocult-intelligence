@@ -60,7 +60,7 @@ const artwork = {
   slides: z.array(z.object({ title: line(5, 60), paragraphs: z.array(line(10, 170)).max(2).optional(), rows: z.array(z.object({ label: line(2, 60), value: z.string().max(12).optional() }).strict()).max(4).optional().describe("A short list. Add a value to show it in large type on the right"), highlight: z.string().max(100).optional().describe("One line in the coloured box"), drawing_url: z.string().max(1500).optional().describe("look drawn only: the address of this slide's own drawing") }).strict()).min(3).max(7).optional().describe("carousel: the slides after the cover, which is made from title and photo")
 };
 
-const HOW_LATE = "We told the editors about these stories hours after other newsrooms had them, and an editor has said that this kind of news should reach us early (method, step 12). Only the editors decide that: never add a kind of news for any other story. If the_editor_wants is there, keep to what it says, no wider. For each one: think what KIND of news it was, not this one story. Find where that kind of news begins, such as an exchange filing, a regulator, a company newsroom or a research firm, and if we do not watch that place, add it with desk_save_source. Then give the fix in desk_scan_done under delay_fixes. The desk tests your words against three days of real headlines and says so if they miss the late story or catch too much. A story whose why says that an editor marked it Delayed or Super delayed comes first: the editor saw it was old. Find out when it really began and which step should have told us, and read what the editor wrote. If the fault was not the kind of news, for example a slow feed or an old story sent as new, say what must change in other_fix.";
+const HOW_LATE = "We told the editors about these stories hours after other newsrooms had them, and an editor has said that this kind of news should reach us early (method, step 12). Only the editors decide that: never add a kind of news for any other story. If the_editor_wants is there, keep to what it says, no wider. For each one: think what KIND of news it was, not this one story. Find where that kind of news begins, such as an exchange filing, a regulator, a company newsroom or a research firm, and if we do not watch that place, add it with desk_save_source. Then give the fix in desk_scan_done under delay_fixes. The desk tests your words against three days of real headlines and says so if they miss the late story or catch too much. A story whose why says that an editor marked it Delayed or Super delayed comes first: the editor saw it was old. Interesting but delayed means more: the editor likes this kind of story, so also find sources where the next ones start and cover them before others do. Find out when it really began and which step should have told us, and read what the editor wrote. If the fault was not the kind of news, for example a slow feed or an old story sent as new, say what must change in other_fix.";
 
 export function deskTools(env, read, write) {
   const open = async () => { const d = desk(env); await d.setup(); return d; };
@@ -142,6 +142,12 @@ export function deskTools(env, read, write) {
     if (pick) {
       const { results: before } = await d.q("SELECT id, title FROM stories WHERE created_at > ?", ago(60 * 24 * 30)).all(), idf = weights([...before, ...a.pitches].map((s) => s.title)), same = before.find((s) => alike(s.title, pick.title, idf) >= 0.45);
       need(!same, `Our pick, "${pick.title}", is close to #${same?.id}: ${same?.title}. Pick a new idea, or give the real news since then in whats_new.`);
+    }
+    // Deleted means never again (Anshul, 29 December 2026). The same story under another headline or link counts too.
+    const { results: gone } = await d.q("SELECT id, title, source_url, coverage FROM stories WHERE status = 'passed' AND id IN (SELECT CAST(substr(key, 9) AS INTEGER) FROM meta WHERE key LIKE 'deleted:%')").all();
+    if (gone.length && fresh.length) {
+      const { results: all } = await d.q("SELECT title FROM stories ORDER BY id DESC LIMIT 400").all(), idf = weights([...all, ...fresh].map((s) => s.title));
+      for (const p of fresh) { const hit = gone.find((s) => s.source_url === p.source_url || alike(s.title, p.title, idf) >= 0.45 || JSON.parse(s.coverage || "[]").some((c) => c.url === p.source_url)); need(!hit, `An editor deleted this story as #${hit?.id}: ${hit?.title}. Deleted means never again, so leave "${p.title}" out.`); }
     }
     for (const p of a.pitches) {
       need(httpUrl(p.source_url), `The source link for "${p.title}" must be a full web address.`);
@@ -444,7 +450,7 @@ export function deskTools(env, read, write) {
   });
 
   read("desk_list", "List desk stories", "Every story the desk has pitched, with its section, answer and link. Use it to keep the Pitch log up to date and avoid repeats.", { days: z.number().int().min(1).max(120).default(30) }, async (a) => {
-    const d = await open(), { results } = await d.q("SELECT * FROM stories WHERE updated_at > ? ORDER BY id DESC LIMIT 300", ago(a.days * 1440)).all();
-    return { stories: results.map((s) => ({ id: s.id, pitched: ist(s.created_at), section: s.section, kind: s.kind, title: s.title, status: s.status, answered_by: PEOPLE[s.chosen_by]?.name || null, story_time: s.story_time, source_name: s.source_name, source_url: s.source_url, needs_ajay: Boolean(s.legal), draft_version: s.version, live_url: s.live_url })) };
+    const d = await open(), { results } = await d.q("SELECT *, EXISTS (SELECT 1 FROM meta WHERE key = 'deleted:' || stories.id) AS deleted FROM stories WHERE updated_at > ? ORDER BY id DESC LIMIT 300", ago(a.days * 1440)).all();
+    return { stories: results.map((s) => ({ id: s.id, pitched: ist(s.created_at), section: s.section, kind: s.kind, title: s.title, status: s.deleted ? "deleted by an editor: never send it again" : s.status, answered_by: PEOPLE[s.chosen_by]?.name || null, story_time: s.story_time, source_name: s.source_name, source_url: s.source_url, needs_ajay: Boolean(s.legal), draft_version: s.version, live_url: s.live_url })) };
   });
 }

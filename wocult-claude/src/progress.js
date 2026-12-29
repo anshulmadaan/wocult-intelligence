@@ -69,10 +69,11 @@ export async function storyState(d, s, who, { link, names, idea, richText, holdT
   if (s.status === "work_requested") return at0(0, await working(d, s, "work", s.claimed_at, at));
   if (s.status === "changes_requested") return at0(1, await working(d, s, "changes", s.claimed_at, at));
   if (s.status === "passed" && s.version > 0) return at0(1, box("done", `${s.chosen_by === who ? "You have" : `${other(s.chosen_by)} has`} dropped this story`, "<p>It will not be published. To work on it again, bring it back from the Desk screen in Wocult Intelligence.</p>"));
+  if (s.status === "passed" && (await d.meta(`deleted:${s.id}`))) return at0(0, box("done", `${s.chosen_by === who ? "You have" : `${other(s.chosen_by)} has`} deleted this idea`, "<p>This story will not come back.</p>"));
   if (s.status === "passed") return at0(0, box("done", `${s.chosen_by === who ? "You have" : `${other(s.chosen_by)} has`} passed this idea`, "<p>That means not now. Similar news will still come, and this story may return if something changes.</p>"));
   if (s.status === "pitched") {
     const last = await d.q("SELECT type, text FROM events WHERE story_id = ? AND type IN ('desk_note','pitched_again') ORDER BY id DESC LIMIT 1", s.id).first(), stopped = last?.type === "desk_note";
-    const act = async (a) => link("pick", s.id, a, who), parked = await d.q("SELECT 1 FROM meta WHERE key = ?", `later:${s.id}:${who}`).first(), buttons = `${go(await act("draft"), stopped ? "Try the draft again" : "Draft it", true)} ${go(await act("work"), "Change the idea")} ${parked ? "" : `${go(await act("later"), "Later")} `}${go(await act("pass"), "Pass")}`;
+    const act = async (a) => link("pick", s.id, a, who), parked = await d.q("SELECT 1 FROM meta WHERE key = ?", `later:${s.id}:${who}`).first(), buttons = `${go(await act("draft"), stopped ? "Try the draft again" : "Draft it", true)} ${go(await act("work"), "Change the idea")} ${parked ? "" : `${go(await act("later"), "Later")} `}${go(await act("pass"), "Pass")} ${go(await act("delete"), "Delete")}`;
     return at0(0, stopped ? box("problem", "We could not finish this one", `${richText(last.text)}<p>${buttons}</p>`) : box("ready", parked ? "You parked this idea for later" : last ? "The new version of the idea is ready" : "This idea is waiting for an answer", `${idea}<p>${buttons}</p>`));
   }
   if (s.status === "publishing") return at0(1, box("working", "Putting the story live", "<p>This takes a few seconds.</p>"));

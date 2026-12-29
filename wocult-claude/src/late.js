@@ -6,7 +6,7 @@ import { approveKind } from "./early.js";
 import { kinds } from "./delays.js";
 
 const HOUR = 3600000, now = () => new Date().toISOString(), ago = (h) => new Date(Date.now() - h * HOUR).toISOString();
-export const LEVELS = { late: "Delayed", very: "Super delayed" };
+export const LEVELS = { late: "Delayed", very: "Super delayed", keen: "Interesting but delayed" };
 export const OLD = 24, LATE = 12;
 
 // The first report of this story in five days of headlines. A second newsroom, or a new version of an old report, does not make a story new.
@@ -27,7 +27,7 @@ export async function reportLate(db, s, name, level, note = "") {
   // A kind of news we already watch, and an editor calls late, no longer waits for a second newsroom (method, step 12).
   const match = (await kinds(db)).find((k) => k.newsrooms > 1 && heads.some((h) => k.fits(h))); if (match) { await db.prepare("UPDATE kinds SET newsrooms = 1 WHERE id = ?").bind(match.id).run(); await approveKind(db, match.id, name); }
   const changed = match ? `From now on the desk tells you about "${match.label}" as soon as one newsroom has it.` : "";
-  const detail = `${name} marked this alert "${LEVELS[level]}".${at ? ` The first report we can find was ${hours} hours before the alert${found && found.at === at ? `, in ${found.outlet}` : ""}.` : ""}${changed ? ` ${changed}` : ""}${note ? ` ${name} wrote: ${note}` : ""}`;
+  const detail = `${name} marked this story "${LEVELS[level]}".${level === "keen" ? " Our readers want this kind of story, so look for the next ones early, before other newsrooms have them." : ""}${at ? ` The first report we can find was ${hours} hours before we sent it${found && found.at === at ? `, in ${found.outlet}` : ""}.` : ""}${changed ? ` ${changed}` : ""}${note ? ` ${name} wrote: ${note}` : ""}`;
   await db.prepare("INSERT INTO delays (story_id, title, hours, had_it_at, cause, detail, status, at) VALUES (?1,?2,?3,?4,'reported',?5,'open',?6) ON CONFLICT(story_id) DO UPDATE SET hours = max(hours, ?3), cause = 'reported', detail = ?5, status = 'open', fix = NULL, fixed_at = NULL, kind_id = NULL, at = ?6").bind(s.id, s.title, hours, at || null, detail, now()).run();
   return { at, hours, outlet: found && found.at === at ? found.outlet : null, changed };
 }
