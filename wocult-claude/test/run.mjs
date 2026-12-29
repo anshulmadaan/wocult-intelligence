@@ -17,7 +17,7 @@ const put = (path, obj) => docs.set(path, { fields: Object.fromEntries(Object.en
 const get = (path) => { const d = docs.get(path); return d && Object.fromEntries(Object.entries(d.fields).map(([k, v]) => [k, U(v)])); };
 const json = (d, s = 200) => new MfResponse(JSON.stringify(d), { status: s, headers: { "content-type": "application/json" } });
 
-let sourcePage = null;
+let sourcePage = null, taskReply = { ok: true }; const taskMail = [];
 let webPages = {}; const webAsked = [];
 async function outbound(req) {
   const url = new URL(req.url); if (url.href in webPages) { webAsked.push(url.href); const p = webPages[url.href]; return p.to ? new MfResponse(null, { status: 302, headers: { location: p.to } }) : typeof p === "number" ? new MfResponse("no", { status: p }) : new MfResponse(p, { headers: { "content-type": "text/html" } }); }
@@ -31,6 +31,7 @@ async function outbound(req) {
   }
   if (url.host === "mail.test") {
     if (url.pathname === "/send") { const m = await req.json(); if (!mailWorks) return json({ ok: false, error: "busy" }); sent.push(m); return json({ ok: true }); }
+    if (url.pathname === "/task") { taskMail.push(await req.json()); return json(taskReply); }
     if (url.pathname === "/inbox") return json(inbox);
     if (url.pathname === "/outside") { outsideMail.push(await req.json()); return json(outsideReply); }
     return json({ ok: true, can_send: true, can_read: true });
@@ -91,7 +92,7 @@ const CODE = "735194";
 const PICS = [1, 2, 3].map((n) => ({ kind: "photo", url: `https://img.test/${n}.jpg`, alt: `Option number ${n}`, credit: `Photo by Person ${n} on Unsplash`, source_url: `https://unsplash.com/photos/${n}` }));
 const mailStub = `import { WorkerEntrypoint } from "cloudflare:workers";
 const go = async (p, b) => (await fetch("https://mail.test/" + p, { method: "POST", body: JSON.stringify(b ?? {}) })).json();
-export class DeskMail extends WorkerEntrypoint { send(m) { return go("send", m); } outside(m) { return go("outside", m); } inbox(s) { return go("inbox", s); } status() { return go("status"); } }
+export class DeskMail extends WorkerEntrypoint { send(m) { return go("send", m); } outside(m) { return go("outside", m); } task(m) { return go("task", m); } inbox(s) { return go("inbox", s); } status() { return go("status"); } }
 export class Browser extends WorkerEntrypoint { quickAction(kind, o) { return fetch("https://browser.test/", { method: "POST", body: JSON.stringify({ kind, ...o }) }); } }
 export default { fetch: () => new Response("x") };`;
 const mf = new Miniflare({ workers: [{ name: "wocult-claude", d1Databases: { DESK_DB: "desk" }, r2Buckets: ["DESK_ART"], serviceBindings: { DESK_MAIL: { name: "mail", entrypoint: "DeskMail" }, BROWSER: { name: "mail", entrypoint: "Browser" } }, modules: [{ type: "ESModule", path: "index.js", contents: readFileSync("dist/index.js", "utf8") }], compatibilityDate: "2026-04-26", kvNamespaces: ["OAUTH_KV"], ratelimits: { LOGIN_LIMITER: { namespace_id: "7301", simple: { limit: 5, period: 60 } } }, outboundService: outbound,
@@ -531,6 +532,16 @@ await test("desk: original ideas have their own section, start from a document, 
   const mine = { why_ours: "Nearly everyone at work says they are tired, and rest does not fix every kind.", angles: own.angles, proof: [{ name: "Guide <to> fatigue, 2024", url: "https://papers.example/guide", shows: "Tiredness is physical, mental or emotional, and each can come alone." }, { name: "Work fatigue study, 2015", url: "https://papers.example/three", shows: "The three kinds can be measured apart in 2,477 people." }], who_sends: "Someone who is always tired, to the friend who says sleep more" }, ownPitch = { title: "Which kind of tired are you", section: "Work Culture", source_url: "https://papers.example/guide", original: undefined, our_own: mine, coverage: undefined };
   assert.match((await go({}, { no_own: "" })).error, /no idea of our own/); assert.match((await go({ ...ownPitch, original: own })).error, /not both/); assert.match((await go({ ...ownPitch, our_own: { ...mine, proof: [mine.proof[0], { ...mine.proof[1], url: "https://www.dailytest.example/a" }] } })).error, /not a media report/);
   n = sent.length; r = await go(ownPitch, { no_own: "", no_original: "Read 14 new papers and two filings. None said anything new for our readers." }); assert.ok(r.ids, JSON.stringify(r)); assert.match(sent[n].html, /Original ideas<\/h1>.*None this time.*Ideas of our own<\/h1>.*Which kind of tired.*Why it matters now.*What it rests on.*Guide &lt;to&gt; fatigue.*Who would send it to whom.*More story ideas<\/h1>.*A walk for Sunday/s); assert.ok(!/How we checked/.test(sent[n].html));
+});
+await test("tasks: a new task is emailed once to the person who got it", async () => {
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"), at = (n) => new Date(Date.now() + n * 1000).toISOString(), from = (v) => db.prepare("INSERT INTO meta (key, value) VALUES ('tasks_from', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(v).run();
+  put("staff_access/harvi@wocult.com", { email: "harvi@wocult.com", name: "Harvi Lade", status: "active", role: "staff" }); put("staff_access/left@wocult.com", { email: "left@wocult.com", name: "Left", status: "revoked", role: "staff" });
+  const task = (o) => ({ title: "Fix the <b>banner</b>", description: "Line one\nLine two", priority: "high", dueDate: "2027-01-04", assignedToEmail: "harvi@wocult.com", assignedToName: "Harvi Lade", createdByEmail: "ash@wocult.com", createdByName: "Anshul Madan", status: "open", ...o });
+  put("todos/old", task({ createdAt: at(-500) })); await from(at(-100)); put("todos/t1", task({ createdAt: at(-50) })); put("todos/t2", task({ createdAt: at(-40), assignedToEmail: "left@wocult.com" })); put("todos/t3", task({ createdAt: at(-30), createdByEmail: "harvi@wocult.com", dueDate: null }));
+  taskReply = { ok: false, sure: true, error: "Busy" }; await tick(); assert.equal(taskMail.length, 1); taskReply = { ok: true }; taskMail.length = 0;
+  await tick(); assert.deepEqual(taskMail.map((m) => m.to), ["harvi@wocult.com", "harvi@wocult.com"]); assert.equal(taskMail[0].subject, "New task from Anshul Madan: Fix the <b>banner</b>"); assert.match(taskMail[0].html, /Hello Harvi,.*Anshul Madan has given you a task.*&lt;b&gt;banner.*Line one\nLine two.*High.*Monday, 4 January 2027/s); assert.match(taskMail[1].html, /for yourself.*No date set/s);
+  await tick(); assert.equal(taskMail.length, 2, "each task once"); taskReply = { ok: false, sure: false }; put("todos/t4", task({ createdAt: at(-1) })); await tick(); await tick(); assert.equal(taskMail.length, 3, "an unclear answer is never repeated"); taskReply = { ok: true };
+  for (const k of ["old", "t1", "t2", "t3", "t4"]) docs.delete(`todos/${k}`);
 });
 await test("desk: a scan that stops is reported once; a finished one is not", async () => {
   const db = await mf.getD1Database("DESK_DB", "wocult-claude"), old = (await db.prepare("SELECT id, created_at FROM stories").all()).results; await db.prepare("UPDATE stories SET created_at = '2020-01-01T00:00:00Z'").run(); await db.prepare("DELETE FROM meta WHERE key LIKE 'scan_%'").run();

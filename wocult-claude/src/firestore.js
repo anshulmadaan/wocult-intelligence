@@ -31,6 +31,7 @@ export function encode(v) {
   if (typeof v === "number") return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
   if (typeof v === "string") return { stringValue: v };
   if (Array.isArray(v)) return { arrayValue: { values: v.map(encode) } };
+  if (typeof v._timestamp === "string") return { timestampValue: v._timestamp };
   return { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, encode(x)])) } };
 }
 export function decode(v) {

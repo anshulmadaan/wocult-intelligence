@@ -12,6 +12,7 @@ import { SITE_SCHEMA, readPage, answerSite, siteAnswer, sitesToAsk, sitesWaiting
 import { LEARN_SCHEMA, allRules, answerRule, changesAStory, ruleOf } from "./learn.js";
 import { DELAY_SCHEMA, gap, kindOf, kinds, replay, startKinds } from "./delays.js";
 import { A_DAY, EACH_A_DAY, TOPIC_SCHEMA, addTopic, allTopics, answerTopic, awake, fromTheSource, newFor, startTopics, topicById, topicOf, tryTopics } from "./topics.js";
+import { TASK_SCHEMA, mailTasks } from "./tasks.js";
 import { EACH_GO, OUTBOX_SCHEMA, batchOf, outboxPage, planOf, planOutbox, runPlan, sendOutbox } from "./outbox.js";
 import { keepPicture, isOurs } from "./pictures.js";
 import { drawSamples } from "./guide.js";
@@ -36,7 +37,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS reels (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS events_story ON events (story_id, type, at)",
   "CREATE INDEX IF NOT EXISTS stories_status ON stories (status, updated_at)",
-  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...DELAY_SCHEMA, ...TOPIC_SCHEMA
+  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...TASK_SCHEMA, ...DELAY_SCHEMA, ...TOPIC_SCHEMA
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
 const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
@@ -538,6 +539,8 @@ export function desk(env) {
 
   async function tick() {
     await setup();
+    // New tasks on the To-do page, one email each to the person who got the task.
+    await mailTasks(env, { q, meta, setMeta }).catch((e) => setMeta("tasks_error", `${now()} ${String(e.message).slice(0, 200)}`));
     // Emails an editor has already agreed to with the code, at the hour they chose. That minute does nothing else, to stay inside Cloudflare's limits.
     const gone = await runPlan({ db, send: (m) => env.DESK_MAIL.outside(m), meta, setMeta, sign, same: sameSecret }).catch(async (e) => { await setMeta("outbox_told", `${now()} plan: ${String(e.message).slice(0, 200)}`); return null; });
     if (gone) { if (gone.rows) await mail(gone.stopped ? "The 9 am emails stopped" : "The 9 am emails have gone out", (who) => plannedEmail({ sign }, gone, who)); return; }

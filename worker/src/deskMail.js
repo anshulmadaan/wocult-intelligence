@@ -17,6 +17,18 @@ export async function deskSend(env, { to, subject, html } = {}, send = sendMicro
   }
 }
 
+// A new task on the To-do page, from studio@wocult.com. The desk calls this only for an active member of the team.
+export async function deskTask(env, { to, subject, html } = {}, send = sendMicrosoftMail) {
+  if (typeof subject !== 'string' || !subject.trim() || typeof html !== 'string' || html.length > 60000) return { ok: false, sure: true, error: 'The email is empty or too long.' };
+  try {
+    await send(env, { to, subject: subject.replace(/[\r\n]+/g, ' ').slice(0, 240), html });
+    return { ok: true };
+  } catch (error) {
+    const { stage, status, code, message } = safeMailDiagnostic(error);
+    return { ok: false, sure: stage === 'token' || (status >= 400 && status < 500) || code === 'invalid_recipient', error: message, code };
+  }
+}
+
 // Email to people outside Wocult, from desk@wocult.com. The desk calls this only after an editor has approved
 // the exact text and address with the 6-digit code (wocult-claude/src/outbox.js).
 export async function deskOutside(env, { to, subject, text, html, logo } = {}, send = sendDeskMail) {

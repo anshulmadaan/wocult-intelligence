@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deskSend, deskOutside, deskInbox, deskMailStatus, trustedSender } from '../src/deskMail.js';
+import { deskSend, deskOutside, deskTask, deskInbox, deskMailStatus, trustedSender } from '../src/deskMail.js';
 
 const internal = [{ name: 'X-MS-Exchange-Organization-AuthAs', value: 'Internal' }];
 const mail = (over = {}) => ({ id: 'm', subject: 'Re: [Wocult #7 v2] Draft', from: { emailAddress: { address: 'Ash@wocult.com' } }, receivedDateTime: '2026-12-25T12:00:00Z', uniqueBody: { content: 'Looks good' }, internetMessageHeaders: internal, ...over });
@@ -43,4 +43,12 @@ test('outside mail: plain text, clean subject, and an unclear failure is never c
     assert.equal((await deskOutside(env, { ...m, html: '<p>Hi</p>', logo: 'aGk=' })).ok, true); const signed = JSON.parse(calls[3][1].body).message; assert.equal(signed.body.contentType, 'HTML'); assert.deepEqual([signed.attachments.length, signed.attachments[0].contentId, signed.attachments[0].isInline], [1, 'wocult-logo', true]);
     assert.equal((await deskOutside(env, { ...m, to: ['a@b.com', 'a@b.com', 'a@b.com', 'a@b.com'] })).sure, true); assert.equal(calls.length, 4);
   } finally { globalThis.fetch = real; }
+});
+
+test('a task email goes to the person who got the task, and an unclear answer is not called certain', async () => {
+  const sent = [], m = { to: 'harvi@wocult.com', subject: 'New task\r\nBcc: x', html: '<p>Hi</p>' };
+  assert.deepEqual(await deskTask({}, m, async (_, x) => sent.push(x)), { ok: true });
+  assert.equal(sent[0].to, 'harvi@wocult.com'); assert.equal(sent[0].subject, 'New task Bcc: x');
+  assert.equal((await deskTask({}, { ...m, html: '' }, async () => assert.fail())).ok, false);
+  const unclear = await deskTask({}, m, async () => { throw new Error('cut off'); }); assert.equal(unclear.ok, false); assert.equal(unclear.sure, false);
 });
