@@ -36,7 +36,7 @@ export const longDay = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-
 const cut = (v, max) => { const t = clean(stripHtml(String(v || "")), 2000); if (t.length <= max) return t; const s = t.slice(0, max), end = Math.max(s.lastIndexOf(". "), s.lastIndexOf("? ")); return end > max * 0.4 ? s.slice(0, end + 1) : `${s.slice(0, s.lastIndexOf(" "))}...`; };
 
 // Reads what is live on wocult.com, one small page of one collection each minute, so that a Worker on the free plan can manage it.
-const LISTS = [["news", (e) => e.WEBFLOW_NEWS_COLLECTION_ID], ["posts", (e) => e.WEBFLOW_POSTS_COLLECTION_ID], ["radio-content", () => RADIO]], PAGE = 20;
+const LISTS = [["posts", (e) => e.WEBFLOW_POSTS_COLLECTION_ID], ["radio-content", () => RADIO], ["news", (e) => e.WEBFLOW_NEWS_COLLECTION_ID]], PAGE = 20;
 const rowOf = (list, i) => {
   const f = i.fieldData || {}, at = f["published-date"] || f["publish-date"] || i.lastPublished || i.createdOn, base = { path: `/${list}/${f.slug}`, title: clean(f.name, 200), published: new Date(at).toISOString() };
   if (list === "news") return { ...base, section: "News brief", line: cut(f.standfirst || f["seo-description"], 260), image: f["news-image"]?.url, alt: f["news-image"]?.alt, extra: { credit: clean(f["image-attribution"], 160) } };
@@ -130,8 +130,10 @@ export const editionDue = async (d, today) => { const e = await d.q("SELECT no, 
 
 export async function upperData(d, who, pool = true) {
   const e = await current(d), items = await itemsOf(d, e.no), html = letterHtml(e, items), words = items.reduce((n, i) => n + [i.title, i.text, i.act].join(" ").split(/\s+/).filter(Boolean).length, 0);
-  const { results: rows } = await d.q("SELECT path, section, title, line, image, published FROM uh_stories ORDER BY published DESC LIMIT 600").all(), live = rows.length ? new Set(rows.map((r) => r.path)) : null;
+  const { results: rows } = await d.q("SELECT path, section, title, line, image, published FROM uh_stories ORDER BY published DESC LIMIT 1500").all();
   const m = Object.fromEntries((await d.q("SELECT key, value FROM meta WHERE key IN ('uh_signups','uh_signups_error','uh_sync','numbers:visits')").all()).results.map((r) => [r.key, r.key === "uh_signups_error" ? r.value : parse(r.value)]));
+  // Until everything on the website has been read once, a story that is missing here may simply not have arrived yet.
+  const live = m.uh_sync?.full ? new Set((await d.q("SELECT s.path FROM uh_items i JOIN uh_stories s ON s.path = i.path WHERE i.edition = ? AND i.gone = 0", e.no).all()).results.map((x) => x.path)) : null;
   const views = Object.fromEntries((m["numbers:visits"]?.data.pages || []).map((x) => [x.name, x.views])), { results: used } = await d.q("SELECT DISTINCT path, edition FROM uh_items WHERE gone = 0 AND path IS NOT NULL AND edition < ?", e.no).all();
   return {
     edition: { ...e, subjects: parse(e.subjects) || [], day: longDay(e.goes_on), minutes: Math.max(1, Math.round((words + 170) / 220)), words }, slots: SLOTS, items, html, checks: checksOf(e, items, html, live), jobs: who ? await jobsOf(d, ["edition"]) : [],
