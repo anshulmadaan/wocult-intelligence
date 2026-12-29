@@ -1,10 +1,11 @@
 // The desk learns from being late (Anshul, 28 December 2026: "this kind of delay for that kind of news should not happen again").
 // 1. Every story we send is timed against the moment a second newsroom's report was already in our own system.
 // 2. If we were late, plain code finds where the time went and tells both editors in the same email.
-// 3. The next scan must fix it for that KIND of news, not that one story. A fix is a kind of news the alert watches from then on,
+// 3. The editors are asked whether that kind of news matters enough to get early (early.js). Only after a yes must the next scan fix it, for that KIND of news, not that one story. A fix is a kind of news the alert watches from then on,
 //    and it counts only if it would have caught the late story and does not match half the day's headlines.
 // 4. If the same kind is late again, the alert stops waiting for a second newsroom.
 import { need } from "./lib.js";
+import { approved, approveKind } from "./early.js";
 import { fromShelf } from "./shelf.js";
 import { alike, group, mediaItems, offTopic, weights } from "./radar.js";
 
@@ -30,6 +31,7 @@ export async function startKinds(db) {
 const rx = (list) => new RegExp(`(?<![a-z0-9])(${list.map((w) => w.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+")).join("|")})`, "i");
 const ready = (k) => { const a = rx(k.about), e = rx(k.event); return { ...k, fits: (t) => a.test(t) && e.test(t) && !NOISE.test(t) }; };
 export const kinds = async (db) => (await db.prepare("SELECT * FROM kinds WHERE active = 1 ORDER BY id").all()).results.map((k) => ready({ ...k, about: JSON.parse(k.about), event: JSON.parse(k.event) }));
+const stoppedKinds = async (db) => (await db.prepare("SELECT * FROM kinds WHERE active = 0").all()).results.map((k) => ready({ ...k, about: JSON.parse(k.about), event: JSON.parse(k.event) }));
 // Which watched kind a group of headlines belongs to, if enough newsrooms have it.
 export const kindOf = (g, list) => offTopic(g) ? null : list.find((k) => { const hits = g.items.filter((i) => k.fits(i.title)); return hits.length * 3 >= g.items.length && g.outlets.length >= k.newsrooms; }) || null;
 // When this many newsrooms' reports were in our own system.
@@ -55,21 +57,24 @@ async function timeOne(db, s, media, list) {
     : !had ? ["not_read", one ? "Only one of these newsrooms' reports was in the feeds we read, so nothing told the desk it was spreading." : "None of these reports was in the feeds we read."]
     : slow > wait ? ["slow_reader", `Our reader picked it up ${slow} hours after it was published.`]
     : ["not_raised", `Two newsrooms' reports were in our own system ${wait} hours before we told you. The alert was not watching for this kind of news.`];
-  let fix = null; if (match && match.newsrooms > 1) { await db.prepare("UPDATE kinds SET newsrooms = 1 WHERE id = ?").bind(match.id).run(); fix = `From now on the desk tells you about "${match.label}" as soon as one newsroom has it.`; }
-  const row = { story_id: s.id, title: s.title, hours, had_it_at: had, cause, detail, kind_id: match?.id || null, status: fix ? "fixed" : "open", fix, at: now() };
+  const agreed = match && await approved(db, match);
+  // An editor has already said that this kind can come late.
+  const stopped = !match && (await stoppedKinds(db)).some((k) => heads.some((h) => k.fits(h)));
+  let fix = null; if (agreed && match.newsrooms > 1) { await db.prepare("UPDATE kinds SET newsrooms = 1 WHERE id = ?").bind(match.id).run(); fix = `From now on the desk tells you about "${match.label}" as soon as one newsroom has it.`; }
+  const row = { story_id: s.id, title: s.title, hours, had_it_at: had, cause, detail, kind_id: match?.id || null, status: fix ? "fixed" : stopped ? "declined" : agreed ? "open" : "asked", fix, at: now() };
   const r = await db.prepare("INSERT OR IGNORE INTO delays (story_id, title, hours, had_it_at, cause, detail, kind_id, status, fix, at, fixed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)").bind(row.story_id, row.title, hours, had, cause, detail, row.kind_id, row.status, fix, row.at, fix ? row.at : null).run();
-  return r.meta.changes ? row : null;
+  return r.meta.changes && row.status !== "declined" ? row : null;
 }
 export async function timeStories(db, stories) {
   let kept; const media = async () => kept || (kept = await (async () => { const since = ago(RACE + 12), shelf = (await fromShelf(db, ["media", "local"], since)).filter((r) => r.at > since).map((r) => ({ ...r, outlet: r.outlet.split(":")[0].replace(/ Profit$/, "") })); return { shelf, idf: weights(shelf.map((r) => r.title)) }; })());
   const list = await kinds(db), out = []; for (const s of stories) { const row = await timeOne(db, s, media, list); if (row) out.push(row); } return out;
 }
-export const openDelays = async (db, limit = 3) => (await db.prepare("SELECT d.*, s.coverage FROM delays d JOIN stories s ON s.id = d.story_id WHERE d.status = 'open' ORDER BY d.cause = 'reported' DESC, d.hours DESC LIMIT ?").bind(limit).all()).results.map((d) => ({ story_id: d.story_id, title: d.title, hours_late: d.hours, why: d.detail, headlines: JSON.parse(d.coverage || "[]").map((c) => `${c.outlet}: ${c.headline || c.url}`) }));
+export const openDelays = async (db, limit = 3) => (await db.prepare("SELECT d.*, s.coverage, e.note FROM delays d JOIN stories s ON s.id = d.story_id LEFT JOIN early e ON e.key = 'story:' || d.story_id WHERE d.status = 'open' ORDER BY d.cause = 'reported' DESC, d.hours DESC LIMIT ?").bind(limit).all()).results.map((d) => ({ story_id: d.story_id, title: d.title, hours_late: d.hours, why: d.detail, ...(d.note && { the_editor_wants: d.note }), headlines: JSON.parse(d.coverage || "[]").map((c) => `${c.outlet}: ${c.headline || c.url}`) }));
 
 // Saves what a scan changed because of a delay. The desk checks the change itself.
 export async function fixDelay(db, f) {
   const d = await db.prepare("SELECT d.*, s.coverage FROM delays d JOIN stories s ON s.id = d.story_id WHERE d.story_id = ?").bind(f.story_id).first();
-  need(d, `Story ${f.story_id} has no delay on record.`); if (d.status !== "open") return d.fix;
+  need(d, `Story ${f.story_id} has no delay on record.`); need(!["asked", "declined"].includes(d.status), `No editor has asked to get this kind of news early (story ${f.story_id}), so leave it out.`); if (d.status !== "open") return d.fix;
   let fix;
   if (f.kind) {
     const k = ready({ ...f.kind, newsrooms: 2 }), heads = JSON.parse(d.coverage || "[]").map((c) => c.headline || "");
@@ -77,7 +82,8 @@ export async function fixDelay(db, f) {
     const old = (await kinds(db)).find((x) => x.label.toLowerCase() === f.kind.label.toLowerCase()), caught = await replay(db, [k]);
     need(caught.length <= 12, `Too wide: it would have raised ${caught.length} stories in three days, such as ${caught.slice(-4).map((c) => `"${c.title}"`).join(", ")}. Use more exact words.`);
     if (old) await db.prepare("UPDATE kinds SET about = ?, event = ?, starts_at = ? WHERE id = ?").bind(JSON.stringify([...new Set([...old.about, ...f.kind.about])]), JSON.stringify([...new Set([...old.event, ...f.kind.event])]), f.starts_at, old.id).run();
-    else await db.prepare("INSERT INTO kinds (label, about, event, newsrooms, why, starts_at, story_id, added_at) VALUES (?,?,?,2,?,?,?,?)").bind(f.kind.label, JSON.stringify(f.kind.about), JSON.stringify(f.kind.event), `Story ${d.story_id} was ${d.hours} hours late: ${d.title}`.slice(0, 300), f.starts_at, d.story_id, now()).run();
+    else await db.prepare("INSERT INTO kinds (label, about, event, newsrooms, why, starts_at, story_id, added_at) VALUES (?1,?2,?3,2,?4,?5,?6,?7) ON CONFLICT(label) DO UPDATE SET about = ?2, event = ?3, why = ?4, starts_at = ?5, story_id = ?6, active = 1").bind(f.kind.label, JSON.stringify(f.kind.about), JSON.stringify(f.kind.event), `Story ${d.story_id} was ${d.hours} hours late: ${d.title}`.slice(0, 300), f.starts_at, d.story_id, now()).run();
+    const kept = await db.prepare("SELECT id FROM kinds WHERE lower(label) = lower(?)").bind(f.kind.label).first(); if (kept) await approveKind(db, kept.id, (await db.prepare("SELECT who FROM early WHERE key = ?").bind(`story:${f.story_id}`).first())?.who || "report");
     fix = `The desk now watches for "${f.kind.label}" and tells you when a second newsroom has it. ${f.starts_at}`;
   } else { need(f.other_fix, "Give either kind or other_fix."); fix = `${f.other_fix} ${f.starts_at}`; }
   await db.prepare("UPDATE delays SET status = 'fixed', fix = ?, fixed_at = ? WHERE story_id = ?").bind(fix, now(), f.story_id).run();

@@ -2,6 +2,7 @@
 // It also finds when a story really began, so that an old story is never called breaking news.
 import { alike, weights } from "./radar.js";
 import { fromShelf } from "./shelf.js";
+import { approveKind } from "./early.js";
 import { kinds } from "./delays.js";
 
 const HOUR = 3600000, now = () => new Date().toISOString(), ago = (h) => new Date(Date.now() - h * HOUR).toISOString();
@@ -24,7 +25,7 @@ export async function reportLate(db, s, name, level, note = "") {
   const times = cover.map((c) => c.published).filter((x) => String(x).length > 10).sort((a, b) => Date.parse(a) - Date.parse(b)), found = await firstReport(db, heads, { before: s.created_at }).catch(() => null);
   const at = [found?.at, times[0]].filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))[0], hours = at ? hoursOld(at, sent) : 0;
   // A kind of news we already watch, and an editor calls late, no longer waits for a second newsroom (method, step 12).
-  const match = (await kinds(db)).find((k) => k.newsrooms > 1 && heads.some((h) => k.fits(h))); if (match) await db.prepare("UPDATE kinds SET newsrooms = 1 WHERE id = ?").bind(match.id).run();
+  const match = (await kinds(db)).find((k) => k.newsrooms > 1 && heads.some((h) => k.fits(h))); if (match) { await db.prepare("UPDATE kinds SET newsrooms = 1 WHERE id = ?").bind(match.id).run(); await approveKind(db, match.id, name); }
   const changed = match ? `From now on the desk tells you about "${match.label}" as soon as one newsroom has it.` : "";
   const detail = `${name} marked this alert "${LEVELS[level]}".${at ? ` The first report we can find was ${hours} hours before the alert${found && found.at === at ? `, in ${found.outlet}` : ""}.` : ""}${changed ? ` ${changed}` : ""}${note ? ` ${name} wrote: ${note}` : ""}`;
   await db.prepare("INSERT INTO delays (story_id, title, hours, had_it_at, cause, detail, status, at) VALUES (?1,?2,?3,?4,'reported',?5,'open',?6) ON CONFLICT(story_id) DO UPDATE SET hours = max(hours, ?3), cause = 'reported', detail = ?5, status = 'open', fix = NULL, fixed_at = NULL, kind_id = NULL, at = ?6").bind(s.id, s.title, hours, at || null, detail, now()).run();

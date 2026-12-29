@@ -12,6 +12,7 @@ import { SITE_SCHEMA, readPage, answerSite, siteAnswer, sitesToAsk, sitesWaiting
 import { LEARN_SCHEMA, allRules, answerRule, changesAStory, ruleOf } from "./learn.js";
 import { DELAY_SCHEMA, gap, kindOf, kinds, replay, startKinds } from "./delays.js";
 import { A_DAY, EACH_A_DAY, TOPIC_SCHEMA, addTopic, allTopics, answerTopic, awake, fromTheSource, newFor, startTopics, topicById, topicOf, tryTopics } from "./topics.js";
+import { EARLY_SCHEMA, answerEarly, earlyList } from "./early.js";
 import { LATE, LEVELS, OLD, firstReport, hoursOld, reportLate } from "./late.js";
 import { TASK_SCHEMA, mailMoved, mailTasks } from "./tasks.js";
 import { EACH_GO, OUTBOX_SCHEMA, batchOf, outboxPage, planOf, planOutbox, runPlan, sendOutbox } from "./outbox.js";
@@ -38,7 +39,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS reels (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS events_story ON events (story_id, type, at)",
   "CREATE INDEX IF NOT EXISTS stories_status ON stories (status, updated_at)",
-  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...TASK_SCHEMA, ...DELAY_SCHEMA, ...TOPIC_SCHEMA
+  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...TASK_SCHEMA, ...DELAY_SCHEMA, ...EARLY_SCHEMA, ...TOPIC_SCHEMA
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
 const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
@@ -552,6 +553,7 @@ export function desk(env) {
     await tellOutbox().catch((e) => setMeta("outbox_told", `${now()} ${String(e.message).slice(0, 300)}`));
     await weekly().catch(() => {});
     await drawSamples(env, db).catch(() => {});
+    const askNow = await meta("early_ask"); if (askNow && PEOPLE[askNow]) { await q("DELETE FROM meta WHERE key = 'early_ask'").run(); const { undecided } = await earlyList(db); if (undecided.length) await setMeta("early_asked", `${now()} ${JSON.stringify(await mail("Which of these should reach us early?", (who) => kindsEmail({ sign }, undecided, who), [askNow]))}`); }
     await checkScan().catch(() => {});
     await checkSources(db).then(() => readDocuments(db, env)).catch(() => {});
     // A switch for checking the state news and Unwind lists on live headlines.
@@ -702,7 +704,22 @@ export function originalHtml(raw, draft) {
   return `<p style="margin:0 0 10px"><b>${o.own ? "Why it matters now" : "Why it would be ours"}:</b> ${escapeHtml(o.why_ours)}</p><p style="margin:0 0 4px"><b>Ways to tell it</b></p><ol style="margin:0 0 14px;padding-left:22px">${o.angles.map((x, n) => `<li style="margin:0 0 10px"><b>${escapeHtml(x.angle)}</b><br>${escapeHtml(x.how)}${draft ? `<br><a href="${escapeHtml(draft)}?angle=${n + 1}">Draft this one</a>` : ""}</li>`).join("")}</ol>${o.own ? `<p style="margin:0 0 4px"><b>What it rests on</b></p><ul style="margin:0 0 14px;padding-left:22px">${o.proof.map((x) => `<li style="margin:0 0 8px"><a href="${escapeHtml(x.url)}">${escapeHtml(x.name)}</a><br>${escapeHtml(x.shows)}</li>`).join("")}</ul><p style="margin:0 0 10px"><b>Who would send it to whom:</b> ${escapeHtml(o.who_sends)}</p>` : `<p class="m" style="margin:0 0 8px">How we checked: ${escapeHtml(o.checked)}</p>`}`;
 }
 // Where we were late, why, and what the desk changed because of it (Anshul, 28 December 2026).
-const lateHtml = ({ now: late = [], fixed = [] } = {}) => !late.length && !fixed.length ? "" : `<div style="border-top:3px solid #2E2E30;margin-top:26px;padding-top:16px"><h1 style="margin:0 0 6px">Where we were late</h1>${late.map((x) => `<p style="margin:0 0 12px"><b>#${x.story_id} ${escapeHtml(x.title)}</b><br>${x.hours} hours after the second newsroom. ${escapeHtml(x.detail)}<br>${x.fix ? `<b>Changed:</b> ${escapeHtml(x.fix)}` : "The next scan has to fix this for all news of this kind. The next email tells you what changed."}</p>`).join("")}${fixed.length ? `<h2>Fixed since the last email</h2>${fixed.map((x) => `<p style="margin:0 0 12px"><b>#${x.story_id} ${escapeHtml(x.title)}</b> (${x.hours} hours late)<br>${escapeHtml(x.fix)}</p>`).join("")}` : ""}</div>`;
+const earlyLink = async (d, type, id, a, who) => `${BASE}/desk/early/${type}/${id}/${a}/${who}/${await d.sign("early", type, id, a, who)}`, kindsLink = async (d, who) => `${BASE}/desk/kinds/${who}/${await d.sign("kinds", who)}`;
+const earlyButtons = async (d, type, id, who) => `${button(await earlyLink(d, type, id, "yes", who), "Yes, get this early")}${button(await earlyLink(d, type, id, "no", who), "No, later is fine")}`;
+// Late stories are a question to the editors. Nothing changes without their yes.
+const lateHtml = async (d, who, { now: late = [], fixed = [] } = {}) => {
+  const ask = late.filter((x) => x.status === "asked"), done = [...late.filter((x) => x.fix), ...fixed]; if (!ask.length && !done.length) return "";
+  let html = `<div style="border-top:3px solid #2E2E30;margin-top:26px;padding-top:16px">`;
+  if (ask.length) { html += `<h1 style="margin:0 0 6px">Should we get this kind of news earlier?</h1><p style="margin:0 0 14px">Other newsrooms had these before us. We change nothing unless you say yes.</p>`; for (const x of ask) html += `<div style="margin:0 0 18px"><p style="margin:0 0 4px"><b>#${x.story_id} ${escapeHtml(x.title)}</b><br><span class="m">${x.hours} hours after the second newsroom</span></p>${await earlyButtons(d, "story", x.story_id, who)}</div>`; }
+  if (done.length) html += `<h2>Changed because you asked</h2>${done.map((x) => `<p style="margin:0 0 12px"><b>#${x.story_id} ${escapeHtml(x.title)}</b><br>${escapeHtml(x.fix)}</p>`).join("")}`;
+  return `${html}<p class="m" style="margin:0"><a href="${await kindsLink(d, who)}">See and change all the news we get early</a></p></div>`;
+};
+// Sent once, about the kinds the desk had added by itself before the editors were asked.
+export async function kindsEmail(d, list, who) {
+  let html = `<h1>Which of these should reach us early?</h1><p>Hi ${escapeHtml(PEOPLE[who].name)}, the desk added these ${list.length} kinds of news by itself, each after one late story. Yes means you get an alert when a second newsroom has such news. No means it can wait for the normal scans. Nothing changes for the ones you leave.</p>`;
+  for (const k of list) html += `<div style="border-top:1px solid #CFC7BA;padding:16px 0 10px"><h2 style="margin:0 0 4px">${escapeHtml(k.label)}</h2>${k.story ? `<p class="m" style="margin:0 0 6px">Added after: ${escapeHtml(k.story)}</p>` : ""}${await earlyButtons(d, "kind", k.id, who)}</div>`;
+  return `${html}<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${await kindsLink(d, who)}">See the whole list on one page</a></p>`;
+}
 // Only on alerts. A click tells the desk that the news came late, and the next scan must find out why.
 const lateButtons = async (d, id, who) => { const link = async (level) => `${BASE}/desk/late/${id}/${level}/${who}/${await d.sign("late", id, level, who)}`; return `<div style="border-top:1px solid #CFC7BA;padding:16px 0 4px"><p style="margin:0 0 8px"><b>Did this reach you late?</b></p>${button(await link("late"), LEVELS.late)}${button(await link("very"), LEVELS.very)}<p class="m" style="margin:8px 0 0">The next scan then has to find out why and fix it.</p></div>`; };
 export async function pitchEmail(d, stories, who, none = "", late = null, noOwn = "") {
@@ -720,11 +737,11 @@ export async function pitchEmail(d, stories, who, none = "", late = null, noOwn 
     const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
     html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.local ? " · State or city news" : ""}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${s.original ? originalHtml(s.original, await link("draft")) : coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("pass"), "Pass")}</div>`;
   }
-  if (late) html += lateHtml(late);
+  if (late) html += await lateHtml(d, who, late);
   if (stories.length > 1) html += await sitesHtml(d, who);
   const { results: waiting } = stories.length > 1 ? await d.q("SELECT s.id, s.title, m.value FROM meta m JOIN stories s ON m.key = 'hold:' || s.id WHERE s.status != 'published' ORDER BY s.id").all() : { results: [] };
   if (waiting.length) { html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><h2>On hold</h2>`; for (const w of waiting) { const h = JSON.parse(w.value); html += `<p style="margin:0 0 10px"><a href="${BASE}${await windowLink(d, w.id, who)}">${escapeHtml(w.title)}</a><br><span class="m">Waiting for ${escapeHtml(h.company)} since ${holdTime(h.at)}</span></p>`; } html += "</div>"; }
-  return html + (stories.length === 1 ? `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${await topicsLink(d, who)}">Topics we follow</a></p>` : `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${await topicsLink(d, who)}">Topics we follow</a> · <a href="${BASE}/desk/sources/${who}/${await d.sign("sources", who)}">Original sources we watch</a> · <a href="${BASE}/desk/missed/${who}/${await d.sign("missed", who)}">Tell us about a story we missed</a></p>`);
+  return html + (stories.length === 1 ? `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${await topicsLink(d, who)}">Topics we follow</a></p>` : `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${await topicsLink(d, who)}">Topics we follow</a> · <a href="${await kindsLink(d, who)}">News we get early</a> · <a href="${BASE}/desk/sources/${who}/${await d.sign("sources", who)}">Original sources we watch</a> · <a href="${BASE}/desk/missed/${who}/${await d.sign("missed", who)}">Tell us about a story we missed</a></p>`);
 }
 
 // Sent when a story could not be drafted as asked. Says so first, then why, then what they can do.
@@ -886,6 +903,22 @@ export async function deskSite(request, env) {
     if (way) await d.addNote(s.id, who, `Write it from this angle: ${way.angle}. ${way.how}`);
     if (action === "pass") return page(`<h1>You have passed this idea</h1><p>${escapeHtml(s.title)}</p>${next(NEXT.pass)}`);
     return storyWindow(d, c, who);
+  }
+  // Which kinds of news should reach us early: only the editors' answer counts, and they can change it at any time.
+  if (parts[0] === "early" && parts.length === 6) {
+    const [, type, id, answer, who, sig] = parts; if (!["kind", "story"].includes(type) || !/^\d+$/.test(id) || !["yes", "no"].includes(answer) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("early", type, Number(id), answer, who)))) return gone();
+    await d.setup(); if (!form) return page(`<h1>Saving your answer</h1><form method="post" id="f"><noscript><button>Save</button></noscript></form>`, 200, "document.getElementById('f').submit()");
+    const note = String(form.get("note") || "").trim().slice(0, 600), r = await answerEarly(d.db, type, Number(id), answer, who, note); if (!r) return gone();
+    const all = `<p><a href="${await kindsLink(d, who)}">See all the news we get early</a></p><p>You can close this tab.</p>`;
+    if (answer === "no") return page(`<h1>Later is fine</h1><p>${escapeHtml(r.title)}</p><p>${type === "kind" ? "The desk no longer sends early alerts for this kind of news. The normal scans can still find it." : "The desk will not spend any time on getting this kind of news earlier."}</p>${all}`);
+    return page(`<h1>We will get this early</h1><p>${escapeHtml(r.title)}</p><p>${type === "kind" ? "You get an alert when a second newsroom has such news." : "The next scan works out how to catch this kind of news sooner. The ideas email then tells you what changed."}</p>${type === "kind" ? "" : note ? `<p>Your note is saved: ${escapeHtml(note)}</p>` : `<form method="post"><label for="n">Which part matters to you? For example: any change to PF rules, not one state's numbers.</label><textarea id="n" name="note" maxlength="600"></textarea><button>Add a note</button></form>`}${all}`);
+  }
+  if (parts[0] === "kinds" && parts.length === 3) {
+    const [, who, sig] = parts; if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("kinds", who)))) return gone();
+    await d.setup(); const l = await earlyList(d.db), link = async (t, id, a, text) => `<a href="${await earlyLink(d, t, id, a, who)}">${text}</a>`;
+    const row = async (k, acts) => `<li style="border-top:1px solid #CFC7BA;padding:12px 0"><b>${escapeHtml(k.label || k.title)}</b>${k.story ? `<br><small style="color:#6B665F">Added after: ${escapeHtml(k.story)}</small>` : ""}${k.label && k.active ? `<br><small style="color:#6B665F">Alert at the ${k.newsrooms === 1 ? "first" : "second"} newsroom</small>` : ""}<br>${(await Promise.all(acts.map(([a, text]) => link(k.label ? "kind" : "story", k.label ? k.id : k.story_id, a, text)))).join(" · ")}</li>`;
+    const part = async (title, some, acts, text = "") => some.length ? `<h2>${title}</h2>${text ? `<p>${text}</p>` : ""}<ul style="list-style:none;padding:0">${(await Promise.all(some.map((k) => row(k, acts)))).join("")}</ul>` : "", both = [["yes", "Yes, early"], ["no", "No, later is fine"]];
+    return page(`<h1>News we get early</h1><p>You decide what is on this list. For big running stories, use <a href="${await topicsLink(d, who)}">Topics we follow</a>, where you can type your own.</p>${await part("Waiting for your answer", l.undecided, both, "The desk added these by itself. They stay on until you answer.")}${await part("Late stories: should we get this kind earlier?", l.stories.filter((s) => s.status === "asked"), both)}${await part("You said yes: the next scan is working on it", l.stories.filter((s) => s.status === "open"), [["no", "Stop"]])}${await part("We get these early", l.on, [["no", "Stop"]])}${await part("Later is fine", l.off, [["yes", "Get this early"]])}`);
   }
   // An editor says an alert came late. Deciding on the story itself is separate, so this never picks or passes it.
   if (parts[0] === "late" && parts.length === 5) {
