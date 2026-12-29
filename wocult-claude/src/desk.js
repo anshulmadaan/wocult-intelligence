@@ -31,7 +31,7 @@ const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const whoIs = (email) => Object.keys(PEOPLE).find((k) => PEOPLE[k].email === email);
 
 const SCHEMA = [
-  `CREATE TABLE IF NOT EXISTS stories (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, section TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, angle TEXT NOT NULL, source_name TEXT, source_url TEXT, story_time TEXT, recommended INTEGER DEFAULT 0, legal INTEGER DEFAULT 0, status TEXT NOT NULL, chosen_by TEXT, chosen_at TEXT, claimed_at TEXT, tries INTEGER DEFAULT 0, collection TEXT, item_id TEXT, hash TEXT, version INTEGER DEFAULT 0, sources TEXT, desk_note TEXT, wrong_codes INTEGER DEFAULT 0, live_url TEXT, published_at TEXT, coverage TEXT, local INTEGER DEFAULT 0, original TEXT)`,
+  `CREATE TABLE IF NOT EXISTS stories (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, section TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, angle TEXT NOT NULL, source_name TEXT, source_url TEXT, story_time TEXT, recommended INTEGER DEFAULT 0, legal INTEGER DEFAULT 0, status TEXT NOT NULL, chosen_by TEXT, chosen_at TEXT, claimed_at TEXT, tries INTEGER DEFAULT 0, collection TEXT, item_id TEXT, hash TEXT, version INTEGER DEFAULT 0, sources TEXT, desk_note TEXT, wrong_codes INTEGER DEFAULT 0, live_url TEXT, published_at TEXT, coverage TEXT, local INTEGER DEFAULT 0, original TEXT, talk TEXT)`,
   `CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, story_id INTEGER, at TEXT NOT NULL, who TEXT, type TEXT NOT NULL, text TEXT, message_id TEXT UNIQUE)`,
   `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)`,
   `CREATE TABLE IF NOT EXISTS social (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
@@ -764,6 +764,12 @@ async function parkedHtml(d, who, here) {
   }
   return `${html}</div>`;
 }
+// Who we could interview or ask for a byline because of an idea (Anshul, 29 December 2026). A suggestion only: nobody is written to until an editor decides.
+export function talkHtml(raw) {
+  const list = JSON.parse(raw || "[]"); if (!list.length) return "";
+  const at = (mail, page, label) => (mail ? `<br>${label}: <a href="mailto:${escapeHtml(mail)}">${escapeHtml(mail)}</a> <span class="m">(<a href="${escapeHtml(page)}">where we found it</a>)</span>` : "");
+  return `<div style="background:#FFFFFF;border-left:4px solid #FFC500;padding:12px 16px;margin:0 0 14px"><p style="margin:0 0 8px"><b>Who we could talk to</b></p>${list.map((x) => `<p style="margin:0 0 12px"><b>${escapeHtml(x.name)}</b>, ${escapeHtml(x.role)}, ${escapeHtml(x.organisation)}<br><b>${escapeHtml(x.format[0].toUpperCase() + x.format.slice(1))}.</b> ${escapeHtml(x.why)}<br><i>We would ask: ${escapeHtml(x.question)}</i>${at(x.email, x.email_page, "Email")}${at(x.comms_email, x.comms_page, "Corporate communications")}${x.email || x.comms_email ? "" : '<br><span class="m">No published email address found yet.</span>'}</p>`).join("")}</div>`;
+}
 export async function pitchEmail(d, stories, who, none = "", late = null, noOwn = "", keen = true) {
   let html = `<h1>${stories.length === 1 ? "One story idea" : `${stories.length} story ideas`}</h1><p>Hi ${escapeHtml(PEOPLE[who].name)}, one click is enough. The first answer from either of you counts.</p>`;
   // Original ideas have their own section, first (Anshul, 28 December 2026).
@@ -777,7 +783,7 @@ export async function pitchEmail(d, stories, who, none = "", late = null, noOwn 
     if (split && first.length && n === first.length && (own.length || noOwn)) html += ownPart();
     if (split && n === first.length + own.length) html += part("More story ideas", "Other outlets may already have run these. Each one says who has.");
     const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
-    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.local ? " · State or city news" : ""}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${s.original ? originalHtml(s.original, await link("draft")) : coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("later"), "Later")}${button(await link("pass"), "Pass")}${button(await link("delete"), "Delete")}${keen ? button(`${BASE}/desk/late/${s.id}/keen/${who}/${await d.sign("late", s.id, "keen", who)}`, LEVELS.keen) : ""}</div>`;
+    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.local ? " · State or city news" : ""}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${s.original ? originalHtml(s.original, await link("draft")) : coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${talkHtml(s.talk)}${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("later"), "Later")}${button(await link("pass"), "Pass")}${button(await link("delete"), "Delete")}${keen ? button(`${BASE}/desk/late/${s.id}/keen/${who}/${await d.sign("late", s.id, "keen", who)}`, LEVELS.keen) : ""}</div>`;
   }
   if (late || stories.length > 1) html += await parkedHtml(d, who, stories.map((s) => s.id));
   if (late) html += await lateHtml(d, who, late);
@@ -868,7 +874,7 @@ export const windowLink = async (d, id, who) => `/desk/story/${id}/${who}/${awai
 const working = async (d, s) => (["draft_requested", "work_requested"].includes(s.status) ? s.chosen_by : s.status === "changes_requested" ? d.changer(s.id) : null);
 async function stateFor(d, s, who) {
   const link = async (kind, ...parts) => `/desk/${kind}/${parts.join("/")}/${await d.sign(kind, ...parts)}`, names = Object.fromEntries(Object.entries(PEOPLE).map(([k, p]) => [k, p.name]));
-  const x = await storyState(d, s, who, { link, names, richText, holdTime, idea: `<p><b>${escapeHtml(s.title)}</b></p>${richText(s.angle)}${s.original ? originalHtml(s.original) : coverageHtml(s.coverage, s.updated_at)}` }), by = await working(d, s), theirs = by && by !== who;
+  const x = await storyState(d, s, who, { link, names, richText, holdTime, idea: `<p><b>${escapeHtml(s.title)}</b></p>${richText(s.angle)}${s.original ? originalHtml(s.original) : coverageHtml(s.coverage, s.updated_at)}${talkHtml(s.talk)}` }), by = await working(d, s), theirs = by && by !== who;
   if (theirs && x.html) x.html += `<p>${escapeHtml(names[by] || "Someone")} is already working on this story, so please wait for the result before you add anything.</p>`;
   return { ...x, mine: !theirs, name: s.title };
 }
