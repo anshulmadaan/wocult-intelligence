@@ -12,7 +12,7 @@ import { SITE_SCHEMA, readPage, answerSite, siteAnswer, sitesToAsk, sitesWaiting
 import { LEARN_SCHEMA, allRules, answerRule, changesAStory, ruleOf } from "./learn.js";
 import { DELAY_SCHEMA, gap, kindOf, kinds, replay, startKinds } from "./delays.js";
 import { A_DAY, EACH_A_DAY, TOPIC_SCHEMA, addTopic, allTopics, answerTopic, awake, fromTheSource, newFor, startTopics, topicById, topicOf, tryTopics } from "./topics.js";
-import { EACH_GO, OUTBOX_SCHEMA, batchOf, outboxPage, sendOutbox } from "./outbox.js";
+import { EACH_GO, OUTBOX_SCHEMA, batchOf, outboxPage, planOf, planOutbox, runPlan, sendOutbox } from "./outbox.js";
 import { keepPicture, isOurs } from "./pictures.js";
 import { drawSamples } from "./guide.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
@@ -538,6 +538,9 @@ export function desk(env) {
 
   async function tick() {
     await setup();
+    // Emails an editor has already agreed to with the code, at the hour they chose. That minute does nothing else, to stay inside Cloudflare's limits.
+    const gone = await runPlan({ db, send: (m) => env.DESK_MAIL.outside(m), meta, setMeta, sign, same: sameSecret }).catch(async (e) => { await setMeta("outbox_told", `${now()} plan: ${String(e.message).slice(0, 200)}`); return null; });
+    if (gone) { if (gone.rows) await mail(gone.stopped ? "The 9 am emails stopped" : "The 9 am emails have gone out", (who) => plannedEmail({ sign }, gone, who)); return; }
     await tellOutbox().catch((e) => setMeta("outbox_told", `${now()} ${String(e.message).slice(0, 300)}`));
     await weekly().catch(() => {});
     await drawSamples(env, db).catch(() => {});
@@ -651,6 +654,10 @@ export async function topicsEmail(d, { ask, begun }, who) {
 }
 export const ruleEmail = async (d, r, proof, who) => `<h1>Should this be a rule?</h1><p>You have asked for the same thing on ${new Set(proof.map((e) => e.story_id)).size} stories, so the desk suggests a rule for ${r.section === "Every section" ? "every section" : escapeHtml(r.section)}:</p><p style="background:#fff;border:1px solid #CFC7BA;padding:14px;border-radius:4px"><b>${escapeHtml(r.text)}</b></p><h2>What you asked for</h2>${proof.map((e) => `<p>#${e.story_id} ${escapeHtml(e.title)}<br><i>${escapeHtml(e.text.slice(0, 300))}${e.text.length > 300 ? "..." : ""}</i><br><small>${escapeHtml(PEOPLE[e.who].name)}</small></p>`).join("")}${button(await ruleLink(d, r.id, "yes", who), "Make it a rule", true)}${button(await ruleLink(d, r.id, "no", who), "No, just those times")}<p><small>The first answer from either of you counts. Nothing changes until one of you answers. <a href="${await rulesLink(d, who)}">See all rules</a></small></p>`;
 export const outboxEmail = async (d, batch, rows, why, who) => `<h1>${rows.length === 1 ? "An email is" : `${rows.length} emails are`} ready to go out</h1><p>${escapeHtml(why)}</p><p>From desk@wocult.com, to:</p><ul>${rows.map((r) => `<li><b>${escapeHtml(r.firm)}</b>: ${escapeHtml(JSON.parse(r.recipients).join(", "))}</li>`).join("")}</ul>${button(`${BASE}/desk/outbox/${batch}/${who}/${await d.sign("outbox", batch, who)}`, "Read and send", true)}<p>Nothing is sent until you or the other editor gives the 6-digit code.</p>`;
+const plannedEmail = async (d, { batch, rows, stopped }, who) => {
+  const sent = rows.filter((r) => r.status === "sent"), other = rows.filter((r) => r.status !== "sent"), say = { waiting: "not sent", failed: "not sent", sending: "not confirmed", unsure: "not confirmed" };
+  return `<h1>${sent.length} of ${rows.length} emails went out from desk@wocult.com</h1>${stopped ? `<p><b>${escapeHtml(stopped)}</b></p>` : ""}${other.length ? `<p>Please look at these:</p><ul>${other.map((r) => `<li><b>${escapeHtml(r.firm)}</b>: ${say[r.status] || r.status}${r.error ? `. ${escapeHtml(r.error)}` : ""}</li>`).join("")}</ul>` : ""}<p>If an address no longer works, a delivery failure notice comes to desk@wocult.com.</p>${button(`${BASE}/desk/outbox/${batch}/${who}/${await d.sign("outbox", batch, who)}`, "See them all", true)}`;
+};
 const weekEmail = async (d, w, b, rules, from, who, [g, old] = []) => {
   const fresh = rules.filter((r) => r.status === "yes" && r.answered_at > from), waiting = rules.filter((r) => r.status === "asked").length, many = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
   return `<h1>What the desk learned this week</h1><p><b>${many(w.stories, "story").replace("storys", "stories")} went live, with ${many(w.changes, "change")} after the first draft: ${w.each} a story.</b> ${b.stories ? `The week before it was ${b.each} a story.` : "There is no earlier week to compare it with yet."} ${w.untouched} went live with no changes.</p>${w.most.length ? `<h2>Most changes</h2><ul>${w.most.map((s) => `<li>${escapeHtml(s.title)}: ${s.n}</li>`).join("")}</ul>` : ""}<h2>Are we getting faster?</h2>${g?.stories ? `<p><b>News reached you ${g.typical} hours after the second newsroom, as a middle figure over ${g.stories} stories.</b> ${old?.stories ? `The week before it was ${old.typical} hours.` : "There is no earlier week to compare it with yet."} ${g.late} ${g.late === 1 ? "story was" : "stories were"} three hours late or more${g.again ? `, and ${g.again} of those ${g.again === 1 ? "was a kind" : "were kinds"} the desk already watched for` : ""}.</p>` : "<p>No news this week that other newsrooms were also chasing.</p>"}<h2>New rules</h2>${fresh.length ? `<ul>${fresh.map((r) => `<li>${escapeHtml(r.text)}</li>`).join("")}</ul>` : "<p>None this week.</p>"}${waiting ? `<p>${many(waiting, "suggested rule")} still ${waiting === 1 ? "waits" : "wait"} for your answer.</p>` : ""}${button(await rulesLink(d, who), "See all rules", true)}`;
@@ -1083,13 +1090,15 @@ export async function deskSite(request, env) {
     if (!(await batchOf(d.db, batch)).length) return gone();
     // After a right code, the same tab carries on by itself with the emails that were ticked. The signature covers exactly those, for ten minutes.
     const ticked = [...new Set((form?.getAll("id") || []).map(Number))], until = Number(form?.get("until")), more = form?.get("do") === "more" && until > Date.now() && until < Date.now() + 600000 && await sameSecret(String(form.get("go") || ""), await d.sign("outboxgo", batch, who, until, ticked.join(",")));
+    const right = async (code) => /^\d{6}$/.test(String(env.DESK_CODE || "").trim()) && sameSecret(String(code || "").trim(), env.DESK_CODE.trim());
     if (form?.get("do") === "send" || more) {
-      const right = async (code) => /^\d{6}$/.test(String(env.DESK_CODE || "").trim()) && sameSecret(String(code || "").trim(), env.DESK_CODE.trim());
       wrong = await sendOutbox({ db: d.db, send: (m) => env.DESK_MAIL.outside(m), meta: d.meta, setMeta: d.setMeta, codeIsRight: right, codeGiven: more }, batch, ticked.slice(0, EACH_GO), who, form.get("code"));
       const rest = ticked.slice(EACH_GO);
       if (!wrong && rest.length) { const end = more ? until : Date.now() + 590000; return page(`<h1>Sending</h1><p role="status">${rest.length} more to go. Please keep this tab open.</p><form method="post" id="go">${rest.map((x) => `<input type="hidden" name="id" value="${x}">`).join("")}<input type="hidden" name="until" value="${end}"><input type="hidden" name="go" value="${await d.sign("outboxgo", batch, who, end, rest.join(","))}"><input type="hidden" name="do" value="more"><button>Carry on</button></form>`, 200, "document.getElementById('go').submit()"); }
     }
-    return page(outboxPage(await batchOf(d.db, batch), names, wrong));
+    if (form?.get("do") === "nine") wrong = await planOutbox({ db: d.db, meta: d.meta, setMeta: d.setMeta, codeIsRight: right, sign: d.sign }, batch, ticked, who, form.get("code"));
+    if (form?.get("do") === "cancel") await d.q("DELETE FROM meta WHERE key = ?", `outbox_at:${batch}`).run();
+    return page(outboxPage(await batchOf(d.db, batch), names, wrong, await planOf(d.meta, batch)));
   }
   if (parts[0] === "missed" && parts.length === 3) {
     const [, who, sig] = parts; if (!PEOPLE[who] || !(await sameSecret(sig, await d.sign("missed", who)))) return gone();
