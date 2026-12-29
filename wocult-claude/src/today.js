@@ -1,5 +1,6 @@
 // The Today screen in Wocult Intelligence (Anshul, 29 December 2026): what went out today, the week's numbers, the goals and the one thing worth doing.
 // The goals live in the desk's own database, in meta as goals, because this code is public.
+import { partnersDue } from "./growth.js";
 const IST = 330 * 60000, STORY = /^\/(news|posts)\/([a-z0-9-]+)$/;
 const parse = (v) => { try { return JSON.parse(v); } catch { return null; } };
 
@@ -10,20 +11,22 @@ export function nextScan(hours, now = Date.now()) {
   return new Date(slots.find((s) => s > now)).toISOString();
 }
 
-export async function todayData(d, hours, now = Date.now()) {
+export async function todayData(d, hours, who = null, now = Date.now()) {
   const start = new Date(Date.parse(new Date(now + IST).toISOString().slice(0, 10) + "T00:00:00Z") - IST).toISOString();
   const { results: kept } = await d.q("SELECT key, value FROM meta WHERE key IN ('goals','numbers:visits','numbers:searches','numbers:linkedin') OR key LIKE 'numbers_error:%' OR key LIKE 'followup:%' OR key LIKE 'skip:%' OR key LIKE 'completed:%'").all();
   const m = Object.fromEntries(kept.map((r) => [r.key, r.value])), part = (k) => parse(m[`numbers:${k}`]);
   const { results: ev } = await d.q("SELECT type, count(*) AS n, max(at) AS last FROM events WHERE at >= ? AND type IN ('published','social_posted','insta_posted','reel_posted','pitched') GROUP BY type", start).all();
+  const goals = parse(m.goals), signed = await d.q("SELECT count(*) AS n FROM partners WHERE stage = 'agreed'").first();
   const did = (t) => ev.find((e) => e.type === t) || { n: 0 }, v = part("visits"), s = part("searches"), l = part("linkedin");
   const week = v?.data.week, top = v?.data.top || null, share = top && week?.views ? Math.round((top.views / week.views) * 100) : null;
   const shown = (l?.data || []).filter((p) => p.at >= new Date(now - 7 * 86400000).toISOString()).map((p) => p.results.impressions || 0);
   return {
     done: { live: did("published").n, posts: did("social_posted").n + did("insta_posted").n + did("reel_posted").n, ideas: did("pitched").n, ideas_at: did("pitched").last || null, numbers_at: v?.at || null },
-    next_scan: nextScan(hours, now), goals: parse(m.goals),
+    next_scan: nextScan(hours, now), goals: goals && { ...goals, partners_now: signed.n },
     now: { people: week?.people ?? null, people_before: v?.data.before?.people ?? null, clicks: s?.data.week?.clicks ?? null, clicks_until: s?.data.until ?? null, linkedin: shown.length ? Math.max(...shown) : null, share },
     top: top && share >= 10 ? { ...top, share, asked: Boolean(m[`followup:${top.path}`]) } : null,
     skips: Object.fromEntries(Object.keys(m).filter((k) => k.startsWith("skip:")).map((k) => [k.slice(5), parse(m[k])])),
+    partners_due: who ? await partnersDue(d, new Date(now + IST).toISOString().slice(0, 10)) : [],
     completed: Object.fromEntries(Object.keys(m).filter((k) => k.startsWith("completed:")).map((k) => [k.slice(10), parse(m[k])])),
     trouble: Object.keys(m).filter((k) => k.startsWith("numbers_error:")).map((k) => k.slice(14))
   };

@@ -1,8 +1,9 @@
 // The Desk screen in Wocult Intelligence (Anshul, 27 December 2026): where every desk story stands.
 // It shows stories, opens their windows, and can drop a draft or bring it back. Publishing still needs the 6-digit code on the draft page.
 import { firestore } from "./firestore.js";
-import { PEOPLE, BASE, SCANS, desk, windowLink } from "./desk.js";
+import { PEOPLE, BASE, SCANS, desk, outboxEmail, windowLink } from "./desk.js";
 import { todayData, askFollowUp, skip, complete } from "./today.js";
+import { growthAction, growthData } from "./growth.js";
 import { GUIDES, guide } from "./guide.js";
 
 const APP = "https://intelligence.wocult.com";
@@ -75,11 +76,18 @@ export async function board(request, env) {
     if (request.method === "GET" && page) return GUIDES.includes(page) ? say(await guide(env.DESK_DB, page)) : say({ error: "There is no such page." }, 404);
     const who = Object.hasOwn(SIGN_INS, email) ? SIGN_INS[email] : null;
     // Today adds the week's numbers to the same stories.
-    const wide = async () => ({ ...(await boardData(env, who)), today: await todayData(desk(env), SCANS) });
+    const wide = async () => ({ ...(await boardData(env, who)), today: await todayData(desk(env), SCANS, who) });
+    const view = new URL(request.url).searchParams.get("view"), grow = async () => { const d = desk(env); await d.setup(); return { can_open: !!who, growth: await growthData(d, who) }; };
+    if (request.method === "GET" && view === "growth") return say(await grow());
     const answer = () => (new URL(request.url).searchParams.get("view") === "today" ? wide() : boardData(env, who));
     if (request.method === "POST") {
       if (!who) return say({ error: "Only Anshul and Divya can do this." }, 403);
       const form = await request.formData().catch(() => null);
+      if (form && view === "growth") {
+        const d = desk(env); await d.setup();
+        const error = await growthAction(d, who, form, (batch, rows) => d.mail(`Ready to send: email to ${rows[0].firm}`, (w) => outboxEmail(d, batch, rows, `${PEOPLE[who].name} asked for this on the Growth page.`, w)));
+        return say({ ...(error && { error }), ...(await grow()) }, error ? 409 : 200);
+      }
       if (form?.get("action") === "followup") { const ok = await askFollowUp(desk(env), who, String(form.get("path") || "")); return say({ ...(!ok && { error: "A follow-up to this story has already been asked for." }), ...(await wide()) }, ok ? 200 : 409); }
       if (["complete", "reopen"].includes(form?.get("action"))) { const ok = await complete(desk(env), who, String(form.get("kind") || ""), String(form.get("id") || ""), form.get("action") === "reopen"); return say({ ...(!ok && { error: "This has moved on, so nothing was changed." }), ...(await wide()) }, ok ? 200 : 409); }
       if (["skip", "unskip"].includes(form?.get("action"))) { const ok = await skip(desk(env), who, String(form.get("kind") || ""), String(form.get("id") || ""), form.get("action") === "unskip"); return say({ ...(!ok && { error: "This has moved on, so nothing was changed." }), ...(await wide()) }, ok ? 200 : 409); }

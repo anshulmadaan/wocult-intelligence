@@ -17,6 +17,7 @@ import { LATE, LEVELS, OLD, firstReport, hoursOld, reportLate } from "./late.js"
 import { TASK_SCHEMA, mailMoved, mailTasks } from "./tasks.js";
 import { EACH_GO, OUTBOX_SCHEMA, batchOf, outboxPage, planOf, planOutbox, runPlan, sendOutbox } from "./outbox.js";
 import { keepPicture, isOurs } from "./pictures.js";
+import { GROWTH_SCHEMA, fillTitles, jobsLeft } from "./growth.js";
 import { drawSamples, redraw } from "./guide.js";
 import { readNumbers } from "./numbers.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
@@ -40,7 +41,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS reels (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS events_story ON events (story_id, type, at)",
   "CREATE INDEX IF NOT EXISTS stories_status ON stories (status, updated_at)",
-  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...TASK_SCHEMA, ...DELAY_SCHEMA, ...EARLY_SCHEMA, ...TOPIC_SCHEMA
+  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...TASK_SCHEMA, ...DELAY_SCHEMA, ...EARLY_SCHEMA, ...TOPIC_SCHEMA, ...GROWTH_SCHEMA
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
 const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
@@ -589,6 +590,7 @@ export function desk(env) {
     await clockReminder().catch((e) => setMeta("clock_error", `${now()} ${String(e.message).slice(0, 200)}`));
     await drawSamples(env, db).catch(() => {}); await redraw(env, db).catch(() => {});
     await readNumbers(env, { meta, setMeta, q }).catch(() => {});
+    await fillTitles(env, { meta, setMeta, q }).catch(() => {});
     const askNow = await meta("early_ask"); if (askNow && PEOPLE[askNow]) { await q("DELETE FROM meta WHERE key = 'early_ask'").run(); const { undecided } = await earlyList(db); if (undecided.length) await setMeta("early_asked", `${now()} ${JSON.stringify(await mail("Which of these should reach us early?", (who) => kindsEmail({ sign }, undecided, who), [askNow]))}`); }
     await checkScan().catch(() => {});
     await checkSources(db).then(() => readDocuments(db, env)).catch(() => {});
@@ -631,6 +633,7 @@ export function desk(env) {
     const stale = await q(`SELECT 1 FROM stories WHERE ${WAITING} AND updated_at < ? AND updated_at > ? LIMIT 1`, ago(45), ago(2), ago(180)).first();
     let slow = false;
     for (const { table } of Object.values(NETWORKS)) slow ||= await q(`SELECT 1 FROM ${table} WHERE ${SOCIAL_WAITING} AND updated_at < ? AND updated_at > ? LIMIT 1`, ago(45), ago(2), ago(180)).first();
+    slow ||= await jobsLeft({ q }, ago(45), ago(2), ago(180));
     if (stale || slow) await wake(5).catch(() => {});
   }
 

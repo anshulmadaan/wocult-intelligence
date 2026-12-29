@@ -581,3 +581,45 @@ body.app-authenticated :is(.app-icon-button,.notification-bell):hover{background
 .app-nav-item[aria-expanded]>.app-nav-label::after{content:"";display:inline-block;width:6px;height:6px;margin-left:9px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:translateY(-2px) rotate(45deg);opacity:.7}
 .app-nav-item[aria-expanded="true"]>.app-nav-label::after{transform:translateY(1px) rotate(-135deg)}
 .app-nav-item[aria-expanded]>.app-nav-label:has(small)::after{display:none}
+/* Growth: readers and partners. */
+.growth-body{padding:4px 20px 20px}
+.growth-body p,.growth-board>#growth-body>p{line-height:1.55;color:var(--app-text)}
+.growth-soft{color:var(--app-muted)!important;font-size:var(--text-small)}
+[data-theme="dark"] .growth-soft{color:#c7c5bf!important}
+.growth-goals{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:18px 26px;margin:0 0 26px;padding:22px 26px;border-radius:var(--app-radius-lg);background:#182129;color:#fff;list-style:none}
+.growth-goals li{display:flex;flex-direction:column;gap:2px;font-size:var(--text-small)}
+.growth-goals strong{margin-top:auto;font:400 32px/1.2 "Wocult Gloock",Georgia,serif}
+.growth-goals small{color:#FFE28A;font-size:var(--text-small)}
+.growth-big{font:400 58px/1.1 "Wocult Gloock",Georgia,serif;color:var(--app-text)}
+.growth-chart{display:flex;align-items:flex-end;gap:3px;height:120px;margin-top:18px;border-bottom:1px solid var(--app-border-strong)}
+.growth-chart span{flex:1;min-width:2px;border-radius:3px 3px 0 0;background:var(--app-border-strong)}
+.growth-chart .best{background:var(--app-accent)}
+.growth-axis{display:flex;justify-content:space-between;gap:10px;margin-top:6px;color:var(--app-muted);font-size:var(--text-small)}
+[data-theme="dark"] .growth-axis{color:#c7c5bf}
+.growth-line{position:relative;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 18px;padding:13px 20px;border-top:1px solid var(--app-border);color:var(--app-text);line-height:1.45}
+.growth-line span{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}.growth-line small{display:block;color:var(--app-muted)}
+[data-theme="dark"] .growth-line small{color:#c7c5bf}
+.growth-line i{flex:1 0 100%;height:6px;border-radius:6px;background:var(--app-surface-2)}.growth-line b{display:block;height:6px;border-radius:6px;background:var(--app-text)}
+.growth-line a,.growth-tall a{color:var(--app-text);text-decoration:underline;text-underline-offset:3px}
+.growth-title{margin:10px 0 6px;font:400 27px/1.2 "Wocult Gloock",Georgia,serif;word-spacing:.06em;color:var(--app-text)}
+.growth-lead{font-size:16px}
+.growth-body dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px 28px;margin:18px 0}
+.growth-body dt{font-size:var(--text-small);font-weight:700}.growth-body dd{margin:2px 0 0;line-height:1.5}
+.growth-body h4{margin:0 0 6px;font-size:var(--text-small)}
+.growth-body ol,.growth-options ol,.growth-offers{margin:0 0 18px;padding-left:22px;line-height:1.55}.growth-body ol li,.growth-options ol li,.growth-offers li{margin-bottom:10px}
+.growth-offers{padding:0 20px 0 42px}.growth-offers p,.growth-options p{margin:2px 0 8px;color:var(--app-text);line-height:1.55}
+.growth-tall{align-items:flex-start}.growth-tall .desk-copy h3 small{font-weight:400;color:var(--app-muted)}.growth-tall .desk-copy>p{margin-top:5px;max-width:74ch}
+.growth-acts{flex-wrap:wrap;justify-content:flex-end;max-width:360px}
+.growth-options{margin-top:14px;padding:16px;border-radius:var(--app-radius);background:var(--app-surface-2)}
+.growth-mail{white-space:pre-line}
+.growth-busy{margin:8px 0;font-weight:600}
+.growth-late{color:var(--app-error)!important;font-weight:600}
+.growth-top{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;margin-bottom:18px}.growth-top p{margin:0;color:var(--app-text)}
+.growth-form{padding:20px}.growth-form h3{margin:0 0 14px;font-size:16px}
+.growth-form>div:first-of-type{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px 18px}
+.growth-form label{display:flex;flex-direction:column;gap:5px;font-size:var(--text-label);font-weight:600;color:var(--app-text)}.growth-form .wide{grid-column:1/-1}
+.growth-form :is(input,select,textarea){min-height:44px;box-sizing:border-box;width:100%;padding:9px 12px;border:1px solid var(--app-border-strong);border-radius:var(--app-radius);background:var(--app-input-bg);color:var(--app-text);font:400 14px/1.45 var(--font-ui)}
+.growth-form .desk-actions{margin-top:14px}
+.growth-options .growth-soft{margin-top:10px}
+@media(max-width:800px){.growth-acts{max-width:none;justify-content:flex-start}.growth-goals{padding:18px;grid-template-columns:1fr 1fr}}
+.today-kind[data-kind="partner"]{background:#FFE9A8;color:#4F3B00}

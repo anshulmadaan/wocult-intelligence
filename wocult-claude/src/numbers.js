@@ -20,9 +20,10 @@ export async function visits(env) {
   const dateRanges = [{ startDate: "7daysAgo", endDate: "yesterday", name: "week" }, { startDate: "14daysAgo", endDate: "8daysAgo", name: "before" }];
   const m = (...n) => n.map((name) => ({ name })), top = (dimension, limit) => ({ dateRanges: dateRanges.slice(0, 1), dimensions: [{ name: dimension }], metrics: m("screenPageViews", "activeUsers"), orderBys: [{ metric: { metricName: "screenPageViews" }, desc: true }], limit });
   const [totals, pages, from] = [await report(env, { dateRanges, metrics: m("activeUsers", "sessions", "screenPageViews") }), await report(env, top("pagePath", 15)), await report(env, top("sessionDefaultChannelGroup", 8))];
+  const days = (await report(env, { dateRanges: [{ startDate: "28daysAgo", endDate: "yesterday" }], dimensions: [{ name: "date" }], metrics: m("activeUsers"), orderBys: [{ dimension: { dimensionName: "date" } }], limit: 40 })).map((r) => [r.name[0].replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3"), r.n[0]]);
   const row = (k) => { const n = totals.find((t) => t.name.includes(k))?.n || [0, 0, 0]; return { people: n[0], visits: n[1], views: n[2] }; };
   const list = (rows) => rows.map((r) => ({ name: r.name[0], views: r.n[0], people: r.n[1] }));
-  return { week: row("week"), before: row("before"), top: await topStory(env, list(pages)).catch(() => null), pages: list(pages), from: list(from) };
+  return { week: row("week"), before: row("before"), days, top: await topStory(env, list(pages)).catch(() => null), pages: list(pages), from: list(from) };
 }
 
 export async function searches(env, now = Date.now()) {
@@ -32,7 +33,8 @@ export async function searches(env, now = Date.now()) {
   const day = (n) => new Date(now - n * 86400000).toISOString().slice(0, 10), ask = async (from, to, dimensions, rowLimit) => ((await google(env, `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(site)}/searchAnalytics/query`, { startDate: day(from), endDate: day(to), ...(dimensions && { dimensions }), rowLimit })).rows || [])
     .map((r) => ({ ...(r.keys && { name: r.keys[0] }), clicks: r.clicks, shown: r.impressions, place: Math.round(r.position * 10) / 10 }));
   const none = { clicks: 0, shown: 0, place: 0 };
-  return { site, until: day(3), week: (await ask(9, 3, null, 1))[0] || none, before: (await ask(16, 10, null, 1))[0] || none, words: await ask(30, 3, ["query"], 20), pages: await ask(30, 3, ["page"], 15) };
+  const days = (await ask(30, 3, ["date"], 40)).map((r) => [r.name, r.clicks]);
+  return { site, until: day(3), days, week: (await ask(9, 3, null, 1))[0] || none, before: (await ask(16, 10, null, 1))[0] || none, words: await ask(30, 3, ["query"], 20), pages: await ask(30, 3, ["page"], 40) };
 }
 
 export async function posts(env, network) {
@@ -50,4 +52,8 @@ export async function readNumbers(env, { meta, setMeta, q }) {
     try { await setMeta(`numbers:${name}`, JSON.stringify({ at: new Date().toISOString(), data: await get() })); await q("DELETE FROM meta WHERE key = ?", `numbers_error:${name}`).run(); }
     catch (e) { await setMeta(`numbers_error:${name}`, `${new Date().toISOString()} ${String(e.message).slice(0, 400)}`); }
   }
+  // One line a day, so the road to June can be seen as well as measured.
+  const got = async (k) => JSON.parse((await meta(`numbers:${k}`)) || "null")?.data, v = await got("visits"), g = await got("searches"), l = (await got("linkedin")) || [], old = JSON.parse((await meta("numbers_hist")) || "[]"), week = new Date(Date.now() - 7 * 86400000).toISOString();
+  const line = { day: today, people: v?.week.people ?? null, clicks: g?.week.clicks ?? null, linkedin: l.filter((p) => p.at >= week).reduce((m, p) => Math.max(m, p.results.impressions || 0), 0), share: v?.top && v.week.views ? Math.round((v.top.views / v.week.views) * 100) : null };
+  await setMeta("numbers_hist", JSON.stringify([...old.filter((x) => x.day !== today), line].slice(-220))); await setMeta("titles_due", "1");
 }
