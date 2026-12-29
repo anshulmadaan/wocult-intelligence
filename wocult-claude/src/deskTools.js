@@ -2,7 +2,7 @@ import { z } from "zod";
 import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
 import { BASE, desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, reelEmail, reelProblemEmail, pitchEmail, draftEmail, noteEmail, ruleEmail, topicsEmail, outboxEmail, socialEmail, storyDate, postText, NETWORKS } from "./desk.js";
 import { ADDRESS, addToOutbox, batchOf } from "./outbox.js";
-import { saveJob, takeJob } from "./growth.js";
+import { WITTY, saveJob, takeJob } from "./growth.js";
 import { heldBack } from "./late.js";
 import { fixDelay, kinds, newsOfFixes, openDelays, timeStories } from "./delays.js";
 import { changeTopics, forScan, saveTrends, trendsJudged } from "./topics.js";
@@ -242,7 +242,7 @@ export function deskTools(env, read, write) {
 
   write("desk_growth_save", "Save marketing desk work", "Finish a marketing job that desk_queue handed over: sharper headlines, one campaign, partner ideas or a pitch. It goes to the Growth page in Wocult Intelligence for Anshul and Divya to decide. Nothing is published or sent.", {
     growth_job: z.number().int().positive(), claim: z.string().max(40),
-    headlines: z.object({ problem: line(20, 400).describe("Why people see it and do not click, as far as the figures show"), options: z.array(z.object({ headline: line(15, 70), why: line(10, 200) }).strict()).min(1).max(3) }).strict().optional(),
+    headlines: z.object({ problem: line(20, 400).describe("Why people see it and do not click, as far as the figures show"), options: z.array(z.object({ headline: line(15, 70), why: line(10, 200) }).strict()).min(1).max(3), witty: line(8, 90).optional().describe(`One extra headline. ${WITTY} Leave it out only when the story is too sad for wit`) }).strict().optional(),
     campaign: z.object({ title: line(5, 80), goal: line(10, 200), reader: line(10, 200), message: line(10, 200), where: line(5, 200), first_step: line(10, 300), measure: line(10, 200).describe("One number, where it stands now and where it should be"), ends: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), plan: z.array(line(10, 240)).min(2).max(6), stop_if: line(10, 200) }).strict().optional(),
     partners: z.preprocess(listed, z.array(z.object({ name: line(2, 80), field: line(3, 80), offer: line(5, 160), why_now: line(30, 600), source_url: z.string().max(600).regex(/^https:\/\//), contact: line(2, 120).optional(), email: z.string().max(254).regex(ADDRESS).optional(), email_source: z.string().max(600).regex(/^https:\/\//).optional() }).strict()).min(1).max(3)).optional(),
     pitch: z.object({ subject: line(5, 120), body: z.string().min(200).max(1800), email: z.string().max(254).regex(ADDRESS).optional(), email_source: z.string().max(600).regex(/^https:\/\//).optional() }).strict().optional(),
@@ -271,6 +271,7 @@ export function deskTools(env, read, write) {
     pictures: z.preprocess(listed, z.array(z.object({ kind: z.enum(KINDS).describe("photo: a real photograph of people, places or events. object: one object on a plain colour. illustration: a poster or soft illustration made with Canva"), url: z.string().max(1500).describe("Direct https address of the image file, already sized: news 1600 x 900 and under 100 KB; other stories at least 700 x 700 and at most 2400 wide"), alt: z.string().min(5).max(200), credit: z.string().min(5).max(200).describe("For example: Photo by John Smith on Unsplash. For a picture made with Canva: Illustration by Wocult"), photographer_url: z.string().max(500).optional(), source_url: z.string().max(500).describe("The page the picture and its licence come from. For a picture made with Canva, the address desk_save_picture returned") }).strict()).length(3)).describe("Three clearly different options, of the kind the photo guide sets for the section: follow the pictures rule desk_queue returned with the story. The first must be the one saved in the Webflow draft"),
     why_other_pictures: z.string().max(400).default("").describe("Only when the story truly needs another kind of picture than the photo guide sets for its section: the reason, in one plain sentence. The editors see it"),
     headlines: z.preprocess(listed, z.array(z.string().min(15).max(110)).length(3)).describe("Three clearly different headlines for the editors to choose from, each accurate, specific and easy to find in search. The first is your pick and must be exactly the title saved in the Webflow draft. If the editors gave a headline to use word for word, it is the first one, unchanged, and note says so if the story does not fully support it"),
+    witty_headline: z.string().trim().max(110).default("").describe(`One extra headline that makes people stop and smile. ${WITTY}`), why_no_witty: z.string().trim().max(300).default("").describe("Only when the story is about death, injury, violence, abuse, illness, a disaster or people losing their jobs: say so here and leave witty_headline empty"),
     note: z.string().max(1200).default("").describe("What changed, or what the editors should check. Short paragraphs separated by blank lines; each list item on its own line starting with -"), needs_ajay: z.boolean().default(false), only_to: z.enum(["ash", "divya"]).optional().describe("Testing only")
   }, async (a) => {
     const d = await open(), s = await d.story(a.id); need(s, "There is no story with that number.");
@@ -287,15 +288,18 @@ export function deskTools(env, read, write) {
     // Every Unwind story goes in one of the three time sections (Anshul, 29 December 2026).
     need(s.section !== "Unwind" || a.collection !== "posts" || SHELF[f["unwind-time"]], `Choose the time section first: set unwind-time in the Webflow draft. It is about when the reader would do it, not how long the story takes to read. ${Object.entries(SHELF).map(([k, v]) => `${v}: ${k}`).join(". ")}. The weekend is for anything about spending weekends, holidays or trips. An evening is for after work: cook, watch, read, listen. 5 minutes is for small fixes and habits in a working day.`);
     need(a.headlines[0].trim() === String(f.name).trim(), "The first headline must be exactly the title saved in the Webflow draft.");
-    need(new Set(a.headlines.map((x) => x.trim().toLowerCase())).size === 3, "The three headlines must be different."); need(!/[\u2014"]/.test(a.headlines.join(" ")), "Headlines must not have em dashes or straight double quotes.");
+    need(new Set(a.headlines.map((x) => x.trim().toLowerCase())).size === 3, "The three headlines must be different."); need(!/[\u2014"]/.test([...a.headlines, a.witty_headline].join(" ")), "Headlines must not have em dashes or straight double quotes.");
+    // The editors want a witty one beside the three, to use when they like it (Anshul, 29 December 2026).
+    need(a.witty_headline || a.why_no_witty.length > 9, `Add witty_headline as well. ${WITTY} If the story is too sad for wit, say so in why_no_witty.`); need(!a.witty_headline || (a.witty_headline.length > 7 && !a.headlines.some((x) => x.trim().toLowerCase() === a.witty_headline.toLowerCase())), "The witty headline must be a real headline, different from the other three.");
+    const heads = [...a.headlines.map((x) => x.trim()), ...(a.witty_headline ? [a.witty_headline] : [])];
     need(f[a.collection === "news" ? "news-image" : "post-image"]?.url, "The Webflow draft has no picture. Add one before sending.");
     const legal = a.needs_ajay || s.legal || legalCheck({ headlines: [f.name, f.standfirst], body: f.body }).blocked ? 1 : 0;
     const row = await d.q("UPDATE stories SET status='with_editors', title=?, collection=?, item_id=?, hash=?, version=version+1, sources=?, desk_note=?, legal=?, claimed_at=NULL, tries=0, updated_at=? WHERE id=? AND version=? AND status=? AND claimed_at IS ? RETURNING *", f.name, a.collection, a.webflow_item_id, await contentHash(f, a.collection), JSON.stringify(a.sources), [a.note, a.why_other_pictures && `Pictures: ${a.why_other_pictures}`].filter(Boolean).join("\n\n"), legal, now(), s.id, s.version, s.status, s.claimed_at).first();
     need(row, "The editors added something while this was being sent. Call desk_queue again.");
-    await d.savePictures(s.id, row.version, a.pictures); await d.saveHeadlines(s.id, row.version, a.headlines.map((x) => x.trim()));
+    await d.savePictures(s.id, row.version, a.pictures); await d.saveHeadlines(s.id, row.version, heads);
     await d.log(s.id, "claude", "draft_sent", `Draft ${row.version}. ${a.note}`);
     const reply = await canReply(), ready = (await d.meta("leads_ready")) === "1";
-    return { id: s.id, version: row.version, email: await d.mail(`[Wocult #${s.id} v${row.version}] ${f.name}`, (who) => draftEmail(d, row, f, who, reply, a.pictures, a.headlines, ready), a.only_to ? [a.only_to] : undefined) };
+    return { id: s.id, version: row.version, email: await d.mail(`[Wocult #${s.id} v${row.version}] ${f.name}`, (who) => draftEmail(d, row, f, who, reply, a.pictures, heads, ready), a.only_to ? [a.only_to] : undefined) };
   });
 
   write("desk_check_tags", "Check the tags of a LinkedIn post", "Save one angle's words and tags as a draft in Buffer, without its pictures, so an editor can see there that each tag sits on the right name. Nothing is posted. Use it when an editor asks, the first time a page is tagged.", { id: z.number().int().positive(), angle: z.number().int().min(1).max(3) }, async (a) => {
