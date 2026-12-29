@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '15.53';
+  var APP_VERSION = '15.54';
   var THEME_KEY = 'wocult_ui_theme';
   var currentSection = 'today';
   var lastDrawerFocus = null;
@@ -44,11 +44,12 @@
     var stories = group('stories','Stories','draft',[navItem('desk','Desk','desk',section('desk')), navItem('draft','Draft new stories','draft',section('draft')), navItem('tracker','Editorial tracker','tracker',screen('showEditorialTracker','tracker'))]); stories.count = 'stories';
     var people = group('people','People','community',[navItem('interviews','Interviews','interview',section('interviews')), navItem('podcast','Podcast','podcast',section('podcast')), navItem('community','Guest writers','community',section('community'))],'interviews, podcast, writers'); people.items[2].was = 'was Manage community'; people.count = 'people';
     // Ideas and to-dos can be about anything at Wocult, so they stand on their own (Anshul, 29 December 2026).
-    var items = [today, navItem('ideas','Ideas','ideas',section('ideas')), navItem('todo','To-do','todo',section('todo')), stories,
+    var items = [today, navItem('ideas','Ideas','ideas',section('ideas')), stories,
       navItem('calendar','Calendar','calendar',screen('showEditorialCalendar','calendar')), people,
-      group('readers','Readers','web',[navItem('comments','Blog comments','interview',screen('showBlogCommentsAdmin','comments')), navItem('unsent','UNSENT','web',screen('showUnsentAdmin','unsent'))],'was Web Comm')
+      group('readers','Readers','web',[navItem('comments','Blog comments','interview',screen('showBlogCommentsAdmin','comments')), navItem('unsent','UNSENT','web',screen('showUnsentAdmin','unsent'))],'was Web Comm'),
+      navItem('todo','To-do','todo',section('todo'))
     ];
-    items[4].was = 'was in Editorial tracker';
+    items[3].was = 'was in Editorial tracker';
     if (typeof isAdminUser === 'function' && isAdminUser(currentUser)) { var settings = navItem('admin','Settings','admin',section('admin')); settings.was = 'was Admin'; settings.last = true; items.push(settings); }
     return items;
   }
