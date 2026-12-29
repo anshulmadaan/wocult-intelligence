@@ -12,7 +12,8 @@ import { SITE_SCHEMA, readPage, answerSite, siteAnswer, sitesToAsk, sitesWaiting
 import { LEARN_SCHEMA, allRules, answerRule, changesAStory, ruleOf } from "./learn.js";
 import { DELAY_SCHEMA, gap, kindOf, kinds, replay, startKinds } from "./delays.js";
 import { A_DAY, EACH_A_DAY, TOPIC_SCHEMA, addTopic, allTopics, answerTopic, awake, fromTheSource, newFor, startTopics, topicById, topicOf, tryTopics } from "./topics.js";
-import { TASK_SCHEMA, mailTasks } from "./tasks.js";
+import { LATE, LEVELS, OLD, firstReport, hoursOld, reportLate } from "./late.js";
+import { TASK_SCHEMA, mailMoved, mailTasks } from "./tasks.js";
 import { EACH_GO, OUTBOX_SCHEMA, batchOf, outboxPage, planOf, planOutbox, runPlan, sendOutbox } from "./outbox.js";
 import { keepPicture, isOurs } from "./pictures.js";
 import { drawSamples } from "./guide.js";
@@ -504,13 +505,17 @@ export function desk(env) {
     for (const all of send) {
       // A topic alert leads with what is new. Older reports in the same group are only background (Anshul, 28 December 2026).
       const news = all.topic && !all.source ? newFor(all, all.topic) : all.items, g = { ...all, items: news.length ? news : all.items }, older = all.items.filter((i) => !g.items.includes(i)).slice(-3).reverse();
+      // How old is it? Its own first report over a day ago: not an alert, the next scan gets it. The same words in an older report: we send it, but never call it breaking.
+      // Words alone cannot tell an old story from a new turn in it, so those are labelled and never hidden (Anshul, 29 December 2026).
+      const age = g.source ? 0 : hoursOld(g.items[0].at), began = g.source ? null : await firstReport(db, g.items.map((i) => i.title)).catch(() => null), before = began && hoursOld(began.at) > OLD ? began : null;
+      if (age > OLD) { await q("INSERT INTO radar (kind, title, urls, first_at, second_at, at, who) VALUES ('old',?,?,?,?,?,?)", g.items[0].title.slice(0, 200), JSON.stringify(all.items.map((i) => i.url)), g.items[0].at, g.second_at || null, now(), g.topic ? `topic:${g.topic.id}` : null).run(); continue; }
       const istTime = (x) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(x)), first = new Map(); for (const i of g.items) if (!first.has(i.outlet)) first.set(i.outlet, i);
       const list = [...first.values()].slice(0, 5), lead = list[0], t = now(), title = (g.items.find((i) => /[a-z]{3}/.test(i.title) && i.title.length > 30 && i.title.length < 150) || lead).title.slice(0, 200), legal = legalCheck({ headlines: g.items.map((i) => i.title) }).blocked ? 1 : 0;
-      const angle = `${list.map((i) => i.outlet).join(list.length > 2 ? ", " : " and ")} ${g.source ? "has" : list.length > 1 ? "have" : "has"} ${g.source ? "just published this. It comes straight from the source, and we have not seen it in the media yet" : "this story, and we have not sent it to you before"}.${g.topic ? `${list.length === 1 && !g.source ? " **Only one outlet has it so far, so it may change or turn out to be wrong.**" : ""}\n\nOn your topic list: ${g.topic.name}. What our reader wants to know: ${g.topic.question}` : g.kind ? ` It is a kind of news the desk now watches for: ${g.kind.label.toLowerCase()}.` : ""}${older.length ? `\n\n**Earlier on the same subject**\n\n${older.map((i) => `${i.outlet}, ${istTime(i.at)}: ${i.title} ${i.url}`).join("\n\n")}` : ""}\n\nThis alert is automatic, so nobody has checked the story or found our angle yet. The headline above is from the media, not ours. If you click Draft it, Claude opens the original source, checks the facts and writes our version.`;
+      const angle = `${before ? `**Not breaking news. Our first report on this is ${Math.round(hoursOld(before.at))} hours old.** ${before.outlet}, ${istTime(before.at)}: ${before.title} ${before.url}\n\nThis may still be a new turn in that story.\n\n` : age > LATE ? `**Not breaking news: this was first reported ${Math.round(age)} hours ago.**\n\n` : ""}${list.map((i) => i.outlet).join(list.length > 2 ? ", " : " and ")} ${g.source ? "has" : list.length > 1 ? "have" : "has"} ${g.source ? "just published this. It comes straight from the source, and we have not seen it in the media yet" : "this story, and we have not sent it to you before"}.${g.topic ? `${list.length === 1 && !g.source ? " **Only one outlet has it so far, so it may change or turn out to be wrong.**" : ""}\n\nOn your topic list: ${g.topic.name}. What our reader wants to know: ${g.topic.question}` : g.kind ? ` It is a kind of news the desk now watches for: ${g.kind.label.toLowerCase()}.` : ""}${older.length ? `\n\n**Earlier on the same subject**\n\n${older.map((i) => `${i.outlet}, ${istTime(i.at)}: ${i.title} ${i.url}`).join("\n\n")}` : ""}\n\nThis alert is automatic, so nobody has checked the story or found our angle yet. The headline above is from the media, not ours. If you click Draft it, Claude opens the original source, checks the facts and writes our version.`;
       const s = await q("INSERT INTO stories (section, kind, title, angle, source_name, source_url, story_time, recommended, coverage, legal, status, created_at, updated_at) VALUES ('News brief','brief',?,?,?,?,?,0,?,?,'pitched',?,?) RETURNING *", title, angle, g.source ? lead.outlet : `${lead.outlet}, the first we saw`, lead.url, `First published ${istTime(lead.at)}`, g.source ? null : JSON.stringify(list.map((i) => ({ outlet: i.outlet, url: i.url, published: i.at, headline: i.title }))), legal, t, t).first();
       await q("INSERT INTO radar (kind, title, urls, first_at, second_at, at, story_id, who) VALUES ('alert',?,?,?,?,?,?,?)", title, JSON.stringify(all.items.map((i) => i.url)), lead.at, all.topic ? list[1]?.at || null : g.second_at, t, s.id, g.topic ? `topic:${g.topic.id}` : null).run();
       await log(s.id, "claude", "breaking_alert", `${all.topic ? first.size : g.outlets.length} newsrooms`);
-      await mail(g.topic ? `Alert | ${g.topic.name}: ${title} [Wocult #${s.id} v0]` : `[Wocult #${s.id} v0] Breaking: ${title}`, (who) => pitchEmail({ db, q, sign }, [s], who)).catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
+      await mail(!g.topic && before ? `Older story | ${title} [Wocult #${s.id} v0]` : !g.topic && age > LATE ? `Late, ${Math.round(age)} hours old | ${title} [Wocult #${s.id} v0]` : g.topic ? `Alert | ${g.topic.name}: ${title} [Wocult #${s.id} v0]` : `[Wocult #${s.id} v0] Breaking: ${title}`, async (who) => (await pitchEmail({ db, q, sign }, [s], who)) + (await lateButtons({ sign }, s.id, who))).catch((e) => setMeta("radar_error", String(e.message).slice(0, 200)));
     }
   }
 
@@ -540,7 +545,7 @@ export function desk(env) {
   async function tick() {
     await setup();
     // New tasks on the To-do page, one email each to the person who got the task.
-    await mailTasks(env, { q, meta, setMeta }).catch((e) => setMeta("tasks_error", `${now()} ${String(e.message).slice(0, 200)}`));
+    await mailTasks(env, { q, meta, setMeta }).then(() => mailMoved(env, { q, meta, setMeta })).catch((e) => setMeta("tasks_error", `${now()} ${String(e.message).slice(0, 200)}`));
     // Emails an editor has already agreed to with the code, at the hour they chose. That minute does nothing else, to stay inside Cloudflare's limits.
     const gone = await runPlan({ db, send: (m) => env.DESK_MAIL.outside(m), meta, setMeta, sign, same: sameSecret }).catch(async (e) => { await setMeta("outbox_told", `${now()} plan: ${String(e.message).slice(0, 200)}`); return null; });
     if (gone) { if (gone.rows) await mail(gone.stopped ? "The 9 am emails stopped" : "The 9 am emails have gone out", (who) => plannedEmail({ sign }, gone, who)); return; }
@@ -698,6 +703,8 @@ export function originalHtml(raw, draft) {
 }
 // Where we were late, why, and what the desk changed because of it (Anshul, 28 December 2026).
 const lateHtml = ({ now: late = [], fixed = [] } = {}) => !late.length && !fixed.length ? "" : `<div style="border-top:3px solid #2E2E30;margin-top:26px;padding-top:16px"><h1 style="margin:0 0 6px">Where we were late</h1>${late.map((x) => `<p style="margin:0 0 12px"><b>#${x.story_id} ${escapeHtml(x.title)}</b><br>${x.hours} hours after the second newsroom. ${escapeHtml(x.detail)}<br>${x.fix ? `<b>Changed:</b> ${escapeHtml(x.fix)}` : "The next scan has to fix this for all news of this kind. The next email tells you what changed."}</p>`).join("")}${fixed.length ? `<h2>Fixed since the last email</h2>${fixed.map((x) => `<p style="margin:0 0 12px"><b>#${x.story_id} ${escapeHtml(x.title)}</b> (${x.hours} hours late)<br>${escapeHtml(x.fix)}</p>`).join("")}` : ""}</div>`;
+// Only on alerts. A click tells the desk that the news came late, and the next scan must find out why.
+const lateButtons = async (d, id, who) => { const link = async (level) => `${BASE}/desk/late/${id}/${level}/${who}/${await d.sign("late", id, level, who)}`; return `<div style="border-top:1px solid #CFC7BA;padding:16px 0 4px"><p style="margin:0 0 8px"><b>Did this reach you late?</b></p>${button(await link("late"), LEVELS.late)}${button(await link("very"), LEVELS.very)}<p class="m" style="margin:8px 0 0">The next scan then has to find out why and fix it.</p></div>`; };
 export async function pitchEmail(d, stories, who, none = "", late = null, noOwn = "") {
   let html = `<h1>${stories.length === 1 ? "One story idea" : `${stories.length} story ideas`}</h1><p>Hi ${escapeHtml(PEOPLE[who].name)}, one click is enough. The first answer from either of you counts.</p>`;
   // Original ideas have their own section, first (Anshul, 28 December 2026).
@@ -874,6 +881,14 @@ export async function deskSite(request, env) {
     if (way) await d.addNote(s.id, who, `Write it from this angle: ${way.angle}. ${way.how}`);
     if (action === "pass") return page(`<h1>You have passed this idea</h1><p>${escapeHtml(s.title)}</p>${next(NEXT.pass)}`);
     return storyWindow(d, c, who);
+  }
+  // An editor says an alert came late. Deciding on the story itself is separate, so this never picks or passes it.
+  if (parts[0] === "late" && parts.length === 5) {
+    const [, id, level, who, sig] = parts; if (!/^\d+$/.test(id) || !Object.hasOwn(LEVELS, level) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("late", Number(id), level, who)))) return gone();
+    await d.setup(); const s = await d.story(Number(id)); if (!s) return gone();
+    if (!form) return page(`<h1>Saving your report</h1><p>${escapeHtml(s.title)}</p><form method="post" id="f"><noscript><button>Save</button></noscript></form>`, 200, "document.getElementById('f').submit()");
+    const note = String(form.get("note") || "").trim().slice(0, 600), r = await reportLate(d.db, s, PEOPLE[who].name, level, note); await d.log(s.id, who, "late_report", `${LEVELS[level]}${note ? `: ${note}` : ""}`);
+    return page(`<h1>Marked: ${LEVELS[level]}</h1><p>${escapeHtml(s.title)}</p>${r.at ? `<p>The first report we can find${r.outlet ? ` is in ${escapeHtml(r.outlet)}` : ""}: ${holdTime(r.at)}. That is ${r.hours} hours before the alert reached you.</p>` : ""}<h2>What happens now</h2>${r.changed ? `<p><b>Changed already:</b> ${escapeHtml(r.changed)}</p>` : ""}<p>This is now first on the list for the next scan. It has to find the cause and fix it for all news of this kind, and it cannot finish without doing so. The next ideas email tells you what changed.</p>${note ? `<p>Your note is saved: ${escapeHtml(note)}</p>` : `<form method="post"><label for="n">Anything to add? For example, where or when you first saw it.</label><textarea id="n" name="note" maxlength="600"></textarea><button>Add a note</button></form>`}<p>The story itself is still open. Use the buttons in the email to draft it or pass.</p>`);
   }
   if (["story", "status"].includes(parts[0]) && parts.length === 4) {
     const [, id, who, sig] = parts;

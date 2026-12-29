@@ -64,7 +64,7 @@ export async function timeStories(db, stories) {
   let kept; const media = async () => kept || (kept = await (async () => { const since = ago(RACE + 12), shelf = (await fromShelf(db, ["media", "local"], since)).filter((r) => r.at > since).map((r) => ({ ...r, outlet: r.outlet.split(":")[0].replace(/ Profit$/, "") })); return { shelf, idf: weights(shelf.map((r) => r.title)) }; })());
   const list = await kinds(db), out = []; for (const s of stories) { const row = await timeOne(db, s, media, list); if (row) out.push(row); } return out;
 }
-export const openDelays = async (db, limit = 3) => (await db.prepare("SELECT d.*, s.coverage FROM delays d JOIN stories s ON s.id = d.story_id WHERE d.status = 'open' ORDER BY d.hours DESC LIMIT ?").bind(limit).all()).results.map((d) => ({ story_id: d.story_id, title: d.title, hours_late: d.hours, why: d.detail, headlines: JSON.parse(d.coverage || "[]").map((c) => `${c.outlet}: ${c.headline || c.url}`) }));
+export const openDelays = async (db, limit = 3) => (await db.prepare("SELECT d.*, s.coverage FROM delays d JOIN stories s ON s.id = d.story_id WHERE d.status = 'open' ORDER BY d.cause = 'reported' DESC, d.hours DESC LIMIT ?").bind(limit).all()).results.map((d) => ({ story_id: d.story_id, title: d.title, hours_late: d.hours, why: d.detail, headlines: JSON.parse(d.coverage || "[]").map((c) => `${c.outlet}: ${c.headline || c.url}`) }));
 
 // Saves what a scan changed because of a delay. The desk checks the change itself.
 export async function fixDelay(db, f) {
