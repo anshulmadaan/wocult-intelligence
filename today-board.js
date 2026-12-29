@@ -12,28 +12,42 @@
     return day+', '+clock(t);
   }
   const WORDS = ['Nothing is waiting for you','One thing is waiting for you','Two things are waiting for you','Three things are waiting for you','Four things are waiting for you','Five things are waiting for you','Six things are waiting for you','Seven things are waiting for you','Eight things are waiting for you','Nine things are waiting for you'];
-  function waiting(data) {
-    const list = data.needs.map(s => ({...s, why:`${esc(s.section)}. Draft ${esc(s.version)}, ready since ${esc(when(s.at))}.`, act:'Read the draft'}));
-    for (const s of data.published) for (const [key,name] of [['linkedin','LinkedIn'],['instagram','Instagram']]) {
-      if (s[key] === 'with_editors') list.push({...s, why:`The story is live. Its ${name} post is ready for you.`, act:'See the post'});
-      if (s[key] === 'post_unsure') list.push({...s, why:`We could not confirm that its ${name} post went out. Please check.`, act:'Check it'});
+  // What each thing is, in the words on its label.
+  const KIND = {story:'Web story',linkedin:'LinkedIn post',instagram:'Instagram post',podcast:'Podcast answers',writer:'Guest story'};
+  function everything(data, sent) {
+    const skips = data.today.skips || {}, list = data.needs.map(s => ({...s, kind:'story', why:`${esc(s.section)}. Draft ${esc(s.version)}, ready since ${esc(when(s.at))}. Not published yet.`, act:'Read the draft'}));
+    for (const s of data.published) for (const kind of ['linkedin','instagram']) {
+      const name = kind === 'linkedin' ? 'LinkedIn' : 'Instagram', live = /^https:\/\//.test(s.live || '') ? `<a href="${esc(s.live)}" target="_blank" rel="noopener noreferrer">The web story</a>` : 'The web story', gone = skips[kind+':'+s.id];
+      if (s[kind] === 'with_editors') list.push({...s, kind, gone, why:`${live} is already live. This ${name} post has not gone out yet.`, act:'See the post'});
+      if (s[kind] === 'post_unsure') list.push({...s, kind, fixed:true, why:`${live} is already live. We could not confirm that this ${name} post went out.`, act:'Check it'});
     }
+    sent.forEach((r,n) => { if (r.kind === 'unsent') return; const gone = skips[r.kind+':'+r.id]; list.push({id:r.id, title:r.title, kind:r.kind, sent:n, gone:gone && r.time <= Date.parse(gone.at) ? gone : null, why:esc(r.meta), act:'Open'}); });
     return list;
   }
-  const row = (s, first) => `<li class="desk-row"><div class="desk-copy"><h3>${esc(s.title)}</h3><p>${s.why}</p></div>${s.open ? `<div class="desk-actions"><a class="btn desk-open${first?' desk-main':''}" href="${esc(s.open)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(s.act)}: ${esc(s.title)}">${esc(s.act)}</a></div>` : ''}</li>`;
+  const waiting = (data, sent) => everything(data,sent).filter(s => !s.gone);
+  const ASK = {story:'Drop this web story? It will not be published. You can bring it back below.',linkedin:'Drop this LinkedIn post? The web story stays live. You can bring the post back below.',instagram:'Drop this Instagram post? The web story stays live. You can bring the post back below.',podcast:'Take this off your list? The answers are kept in Podcast. You can bring it back below.',writer:'Take this off your list? The story is kept in Guest writers. You can bring it back below.'};
+  const key = s => s.kind+':'+s.id;
+  const label = s => `<span class="today-kind" data-kind="${s.kind}">${KIND[s.kind]}</span>`;
+  const act = (s, action, words, extra = '') => `<button type="button" class="btn${extra}" id="today-${action}-${esc(s.kind)}-${esc(s.id)}" data-do="${action}" data-key="${esc(key(s))}" data-version="${esc(s.version ?? 0)}" aria-label="${esc(words)}: ${esc(KIND[s.kind])}, ${esc(s.title)}">${esc(words)}</button>`;
+  function row(s, first, may, asked) {
+    const sure = asked === key(s), open = s.sent !== undefined ? `<button type="button" class="btn" data-sent="${s.sent}" aria-label="Open: ${esc(s.title)}">Open</button>` : s.open ? `<a class="btn desk-open${first?' desk-main':''}" href="${esc(s.open)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(s.act)}: ${esc(s.title)}">${esc(s.act)}</a>` : '';
+    return `<li class="desk-row"><div class="desk-copy">${label(s)}<h3>${esc(s.title)}</h3><p>${sure ? ASK[s.kind] : s.why}</p></div><div class="desk-actions">${sure ? act(s,'keep','Keep it')+act(s,'drop','Yes, drop it') : (may && !s.fixed ? act(s,'ask','Drop') : '')+open}</div></li>`;
+  }
   function goal(name, now, target, unit = '', less = false) {
     const known = now !== null && now !== undefined, far = known ? Math.min(100, less ? (now <= target ? 100 : target/now*100) : now/target*100) : 0;
     return `<li><div class="today-goal-name">${name}</div><div class="today-goal-now">${known ? num(now)+unit : 'Not known yet'}</div><div class="today-bar" aria-hidden="true"><span style="width:${far.toFixed(1)}%"></span></div><p>Goal: ${less?'under ':''}${num(target)}${unit}</p></li>`;
   }
-  function draw(root, data, calendar, sent) {
-    const guests = sent.filter(r => r.kind !== 'unsent'), unsent = sent.length-guests.length, stories = waiting(data);
-    const t = data.today, list = [...stories, ...guests], g = t.goals, live = `<strong>${num(t.done.live)} ${t.done.live===1?'story':'stories'}</strong> went live`;
-    const top = t.top && data.can_open, asked = t.top && t.top.asked;
+  function draw(root, data, calendar, sent, asked) {
+    const unsent = sent.filter(r => r.kind === 'unsent').length, list = waiting(data,sent), recent = Date.now()-14*86400000;
+    const dropped = [...data.dropped.map(s => ({...s,kind:'story',when:s.at,by:s.by})), ...everything(data,sent).filter(s => s.gone).map(s => ({...s,when:s.gone.at,by:{ash:'Anshul',divya:'Divya'}[s.gone.who]}))].filter(s => Date.parse(s.when) > recent).sort((x,y) => x.when < y.when ? 1 : -1);
+    const t = data.today, g = t.goals, live = `<strong>${num(t.done.live)} ${t.done.live===1?'story':'stories'}</strong> went live`;
+    const top = t.top && data.can_open, followed = t.top && t.top.asked;
     const coming = [{at:t.next_scan, text:'Next set of story ideas'}, ...data.hold.map(s => ({label:'On hold', text:`${esc(s.title)}. Waiting for ${esc(s.company)}.`})), ...calendar.map(c => ({label:new Date(c.when).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'}), text:esc(c.title)}))];
     root.innerHTML = `<p class="today-date">${esc(new Date().toLocaleDateString('en-GB',{...IST,weekday:'long',day:'numeric',month:'long',year:'numeric'}))}</p>
       <h1 class="today-title">${WORDS[list.length] || num(list.length)+' things are waiting for you'}</h1>
-      ${t.top ? `<section class="today-one" aria-labelledby="today-one-title"><div><h2>If you do one thing today</h2><p class="today-one-title" id="today-one-title">${asked ? 'A follow-up is on its way' : 'Follow up your most-read story while people are still looking for it'}</p><p><a href="${esc(t.top.url)}" target="_blank" rel="noopener noreferrer">${esc(t.top.title)}</a></p><p>${num(t.top.views)} views in seven days, ${esc(t.top.share)}% of everything we got.${asked ? ' The new idea will come to you by email.' : ''}</p></div>${top && !asked ? `<button type="button" class="btn" id="today-follow" data-path="${esc(t.top.path)}">Ask for a follow-up</button>` : ''}</section>` : ''}
-      <section class="desk-part" aria-labelledby="today-waiting"><header><h2 id="today-waiting">Waiting for you</h2><span class="desk-count">${list.length}</span></header>${list.length ? `<ul>${stories.map((s,n) => row(s,!n)).join('')}${guests.map((r,n) => `<li class="desk-row"><div class="desk-copy"><h3>${esc(r.title)}</h3><p>${esc(r.meta)}</p></div><div class="desk-actions"><button type="button" class="btn" data-sent="${n}" aria-label="Open: ${esc(r.title)}">Open</button></div></li>`).join('')}</ul>` : '<p class="desk-empty">You are up to date.</p>'}<p class="desk-empty">${data.can_open ? 'Nothing goes live without your 6-digit code.' : 'Only Anshul and Divya can open these.'} New ideas are on <button type="button" class="today-link" data-go="desk">Desk</button>.${unsent ? ` There ${unsent===1 ? 'is 1 message' : `are ${unsent>19 ? '20 or more' : unsent} messages`} in <button type="button" class="today-link" data-screen="showUnsentAdmin">UNSENT</button>.` : ''}</p></section>
+      ${t.top ? `<section class="today-one" aria-labelledby="today-one-title"><div><h2>If you do one thing today</h2><p class="today-one-title" id="today-one-title">${followed ? 'A follow-up is on its way' : 'Follow up your most-read story while people are still looking for it'}</p><p><a href="${esc(t.top.url)}" target="_blank" rel="noopener noreferrer">${esc(t.top.title)}</a></p><p>${num(t.top.views)} views in seven days, ${esc(t.top.share)}% of everything we got.${followed ? ' The new idea will come to you by email.' : ''}</p></div>${top && !followed ? `<button type="button" class="btn" id="today-follow" data-path="${esc(t.top.path)}">Ask for a follow-up</button>` : ''}</section>` : ''}
+      <section class="desk-part" aria-labelledby="today-waiting"><header><h2 id="today-waiting">Waiting for you</h2><span class="desk-count">${list.length}</span></header>${list.length ? `<ul>${list.map((s,n) => row(s,!n,data.can_open,asked)).join('')}</ul>` : '<p class="desk-empty">You are up to date.</p>'}<p class="desk-empty">${data.can_open ? 'Nothing goes live without your 6-digit code.' : 'Only Anshul and Divya can open these.'} New ideas are on <button type="button" class="today-link" data-go="desk">Desk</button>.${unsent ? ` There ${unsent===1 ? 'is 1 message' : `are ${unsent>19 ? '20 or more' : unsent} messages`} in <button type="button" class="today-link" data-screen="showUnsentAdmin">UNSENT</button>.` : ''}</p></section>
+      ${dropped.length ? `<details class="desk-part" id="today-dropped"><summary id="today-dropped-summary"><h2>Dropped</h2><span class="desk-count">${dropped.length}</span></summary><ul>${dropped.map(s => `<li class="desk-row"><div class="desk-copy">${label(s)}<h3>${esc(s.title)}</h3><p>Dropped by ${esc(s.by || 'someone')} ${esc(when(s.when))}</p></div>${data.can_open ? `<div class="desk-actions">${act(s,'back','Bring back')}</div>` : ''}</li>`).join('')}</ul></details>` : ''}
       <div class="today-pair"><section class="desk-part" aria-labelledby="today-coming"><header><h2 id="today-coming">Coming up</h2></header><ul>${coming.map(c => `<li class="desk-row"><div class="desk-copy"><h3>${c.label ? esc(c.label) : esc(when(c.at)).replace(/^./,x => x.toUpperCase())}</h3><p>${c.text}</p></div></li>`).join('')}</ul></section>
       <section class="desk-part" aria-labelledby="today-done"><header><h2 id="today-done">Done today</h2></header><ul class="today-done"><li>${live}</li><li><strong>${num(t.done.posts)} ${t.done.posts===1?'post':'posts'}</strong> went out on LinkedIn and Instagram</li><li><strong>${num(t.done.ideas)} ${t.done.ideas===1?'idea':'ideas'}</strong> arrived${t.done.ideas_at ? ', the last at '+esc(clock(t.done.ideas_at)) : ''}</li>${t.done.numbers_at ? `<li><strong>Website and Google numbers</strong> read ${esc(when(t.done.numbers_at))}</li>` : ''}</ul></section></div>
       ${g ? `<section class="today-road" aria-labelledby="today-road-title"><h2 id="today-road-title">The road to June</h2><p>Where we are, and where we want to be by ${esc(new Date(g.date).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}))}.</p><ul>${goal('People on the website, a week',t.now.people,g.people)}${goal('Clicks from Google, a week',t.now.clicks,g.clicks)}${goal('Best LinkedIn post of the week, times shown',t.now.linkedin,g.linkedin)}${goal('Views that come from one story',t.now.share,g.share,'%',true)}${goal('Paying partners',g.partners_now,g.partners)}</ul><p class="today-small">${t.now.clicks_until ? 'Google figures run about three days late. These go up to '+esc(new Date(t.now.clicks_until).toLocaleDateString('en-GB',{day:'numeric',month:'long',timeZone:'UTC'}))+'. ' : ''}Website figures may include our own visits.</p></section>` : ''}`;
@@ -43,11 +57,11 @@
   window.mountTodayBoard = function (root) {
     window.stopTodayBoard();
     if (currentAccessMode !== 'staff' || !isStaffUser(currentUser)) return;
-    const uid = currentUser.uid; let active = true, timer, data, calendar = [], sent = [], asking = false;
+    const uid = currentUser.uid; let active = true, timer, data, calendar = [], sent = [], asking = false, asked = null, folded = true;
     const allowed = () => active && currentAccessMode === 'staff' && isStaffUser(currentUser) && currentUser.uid === uid;
-    root.innerHTML = '<div class="app-overview desk-board today-board"><div id="today-body"><h1 class="today-title">Today</h1></div><p id="desk-note" role="status">Loading your day...</p><button type="button" class="btn" id="desk-refresh">Refresh</button></div>';
+    root.innerHTML = '<div class="app-overview desk-board today-board"><div class="today-top"><p id="desk-note" role="status">Loading your day...</p><button type="button" class="btn" id="desk-refresh">Refresh</button></div><div id="today-body"><h1 class="today-title">Today</h1></div></div>';
     const body = root.querySelector('#today-body'), note = root.querySelector('#desk-note');
-    const show = () => { const id = body.contains(document.activeElement) ? document.activeElement.getAttribute('href') || document.activeElement.id : ''; draw(body,data,calendar,sent); const guests = sent.filter(r => r.kind !== 'unsent').length, stories = waiting(data).length; if (window.setNavCounts) setNavCounts({today:stories+guests,stories,people:guests}); if (id) [...body.querySelectorAll('a,button')].find(el => el.getAttribute('href') === id || el.id === id)?.focus({preventScroll:true}); };
+    const show = () => { const id = body.contains(document.activeElement) ? document.activeElement.getAttribute('href') || document.activeElement.id : ''; draw(body,data,calendar,sent,asked); const fold = body.querySelector('#today-dropped'); if (fold) { fold.open = !folded; fold.ontoggle = () => { folded = !fold.open; }; } const list = waiting(data,sent), guests = list.filter(s => s.sent !== undefined).length; if (window.setNavCounts) setNavCounts({today:list.length,stories:list.length-guests,people:guests}); if (id) [...body.querySelectorAll('a,button,summary')].find(el => el.getAttribute('href') === id || el.id === id)?.focus({preventScroll:true}); };
     const tell = (text, bad) => { note.textContent = text; note.className = bad ? 'desk-problem' : ''; };
     async function call(init = {}, query = '?view=today') {
       const response = await fetch(FEED+query,{...init,headers:{Authorization:'Bearer '+await currentUser.getIdToken()},cache:'no-store'}), answer = await response.json();
@@ -63,7 +77,19 @@
     body.onclick = async e => {
       const go = e.target.closest('[data-go]'); if (go) return showAppSection(go.dataset.go);
       const screen = e.target.closest('[data-screen]'); if (screen) return window[screen.dataset.screen]();
-      const guest = e.target.closest('[data-sent]'); if (guest) return sent.filter(r => r.kind !== 'unsent')[Number(guest.dataset.sent)]?.action();
+      const guest = e.target.closest('[data-sent]'); if (guest) return sent[Number(guest.dataset.sent)]?.action();
+      const step = e.target.closest('[data-do]');
+      if (step) {
+        // The second click of a double-click lands on the new buttons, so it is ignored.
+        if (asking || e.detail > 1 || !allowed()) return;
+        const {do:what,key:which,version} = step.dataset, kind = which.slice(0,which.indexOf(':')), id = which.slice(kind.length+1), story = kind === 'story';
+        if (what === 'ask' || what === 'keep') { asked = what === 'ask' ? which : null; show(); body.querySelector(`#today-${what === 'ask' ? 'keep' : 'ask'}-${kind}-${CSS.escape(id)}`)?.focus({preventScroll:true}); return; }
+        asking = true; clearTimeout(timer); body.querySelectorAll('[data-do]').forEach(el => { el.disabled = true; }); tell(what === 'drop' ? 'Dropping it...' : 'Bringing it back...');
+        let bad = false, said = what === 'drop' ? `${KIND[kind]} dropped. You can bring it back from Dropped, below the list.` : `${KIND[kind]} is back on your list.`;
+        try { await call({method:'POST',body:new URLSearchParams(story ? {action:what,id,version} : {action:what === 'drop' ? 'skip' : 'unskip',kind,id})}); }
+        catch (error) { bad = true; said = error.said ? error.message : 'That may not have gone through. Press Refresh to check.'; }
+        asking = false; asked = null; if (!allowed()) return; show(); tell(said,bad); timer = setTimeout(() => { if (!document.hidden) load(); },60000); return;
+      }
       const button = e.target.closest('#today-follow'); if (!button || asking || !allowed()) return;
       asking = true; button.disabled = true; clearTimeout(timer); tell('Asking the desk...');
       try { await call({method:'POST',body:new URLSearchParams({action:'followup',path:button.dataset.path})}); if (allowed()) tell('Asked. One follow-up idea will come to you by email.'); }

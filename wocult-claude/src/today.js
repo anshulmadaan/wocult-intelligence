@@ -12,7 +12,7 @@ export function nextScan(hours, now = Date.now()) {
 
 export async function todayData(d, hours, now = Date.now()) {
   const start = new Date(Date.parse(new Date(now + IST).toISOString().slice(0, 10) + "T00:00:00Z") - IST).toISOString();
-  const { results: kept } = await d.q("SELECT key, value FROM meta WHERE key IN ('goals','numbers:visits','numbers:searches','numbers:linkedin') OR key LIKE 'numbers_error:%' OR key LIKE 'followup:%'").all();
+  const { results: kept } = await d.q("SELECT key, value FROM meta WHERE key IN ('goals','numbers:visits','numbers:searches','numbers:linkedin') OR key LIKE 'numbers_error:%' OR key LIKE 'followup:%' OR key LIKE 'skip:%'").all();
   const m = Object.fromEntries(kept.map((r) => [r.key, r.value])), part = (k) => parse(m[`numbers:${k}`]);
   const { results: ev } = await d.q("SELECT type, count(*) AS n, max(at) AS last FROM events WHERE at >= ? AND type IN ('published','social_posted','insta_posted','reel_posted','pitched') GROUP BY type", start).all();
   const did = (t) => ev.find((e) => e.type === t) || { n: 0 }, v = part("visits"), s = part("searches"), l = part("linkedin");
@@ -23,6 +23,7 @@ export async function todayData(d, hours, now = Date.now()) {
     next_scan: nextScan(hours, now), goals: parse(m.goals),
     now: { people: week?.people ?? null, people_before: v?.data.before?.people ?? null, clicks: s?.data.week?.clicks ?? null, clicks_until: s?.data.until ?? null, linkedin: shown.length ? Math.max(...shown) : null, share },
     top: top && share >= 10 ? { ...top, share, asked: Boolean(m[`followup:${top.path}`]) } : null,
+    skips: Object.fromEntries(Object.keys(m).filter((k) => k.startsWith("skip:")).map((k) => [k.slice(5), parse(m[k])])),
     trouble: Object.keys(m).filter((k) => k.startsWith("numbers_error:")).map((k) => k.slice(14))
   };
 }
@@ -49,5 +50,18 @@ export async function askFollowUp(d, who, path) {
     now, `Follow-up: ${top.title}`, "This is a follow-up to our most-read story of the week, not a new version of it. Read our story first, then look for what has changed since or for the question it leaves readers with.", top.url, who).first();
   await d.log(s.id, who, "note", "Please send one sharp follow-up idea to our own story, linked as the source. It must stand on something new: a development, a document, a reply, or a question our readers are left with. If nothing new and true can be found, say so plainly instead of stretching it.");
   await d.wake().catch(() => {});
+  return true;
+}
+
+// Drops one thing from the Today list, or puts it back (Anshul, 29 December 2026). A post is kept as it is and its live story is not touched.
+// What a guest sent in is never touched either. A post that is changed later, or a guest who writes again, comes back to the list.
+const TABLES = { linkedin: "social", instagram: "instagram" };
+export async function skip(d, who, kind, id, back) {
+  if (!["linkedin", "instagram", "podcast", "writer"].includes(kind) || !/^[A-Za-z0-9_-]{1,80}$/.test(id)) return false;
+  const key = `skip:${kind}:${id}`, note = (type) => (TABLES[kind] ? d.log(Number(id), who, type, kind) : null);
+  if (back) { const r = await d.q("DELETE FROM meta WHERE key = ?", key).run(); if (r.meta.changes) await note("post_brought_back"); return !!r.meta.changes; }
+  let version = 0;
+  if (TABLES[kind]) { const row = await d.q(`SELECT version FROM ${TABLES[kind]} WHERE story_id = ? AND status = 'with_editors'`, Number(id)).first(); if (!row) return false; version = row.version; }
+  await d.setMeta(key, JSON.stringify({ who, at: new Date().toISOString(), version })); await note("post_dropped");
   return true;
 }

@@ -567,3 +567,13 @@ body.app-authenticated :is(.app-icon-button,.notification-bell):hover{background
 :root .app-nav-item.app-nav-open{color:var(--app-sidebar-text);font-weight:600}
 :root .app-nav-item.app-nav-last{margin-top:14px;box-shadow:0 -8px 0 -7px rgba(255,255,255,.16)}
 @media(max-width:800px){.app-nav-group{display:flex}}
+.today-kind{display:inline-block;margin:0 0 6px;padding:2px 9px;border-radius:6px;font-size:12px;font-weight:600;line-height:18px;background:#E3E8EC;color:#18212D}
+.today-kind[data-kind="story"]{background:#182129;color:#fff}
+.today-kind[data-kind="linkedin"]{background:#DCEBFA;color:#0A4A85}
+.today-kind[data-kind="instagram"]{background:#FBDDEB;color:#8A1650}
+.today-kind[data-kind="podcast"]{background:#E9E2FB;color:#4B2FA0}
+.today-kind[data-kind="writer"]{background:#DDF0E1;color:#235B2E}
+[data-theme="dark"] .today-kind[data-kind="story"]{background:#F5F3EE;color:#1C1C1F}
+.today-top{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px;padding:8px 0;background:var(--app-bg)}
+.today-board .today-top #desk-note{margin:0}
+:root body.app-authenticated .today-top .btn{flex:none;white-space:nowrap}
