@@ -4,6 +4,8 @@ import { firestore } from "./firestore.js";
 import { PEOPLE, BASE, SCANS, desk, outboxEmail, windowLink } from "./desk.js";
 import { todayData, askFollowUp, skip, complete } from "./today.js";
 import { growthAction, growthData } from "./growth.js";
+import { talkAction, talksData } from "./talks.js";
+import { upperAction, upperData } from "./upper.js";
 import { GUIDES, guide } from "./guide.js";
 
 const APP = "https://intelligence.wocult.com";
@@ -79,10 +81,22 @@ export async function board(request, env) {
     const wide = async () => ({ ...(await boardData(env, who)), today: await todayData(desk(env), SCANS, who) });
     const view = new URL(request.url).searchParams.get("view"), grow = async () => { const d = desk(env); await d.setup(); return { can_open: !!who, growth: await growthData(d, who) }; };
     if (request.method === "GET" && view === "growth") return say(await grow());
+    const talk = async () => { const d = desk(env); await d.setup(); return { can_open: !!who, talks: await talksData(d, who) }; }, upper = async (pool) => { const d = desk(env); await d.setup(); return { can_open: !!who, upper: await upperData(d, who, pool) }; };
+    if (request.method === "GET" && view === "talks") return say(await talk());
+    if (request.method === "GET" && view === "upper") return say(await upper(true));
     const answer = () => (new URL(request.url).searchParams.get("view") === "today" ? wide() : boardData(env, who));
     if (request.method === "POST") {
       if (!who) return say({ error: "Only Anshul and Divya can do this." }, 403);
       const form = await request.formData().catch(() => null);
+      if (form && view === "talks") {
+        const d = desk(env); await d.setup();
+        const error = await talkAction(d, who, form, (batch, rows) => d.mail(`Ready to send: invitation to ${rows[0].firm}`, (w) => outboxEmail(d, batch, rows, `${PEOPLE[who].name} asked for this on the Conversations page.`, w)));
+        return say({ ...(error && { error }), ...(await talk()) }, error ? 409 : 200);
+      }
+      if (form && view === "upper") {
+        const d = desk(env); await d.setup(); const error = await upperAction(env, d, who, form, PEOPLE[who].email);
+        return say({ ...(error && { error }), ...(await upper(false)) }, error ? 409 : 200);
+      }
       if (form && view === "growth") {
         const d = desk(env); await d.setup();
         const error = await growthAction(d, who, form, (batch, rows) => d.mail(`Ready to send: email to ${rows[0].firm}`, (w) => outboxEmail(d, batch, rows, `${PEOPLE[who].name} asked for this on the Growth page.`, w)));

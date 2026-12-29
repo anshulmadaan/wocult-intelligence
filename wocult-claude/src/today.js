@@ -1,6 +1,8 @@
 // The Today screen in Wocult Intelligence (Anshul, 29 December 2026): what went out today, the week's numbers, the goals and the one thing worth doing.
 // The goals live in the desk's own database, in meta as goals, because this code is public.
 import { partnersDue } from "./growth.js";
+import { talksDue } from "./talks.js";
+import { editionDue } from "./upper.js";
 const IST = 330 * 60000, STORY = /^\/(news|posts)\/([a-z0-9-]+)$/;
 const parse = (v) => { try { return JSON.parse(v); } catch { return null; } };
 
@@ -27,6 +29,8 @@ export async function todayData(d, hours, who = null, now = Date.now()) {
     top: top && share >= 10 ? { ...top, share, asked: Boolean(m[`followup:${top.path}`]) } : null,
     skips: Object.fromEntries(Object.keys(m).filter((k) => k.startsWith("skip:")).map((k) => [k.slice(5), parse(m[k])])),
     partners_due: who ? await partnersDue(d, new Date(now + IST).toISOString().slice(0, 10)) : [],
+    talks_due: who ? await talksDue(d, new Date(now + IST).toISOString().slice(0, 10)) : [],
+    edition_due: await editionDue(d, new Date(now + IST).toISOString().slice(0, 10)),
     completed: Object.fromEntries(Object.keys(m).filter((k) => k.startsWith("completed:")).map((k) => [k.slice(10), parse(m[k])])),
     trouble: Object.keys(m).filter((k) => k.startsWith("numbers_error:")).map((k) => k.slice(14))
   };

@@ -59,11 +59,24 @@
   }
   function partners(g, view) {
     if (!g.partners) return '<p>Only Anshul and Divya can see partners.</p>';
-    const j = g.jobs.find(x => x.kind === 'partners'), parts = Object.entries(STAGE).map(([k,title]) => { const list = g.partners.filter(p => p.stage === k); if (!list.length) return ''; const rows = `<ul>${list.map(p => partner(p,g,view)).join('')}</ul>`, head = `<h2>${title}</h2><span class="desk-count">${list.length}</span>`; return ['later','no'].includes(k) ? `<details class="desk-part" data-fold="${k}"><summary>${head}</summary>${rows}</details>` : `<section class="desk-part"><header>${head}</header>${rows}</section>`; }).join('');
+    const j = g.jobs.find(x => x.kind === 'partners' && !x.ref), parts = Object.entries(STAGE).map(([k,title]) => { const list = g.partners.filter(p => p.stage === k); if (!list.length) return ''; const rows = `<ul>${list.map(p => partner(p,g,view)).join('')}</ul>`, head = `<h2>${title}</h2><span class="desk-count">${list.length}</span>`; return ['later','no'].includes(k) ? `<details class="desk-part" data-fold="${k}"><summary>${head}</summary>${rows}</details>` : `<section class="desk-part"><header>${head}</header>${rows}</section>`; }).join('');
     return `<div class="growth-top"><p>Every partner, where the conversation stands, and what happens next.</p><div class="desk-actions">${j && j.status === 'requested' ? '' : btn('Find partner ideas',{ask:'partners'},true)}${btn('Add a partner',{edit:'0'})}</div></div>${busy(j)}${nothing(j)}
       ${view.edit === '0' ? `<section class="desk-part">${form({},g)}</section>` : ''}
       ${parts || (view.edit === '0' ? '' : '<section class="desk-part"><p class="desk-empty">Nobody is on the list yet. Add someone you already know, or ask the desk for ideas.</p></section>')}
       ${g.offers.length ? `<section class="desk-part"><header><h2>What we can offer, in this order</h2></header><ol class="growth-offers">${g.offers.map(o => `<li><strong>${esc(o.name)}</strong><p>${esc(o.when)}</p></li>`).join('')}</ol><p class="desk-empty">No price goes to anyone until you approve a rate card. A partner can never see, change or stop a story.</p></section>` : ''}`;
+  }
+
+  // Sponsor ideas: what a brand could be part of. It starts from the reader, then looks for brands that fit.
+  function sponsors(g, view) {
+    if (!g.ideas) return '<p>Only Anshul and Divya can see sponsor ideas.</p>';
+    const j = g.jobs.find(x => x.kind === 'sponsors'), NAME = {like:'Ideas we like',new:'New ideas',no:'Turned down'};
+    const row = i => { const p = jobOf(g,'partners',i.id), found = g.partners.filter(x => (x.offer || '').toLowerCase() === i.title.toLowerCase()), line = (k,v) => v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : '';
+      return `<li class="desk-row growth-tall"><div class="desk-copy growth-idea"><h3>${esc(i.title)}</h3><p class="growth-say">${esc(i.idea)}</p><dl>${line('What the reader gets',i.reader)}${line('Brands that fit',i.brands)}${line('What the brand gets',i.gets)}${line('Why it could work',i.proof)}${line('What we need first',i.needs)}${line('First step',i.first_step)}</dl>${found.length ? `<p>Brands on the list: <strong>${esc(found.map(x => x.name).join(', '))}</strong> ${btn('See them',{tab:'partners'})}</p>` : ''}${busy(p)}${nothing(p)}</div><div class="desk-actions growth-acts">${i.stage === 'no' ? btn('Bring back',{idea:'new',id:i.id},false,'Bring back '+i.title) : `${p ? '' : btn('Find brands for this',{ask:'partners',ref:i.id},true,'Find brands for '+i.title)}${i.stage === 'new' ? btn('We like it',{idea:'like',id:i.id},false,'We like '+i.title) : ''}${btn('Not for us',{idea:'no',id:i.id},false,i.title+': not for us')}`}</div></li>`; };
+    const parts = Object.entries(NAME).map(([k,title]) => { const list = g.ideas.filter(i => i.stage === k); if (!list.length) return ''; const head = `<h2>${title}</h2><span class="desk-count">${list.length}</span>`, rows = `<ul>${list.map(row).join('')}</ul>`; return k === 'no' ? `<details class="desk-part" data-fold="idea-no"><summary>${head}</summary>${rows}</details>` : `<section class="desk-part"><header>${head}</header>${rows}</section>`; }).join('');
+    return `<p class="growth-intro">Things readers would want anyway, that a brand could pay to be part of. Like one, then ask the desk to find brands for it.</p>
+      <section class="desk-part"><div class="growth-body talk-ask">${j && j.status === 'requested' ? busy(j) : `<form data-ask="sponsors"><label for="idea-note">What should the ideas be about?</label><div><input id="idea-note" name="note" maxlength="400" placeholder="A subject, a kind of brand or a season. Leave it empty for our best ideas"><button class="btn desk-main">Ask for ideas</button></div></form>${nothing(j)}`}</div></section>
+      ${parts || '<section class="desk-part"><p class="desk-empty">No ideas yet. Ask for some above.</p></section>'}
+      <p class="growth-soft">No sponsor ever chooses, sees or changes a story, and sponsored work is always labelled. The Upper Hand takes no sponsors in its first 12 editions.</p>`;
   }
 
   let teardown;
@@ -74,7 +87,7 @@
     const uid = currentUser.uid, view = {tab:window.growthTab || 'readers',edit:null,pitch:null}; window.growthTab = null;
     let active = true, timer, data, asking = false; const opened = new Set();
     const allowed = () => active && currentAccessMode === 'staff' && isStaffUser(currentUser) && currentUser.uid === uid;
-    root.innerHTML = '<div class="app-overview desk-board today-board growth-board"><div class="today-top"><p id="desk-note" role="status">Loading the numbers...</p><button type="button" class="btn" id="desk-refresh">Refresh</button></div><h1 class="today-title">Growth</h1><div id="growth-goals"></div><div class="desk-tabs" role="tablist" aria-label="Growth"><button type="button" role="tab" id="growth-tab-readers" data-tab="readers" aria-controls="growth-body">Readers</button><button type="button" role="tab" id="growth-tab-partners" data-tab="partners" aria-controls="growth-body">Partners</button></div><div id="growth-body" role="tabpanel"></div></div>';
+    root.innerHTML = '<div class="app-overview desk-board today-board growth-board"><div class="today-top"><p id="desk-note" role="status">Loading the numbers...</p><button type="button" class="btn" id="desk-refresh">Refresh</button></div><h1 class="today-title">Growth</h1><div id="growth-goals"></div><div class="desk-tabs" role="tablist" aria-label="Growth"><button type="button" role="tab" id="growth-tab-readers" data-tab="readers" aria-controls="growth-body">Readers</button><button type="button" role="tab" id="growth-tab-ideas" data-tab="ideas" aria-controls="growth-body">Sponsor ideas</button><button type="button" role="tab" id="growth-tab-partners" data-tab="partners" aria-controls="growth-body">Partners</button></div><div id="growth-body" role="tabpanel"></div></div>';
     const box = root.querySelector('.growth-board'), body = root.querySelector('#growth-body'), note = root.querySelector('#desk-note');
     const tell = (text, bad) => { note.textContent = text; note.className = bad ? 'desk-problem' : ''; };
     function show() {
@@ -82,7 +95,7 @@
       body.setAttribute('aria-labelledby','growth-tab-'+view.tab);
       if (!data) return;
       box.querySelector('#growth-goals').innerHTML = goals(data.growth);
-      body.innerHTML = view.tab === 'partners' ? partners(data.growth,view) : readers(data.growth,data.can_open);
+      body.innerHTML = view.tab === 'ideas' ? sponsors(data.growth,view) : view.tab === 'partners' ? partners(data.growth,view) : readers(data.growth,data.can_open);
       body.querySelectorAll('[data-fold]').forEach(el => { el.open = opened.has(el.dataset.fold); el.ontoggle = () => { opened[el.open ? 'add' : 'delete'](el.dataset.fold); }; });
     }
     async function call(fields) {
@@ -95,7 +108,7 @@
     async function load() {
       clearTimeout(timer); if (!allowed() || asking) return; asking = true;
       // A form that someone is filling in is never redrawn under their hands.
-      try { const changed = await call(); if (allowed()) { if (changed && view.edit === null) show(); tell(data.growth.readers ? 'Numbers read '+new Date(data.growth.readers.at).toLocaleString('en-GB',{...IST,day:'numeric',month:'long',hour:'numeric',minute:'2-digit',hour12:true})+'. They are read once a day.' : ''); } }
+      try { const changed = await call(); if (allowed()) { if (changed && view.edit === null && !body.querySelector('#idea-note')?.value) show(); tell(data.growth.readers ? 'Numbers read '+new Date(data.growth.readers.at).toLocaleString('en-GB',{...IST,day:'numeric',month:'long',hour:'numeric',minute:'2-digit',hour12:true})+'. They are read once a day.' : ''); } }
       catch (_) { if (allowed()) tell(data ? 'The latest could not be loaded. We will try again in a minute.' : 'Growth could not be loaded. Press Refresh to try again.',true); }
       finally { asking = false; again(); }
     }
@@ -112,12 +125,13 @@
       else if (d.copy !== undefined) { try { await navigator.clipboard.writeText(d.copy); tell('Copied.'); } catch (_) { tell('Your browser did not allow copying. Select the words and copy them.',true); } }
       else if (d.ask) send({do:'ask',kind:d.ask,ref:d.ref || ''},'Asking the marketing desk...','Asked. The marketing desk is on it, and you will get an email when it is ready.');
       else if (d.answer) send({do:'answer',id:d.id,reply:d.answer},'Saving...',{run:'The campaign is running.',finish:'Finished. You can ask for the next one.',close:'Closed.'}[d.answer]);
+      else if (d.idea) send({do:'idea',id:d.id,stage:d.idea},'Saving...',{like:'Kept. Next, press Find brands for this.',no:'Noted. The desk will not suggest it again.',new:'It is back.'}[d.idea]);
       else if (d.stage) send({do:'stage',id:d.id,stage:d.stage},'Saving...',{no:'Noted. The desk will not suggest them again.',later:'Parked under Not now.',agreed:'Well done. The paying partners goal has moved.'}[d.stage] || 'Saved, with the next step and a date.');
       else if (d.send) send({do:'send',id:d.send},'Getting it ready...','Ready. Open the email you just got, read it, and give your code there to send it.');
       else if (t.id === 'desk-refresh') { tell('Checking...'); load(); }
     };
-    box.onkeydown = e => { if (e.target.dataset.tab && ['ArrowLeft','ArrowRight'].includes(e.key)) { view.tab = view.tab === 'readers' ? 'partners' : 'readers'; view.edit = null; show(); box.querySelector(`[data-tab="${view.tab}"]`).focus(); } };
-    box.onsubmit = async e => { e.preventDefault(); const f = new URLSearchParams(new FormData(e.target)); f.set('do','save'); f.set('id',e.target.dataset.form); const was = view.edit; view.edit = null; if (!(await send(f,'Saving...','Saved.'))) view.edit = was; };
+    box.onkeydown = e => { if (e.target.dataset.tab && ['ArrowLeft','ArrowRight'].includes(e.key)) { const tabs = ['readers','ideas','partners']; view.tab = tabs[(tabs.indexOf(view.tab)+(e.key === 'ArrowRight' ? 1 : 2))%3]; view.edit = null; show(); box.querySelector(`[data-tab="${view.tab}"]`).focus(); } };
+    box.onsubmit = async e => { e.preventDefault(); const f = new URLSearchParams(new FormData(e.target)); if (e.target.dataset.ask) { f.set('do','ask'); f.set('kind',e.target.dataset.ask); e.target.reset(); return send(f,'Asking the marketing desk...','Asked. You will get an email when the ideas are ready.'); } f.set('do','save'); f.set('id',e.target.dataset.form); const was = view.edit; view.edit = null; if (!(await send(f,'Saving...','Saved.'))) view.edit = was; };
     const back = () => { if (!document.hidden) load(); };
     document.addEventListener('visibilitychange',back);
     teardown = () => { active = false; clearTimeout(timer); document.removeEventListener('visibilitychange',back); };

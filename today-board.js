@@ -13,7 +13,7 @@
   }
   const WORDS = ['Nothing is waiting for you','One thing is waiting for you','Two things are waiting for you','Three things are waiting for you','Four things are waiting for you','Five things are waiting for you','Six things are waiting for you','Seven things are waiting for you','Eight things are waiting for you','Nine things are waiting for you'];
   // What each thing is, in the words on its label.
-  const KIND = {story:'Web story',linkedin:'LinkedIn post',instagram:'Instagram post',podcast:'Podcast answers',writer:'Guest story',partner:'Partner'};
+  const KIND = {story:'Web story',linkedin:'LinkedIn post',instagram:'Instagram post',podcast:'Podcast answers',writer:'Guest story',partner:'Partner',talk:'Conversation',edition:'The Upper Hand'};
   function everything(data, sent) {
     const skips = data.today.skips || {}, finished = data.today.completed || {}, list = data.needs.map(s => ({...s, kind:'story', why:`${esc(s.section)}. Draft ${esc(s.version)}, ready since ${esc(when(s.at))}. Not published yet.`, act:'Read the draft'}));
     for (const s of data.published) for (const kind of ['linkedin','instagram']) {
@@ -22,19 +22,22 @@
       if (s[kind] === 'post_unsure') list.push({...s, kind, fixed:true, why:`${live} is already live. We could not confirm that this ${name} post went out.`, act:'Check it'});
     }
     for (const p of data.today.partners_due || []) list.push({id:p.id, title:p.name, kind:'partner', fixed:true, why:`${esc(p.next_step || 'Decide the next step')}. This was due by ${esc(new Date(p.next_date+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'long',timeZone:'UTC'}))}.`});
+    for (const t of data.today.talks_due || []) list.push({id:t.id, title:t.name, kind:'talk', fixed:true, why:`${esc(t.next_step || 'Decide the next step')}. This was due by ${esc(new Date(t.next_date+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'long',timeZone:'UTC'}))}.`});
+    const e = data.today.edition_due; if (e) list.push({id:e.no, title:`Edition ${e.no} goes out on ${new Date(e.goes_on+'T00:00:00Z').toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'})}`, kind:'edition', fixed:true, why:e.status === 'ready' ? 'It is ready.' : e.left ? `${e.left === 1 ? 'One thing is' : num(e.left)+' things are'} left to do.` : 'Everything is in place. Mark it ready.'});
     sent.forEach((r,n) => { if (r.kind === 'unsent') return; const past = x => x && r.time <= Date.parse(x.at) ? x : null, gone = past(skips[r.kind+':'+r.id]), over = past(finished[r.kind+':'+r.id]); list.push({id:r.id, title:r.title, kind:r.kind, sent:n, gone, over, why:esc(r.meta), act:'Open'}); });
     for (const s of data.published) for (const kind of ['linkedin','instagram']) if (s[kind] === 'posted' && finished[kind+':'+s.id]) list.push({...s, kind, over:finished[kind+':'+s.id], act:'See the post'});
     return list;
   }
   const waiting = (data, sent) => everything(data,sent).filter(s => !s.gone && !s.over);
+  const PAGE = {partner:'growth',talk:'talks',edition:'upper'};
   const NAMES = {ash:'Anshul',divya:'Divya'};
   const ASK = {story:'Drop this web story? It will not be published. You can bring it back below.',linkedin:'Drop this LinkedIn post? The web story stays live. You can bring the post back below.',instagram:'Drop this Instagram post? The web story stays live. You can bring the post back below.',podcast:'Take this off your list? The answers are kept in Podcast. You can bring it back below.',writer:'Take this off your list? The story is kept in Guest writers. You can bring it back below.'};
   const key = s => s.kind+':'+s.id;
   const label = s => `<span class="today-kind" data-kind="${s.kind}">${KIND[s.kind]}</span>`;
   const act = (s, action, words, extra = '') => `<button type="button" class="btn${extra}" id="today-${action}-${esc(s.kind)}-${esc(s.id)}" data-do="${action}" data-key="${esc(key(s))}" data-version="${esc(s.version ?? 0)}" aria-label="${esc(words)}: ${esc(KIND[s.kind])}, ${esc(s.title)}">${esc(words)}</button>`;
   function row(s, first, may, asked) {
-    const sure = asked === key(s), open = s.kind === 'partner' ? `<button type="button" class="btn" data-partner="${esc(s.id)}" aria-label="Open ${esc(s.title)} on Growth">Open</button>` : s.sent !== undefined ? `<button type="button" class="btn" data-sent="${s.sent}" aria-label="Open: ${esc(s.title)}">Open</button>` : s.open ? `<a class="btn desk-open${first?' desk-main':''}" href="${esc(s.open)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(s.act)}: ${esc(s.title)}">${esc(s.act)}</a>` : '';
-    return `<li class="desk-row"><div class="desk-copy">${label(s)}<h3>${esc(s.title)}</h3><p>${sure ? ASK[s.kind] : s.why}</p></div><div class="desk-actions">${sure ? act(s,'keep','Keep it')+act(s,'drop','Yes, drop it') : (may && !s.fixed ? act(s,'ask','Drop') : '')+(may && !['story','partner'].includes(s.kind) ? act(s,'done','Complete') : '')+open}</div></li>`;
+    const sure = asked === key(s), open = PAGE[s.kind] ? `<button type="button" class="btn" data-page="${PAGE[s.kind]}" aria-label="Open: ${esc(s.title)}">Open</button>` : s.sent !== undefined ? `<button type="button" class="btn" data-sent="${s.sent}" aria-label="Open: ${esc(s.title)}">Open</button>` : s.open ? `<a class="btn desk-open${first?' desk-main':''}" href="${esc(s.open)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(s.act)}: ${esc(s.title)}">${esc(s.act)}</a>` : '';
+    return `<li class="desk-row"><div class="desk-copy">${label(s)}<h3>${esc(s.title)}</h3><p>${sure ? ASK[s.kind] : s.why}</p></div><div class="desk-actions">${sure ? act(s,'keep','Keep it')+act(s,'drop','Yes, drop it') : (may && !s.fixed ? act(s,'ask','Drop') : '')+(may && s.kind !== 'story' && !PAGE[s.kind] ? act(s,'done','Complete') : '')+open}</div></li>`;
   }
   const fold = (id, title, list, by, action, words, may) => list.length ? `<details class="desk-part" id="today-${id}" data-fold="${id}"><summary id="today-${id}-summary"><h2>${title}</h2><span class="desk-count">${list.length}</span></summary><ul>${list.map(s => `<li class="desk-row"><div class="desk-copy">${label(s)}<h3>${esc(s.title)}</h3><p>${by} ${esc(s.by || 'someone')} ${esc(when(s.when))}</p></div>${may ? `<div class="desk-actions">${act(s,action,words)}</div>` : ''}</li>`).join('')}</ul></details>` : '';
   function goal(name, now, target, unit = '', less = false) {
@@ -67,7 +70,7 @@
     const allowed = () => active && currentAccessMode === 'staff' && isStaffUser(currentUser) && currentUser.uid === uid;
     root.innerHTML = '<div class="app-overview desk-board today-board"><div class="today-top"><p id="desk-note" role="status">Loading your day...</p><button type="button" class="btn" id="desk-refresh">Refresh</button></div><div id="today-body"><h1 class="today-title">Today</h1></div></div>';
     const body = root.querySelector('#today-body'), note = root.querySelector('#desk-note');
-    const show = () => { const id = body.contains(document.activeElement) ? document.activeElement.getAttribute('href') || document.activeElement.id : ''; draw(body,data,calendar,sent,asked); body.querySelectorAll('[data-fold]').forEach(el => { el.open = opened.has(el.dataset.fold); el.ontoggle = () => { opened[el.open ? 'add' : 'delete'](el.dataset.fold); }; }); const list = waiting(data,sent), guests = list.filter(s => s.sent !== undefined).length; if (window.setNavCounts) { const due = list.filter(s => s.kind === 'partner').length; setNavCounts({today:list.length,growth:due,stories:list.length-guests-due,people:guests}); } if (id) [...body.querySelectorAll('a,button,summary')].find(el => el.getAttribute('href') === id || el.id === id)?.focus({preventScroll:true}); };
+    const show = () => { const id = body.contains(document.activeElement) ? document.activeElement.getAttribute('href') || document.activeElement.id : ''; draw(body,data,calendar,sent,asked); body.querySelectorAll('[data-fold]').forEach(el => { el.open = opened.has(el.dataset.fold); el.ontoggle = () => { opened[el.open ? 'add' : 'delete'](el.dataset.fold); }; }); const list = waiting(data,sent), guests = list.filter(s => s.sent !== undefined).length; if (window.setNavCounts) { const of = k => list.filter(s => s.kind === k).length, due = of('partner'), talks = of('talk'), upper = of('edition'); setNavCounts({today:list.length,growth:due,talks,upper,stories:list.length-guests-due-upper,people:guests}); } if (id) [...body.querySelectorAll('a,button,summary')].find(el => el.getAttribute('href') === id || el.id === id)?.focus({preventScroll:true}); };
     const tell = (text, bad) => { note.textContent = text; note.className = bad ? 'desk-problem' : ''; };
     async function call(init = {}, query = '?view=today') {
       const response = await fetch(FEED+query,{...init,headers:{Authorization:'Bearer '+await currentUser.getIdToken()},cache:'no-store'}), answer = await response.json();
@@ -84,7 +87,7 @@
       const go = e.target.closest('[data-go]'); if (go) return showAppSection(go.dataset.go);
       const screen = e.target.closest('[data-screen]'); if (screen) return window[screen.dataset.screen]();
       const guest = e.target.closest('[data-sent]'); if (guest) return sent[Number(guest.dataset.sent)]?.action();
-      if (e.target.closest('[data-partner]')) { window.growthTab = 'partners'; return showAppSection('growth'); }
+      const to = e.target.closest('[data-page]')?.dataset.page; if (to) { if (to === 'growth') window.growthTab = 'partners'; return showAppSection(to); }
       const step = e.target.closest('[data-do]');
       if (step) {
         // The second click of a double-click lands on the new buttons, so it is ignored.
