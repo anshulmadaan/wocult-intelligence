@@ -23,6 +23,13 @@ import { notCovered, speed, localFirst, leisure, world, alike, weights } from ".
 import { KINDS, pictureRule, checkKinds, socialPictures, checkSocialPictures } from "./pictures.js";
 import { bufferReady, wocultPage } from "./buffer.js";
 
+// A story that began as an alert keeps saying so in the subject of every later email (Anshul, 30 December 2026).
+async function subjectOf(d, id, version, stage, title) {
+  const a = await d.q("SELECT r.who, t.name FROM radar r LEFT JOIN topics t ON r.who = 'topic:' || t.id WHERE r.kind = 'alert' AND r.story_id = ? ORDER BY r.id LIMIT 1", id).first(), mark = `[Wocult #${id} v${version}]`;
+  if (!a) return version ? `${mark} ${title}` : `${mark} Not drafted yet: ${title}`;
+  return `${String(a.who || "").startsWith("topic:") ? `Alert | ${a.name ? `${a.name}, ` : ""}${stage}` : `Breaking | ${stage[0].toUpperCase()}${stage.slice(1)}`}: ${title} ${mark}`;
+}
+
 const now = () => new Date().toISOString();
 const ist = (t) => t && new Date(Date.parse(t) + 330 * 60000).toISOString().slice(0, 16).replace("T", " ");
 const emailTime = () => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date());
@@ -305,7 +312,7 @@ export function deskTools(env, read, write) {
     await d.savePictures(s.id, row.version, a.pictures); await d.saveHeadlines(s.id, row.version, heads);
     await d.log(s.id, "claude", "draft_sent", `Draft ${row.version}. ${a.note}`);
     const reply = await canReply(), ready = (await d.meta("leads_ready")) === "1";
-    return { id: s.id, version: row.version, email: await d.mail(`[Wocult #${s.id} v${row.version}] ${f.name}`, (who) => draftEmail(d, row, f, who, reply, a.pictures, heads, ready), a.only_to ? [a.only_to] : undefined) };
+    return { id: s.id, version: row.version, email: await d.mail(await subjectOf(d, s.id, row.version, `draft ${row.version}`, f.name), (who) => draftEmail(d, row, f, who, reply, a.pictures, heads, ready), a.only_to ? [a.only_to] : undefined) };
   });
 
   write("desk_check_tags", "Check the tags of a LinkedIn post", "Save one angle's words and tags as a draft in Buffer, without its pictures, so an editor can see there that each tag sits on the right name. Nothing is posted. Use it when an editor asks, the first time a page is tagged.", { id: z.number().int().positive(), angle: z.number().int().min(1).max(3) }, async (a) => {
@@ -423,7 +430,7 @@ export function deskTools(env, read, write) {
     held(s, a.claim); await lateNotes(d, s);
     need(["draft_requested", "work_requested", "changes_requested"].includes(s.status), "This story is not being worked on.");
     await d.q("UPDATE stories SET status='pitched', claimed_at=NULL, updated_at=? WHERE id=?", now(), s.id).run(); await d.log(s.id, "claude", "desk_note", a.message);
-    return { email: await d.mail(`[Wocult #${s.id} v0] Not drafted yet: ${s.title}`, (who) => noteEmail(d, s, a.message, who)) };
+    return { email: await d.mail(await subjectOf(d, s.id, 0, "not drafted yet", s.title), (who) => noteEmail(d, s, a.message, who)) };
   });
 
   const sourcesDb = async () => { const db = env.DESK_DB; await db.batch(SOURCE_SCHEMA.map((x) => db.prepare(x))); return db; };
