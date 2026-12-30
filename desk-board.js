@@ -16,6 +16,9 @@
   const plan = at => { const t = new Date(at), d = o => t.toLocaleDateString('en-GB',{...IST,...o}); return `${d({weekday:'long',day:'numeric',month:'long'})}, ${t.toLocaleTimeString('en-GB',{...IST,hour:'numeric',minute:'2-digit',hour12:true}).toLowerCase()}`; };
   const SOCIAL = {'':'Not made yet',requested:'Being made',changes_requested:'Being changed',with_editors:'Ready to post',posting:'Going out',posted:'Posted',post_unsure:'Please check'};
   const chip = (name, state) => `<span class="desk-chip" data-state="${esc(state || 'none')}">${name}: ${esc(SOCIAL[state] || 'Please check')}</span>`;
+  // LinkedIn or Instagram can be ruled out for one story, made or not, and brought back in the same place.
+  const net = (s, kind, name) => { const off = (s.off || []).includes(kind) && !['posting','posted','post_unsure'].includes(s[kind]), open = !['posting','posted','post_unsure'].includes(s[kind]);
+    return `<span class="desk-net">${off ? `<span class="desk-chip" data-state="off">${name}: Dropped</span>` : chip(name,s[kind])}${s.open && open ? `<button type="button" class="desk-net-act" id="desk-net-${kind}-${esc(s.id)}" data-net="${kind}" data-way="${off ? 'unskip' : 'skip'}" data-id="${esc(s.id)}" aria-label="${off ? 'Bring back' : 'Drop'} ${name} for ${esc(s.title)}">${off ? 'Bring back' : 'Drop'}</button>` : ''}</span>`; };
   const openButton = (s, main) => s.open ? `<a class="btn desk-open${main?' desk-main':''}" href="${esc(s.open)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(s.title)}">Open</a>` : '';
   let asked = null;
   const act = (s, action, label, words) => s.open ? `<button type="button" class="btn" id="desk-${action}-${esc(s.id)}" data-act="${action}" data-id="${esc(s.id)}" data-version="${esc(s.version)}" aria-label="${esc(words || label+' '+s.title)}">${label}</button>` : '';
@@ -28,7 +31,7 @@
     ['needs','Needs you','No drafts are waiting.', s => draftRow(s, `${esc(s.section)} · Draft ${esc(s.version)} · ${s.planned?.story ? `<strong>Goes live ${esc(plan(s.planned.story))}</strong>` : `Since ${esc(when(s.at))}`}`, !s.planned?.story)],
     ['hold','On hold','Nothing is on hold.', s => draftRow(s, `Waiting for <strong>${esc(s.company)}</strong> · ${esc(s.by || 'Someone')} asked ${esc(when(s.at))}`)],
     ['writing','Being written','Nothing is being written right now.', s => row(s, `${esc(s.section)} · ${esc(s.doing)} · ${s.by ? 'Asked by '+esc(s.by)+', ' : 'Asked '}${esc(when(s.at))}`)],
-    ['published','Published','Nothing has been published yet.', s => row(s, `${esc(s.section)} · ${esc(when(s.at))}${/^https:\/\//.test(s.live || '') ? ` · <a href="${esc(s.live)}" target="_blank" rel="noopener noreferrer">Read it on wocult.com</a>` : ''}`, `<div class="desk-chips">${chip('LinkedIn',s.linkedin)}${chip('Instagram',s.instagram)}</div>`)],
+    ['published','Published','Nothing has been published yet.', s => row(s, `${esc(s.section)} · ${esc(when(s.at))}${/^https:\/\//.test(s.live || '') ? ` · <a href="${esc(s.live)}" target="_blank" rel="noopener noreferrer">Read it on wocult.com</a>` : ''}`, `<div class="desk-chips">${net(s,'linkedin','LinkedIn')}${net(s,'instagram','Instagram')}</div>`)],
     ['ideas','Ideas not answered','Every idea has been answered.', s => row(s, `${esc(s.section)} · Sent ${esc(when(s.at))}${s.later ? ` · Parked for later by ${esc(s.later)}` : ''}`)],
     ['dropped','Dropped','Nothing has been dropped.', s => row({...s,open:''}, `${esc(s.section)} · Dropped by ${esc(s.by || 'someone')} ${esc(when(s.at))}`, '', false, act(s,'back','Bring back'))]
   ];
@@ -83,16 +86,17 @@
         if (allowed()) timer = setTimeout(() => { if (!document.hidden) load(); },60000);
       }
     }
-    async function send(action, id, version) {
+    async function send(action, id, version, kind) {
       if (!allowed()) return;
       clearTimeout(timer);
       asking = true;
-      parts.querySelectorAll('[data-act]').forEach(el => { el.disabled = true; });
-      note.textContent = action === 'drop' ? 'Dropping the story...' : 'Bringing it back...';
+      parts.querySelectorAll('[data-act],[data-net]').forEach(el => { el.disabled = true; });
+      const name = kind === 'linkedin' ? 'LinkedIn' : 'Instagram';
+      note.textContent = kind ? 'Saving...' : action === 'drop' ? 'Dropping the story...' : 'Bringing it back...';
       note.className = '';
-      let said = action === 'drop' ? 'The story was dropped. You can bring it back from the Dropped list below.' : 'The story is back on your list.', bad = false;
+      let said = kind ? (action === 'skip' ? `${name} is dropped for this story. Any time set for it is cancelled. Bring it back whenever you like.` : `${name} is back for this story.`) : action === 'drop' ? 'The story was dropped. You can bring it back from the Dropped list below.' : 'The story is back on your list.', bad = false;
       try {
-        const response = await fetch(FEED,{method:'POST',headers:{Authorization:'Bearer '+await currentUser.getIdToken()},body:new URLSearchParams({action,id,version})});
+        const response = await fetch(FEED,{method:'POST',headers:{Authorization:'Bearer '+await currentUser.getIdToken()},body:new URLSearchParams(kind ? {action,kind,id} : {action,id,version})});
         const answer = await response.json();
         if (answer.needs) data = answer;
         if (!response.ok) { said = answer.error; bad = true; }
@@ -101,12 +105,14 @@
       if (!allowed()) return;
       asked = null;
       draw();
+      if (kind) parts.querySelector(`#desk-net-${kind}-${id}`)?.focus({preventScroll:true});
       note.textContent = said;
       note.className = bad ? 'desk-problem' : '';
       timer = setTimeout(() => { if (!document.hidden) load(); },60000);
     }
     const back = () => { if (!document.hidden) load(); };
     parts.onclick = e => { const more = e.target.closest('[data-more]'); if (more) { all.add(more.dataset.more); draw(); }
+      const one = e.target.closest('[data-net]'); if (one && !asking && e.detail <= 1) { send(one.dataset.way,one.dataset.id,0,one.dataset.net); return; }
       const button = e.target.closest('[data-act]');
       // The second click of a double-click lands on the new buttons, so it is ignored.
       if (!button || asking || e.detail > 1) return;

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
-import { BASE, desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, reelEmail, reelProblemEmail, pitchEmail, draftEmail, noteEmail, ruleEmail, topicsEmail, outboxEmail, socialEmail, storyDate, postText, NETWORKS } from "./desk.js";
+import { BASE, desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, wanted, artUrl, ago, contentHash, reelEmail, reelProblemEmail, pitchEmail, draftEmail, noteEmail, ruleEmail, topicsEmail, outboxEmail, socialEmail, storyDate, postText, NETWORKS } from "./desk.js";
 import { ADDRESS, addToOutbox, batchOf } from "./outbox.js";
 import { WITTY, saveJob, tellsTheNews, takeJob } from "./growth.js";
 import { FORMATS } from "./talks.js";
@@ -221,7 +221,7 @@ export function deskTools(env, read, write) {
     const s = await d.q(`UPDATE stories SET claimed_at = ?, tries = tries + 1 WHERE id = (SELECT id FROM stories WHERE ${WAITING} ORDER BY updated_at LIMIT 1) RETURNING *`, t, ago(45)).first();
     if (!s) {
       let j, net;
-      for (net of Object.keys(NETWORKS)) if ((j = await d.q(`UPDATE ${NETWORKS[net].table} SET claimed_at = ?, tries = tries + 1 WHERE story_id = (SELECT story_id FROM ${NETWORKS[net].table} WHERE ${SOCIAL_WAITING} ORDER BY updated_at LIMIT 1) RETURNING *`, t, ago(45)).first())) break;
+      for (net of Object.keys(NETWORKS)) if ((j = await d.q(`UPDATE ${NETWORKS[net].table} SET claimed_at = ?, tries = tries + 1 WHERE story_id = (SELECT story_id FROM ${NETWORKS[net].table} WHERE ${SOCIAL_WAITING}${wanted(net)} ORDER BY updated_at LIMIT 1) RETURNING *`, t, ago(45)).first())) break;
       if (!j) {
         // A script an editor has approved, waiting for its video.
         const v = await d.q("UPDATE reels SET claimed_at = ?, tries = tries + 1 WHERE story_id = (SELECT story_id FROM reels WHERE status = 'video_requested' AND (claimed_at IS NULL OR claimed_at < ?) AND tries < 3 ORDER BY updated_at LIMIT 1) RETURNING *", t, ago(75)).first();

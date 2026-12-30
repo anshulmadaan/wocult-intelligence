@@ -62,15 +62,18 @@ export async function askFollowUp(d, who, path) {
 }
 
 // Drops one thing from the Today list, or puts it back (Anshul, 29 December 2026). A post is kept as it is and its live story is not touched.
+// LinkedIn or Instagram can also be ruled out before any post is made (Anshul, 30 December 2026). Instagram covers the post and the reel. Any time
+// set for it is cancelled and the desk makes nothing more for it, until an editor brings it back or starts work on it again.
 // What a guest sent in is never touched either. A post that is changed later, or a guest who writes again, comes back to the list.
 const TABLES = { linkedin: "social", instagram: "instagram" };
 export async function skip(d, who, kind, id, back) {
   if (!["linkedin", "instagram", "podcast", "writer"].includes(kind) || !/^[A-Za-z0-9_-]{1,80}$/.test(id)) return false;
   const key = `skip:${kind}:${id}`, note = (type) => (TABLES[kind] ? d.log(Number(id), who, type, kind) : null);
-  if (back) { const r = await d.q("DELETE FROM meta WHERE key = ?", key).run(); if (r.meta.changes) await note("post_brought_back"); return !!r.meta.changes; }
+  if (back) { const r = await d.q("DELETE FROM meta WHERE key = ?", key).run(); if (r.meta.changes) await note("post_brought_back"); if (r.meta.changes && TABLES[kind]) await d.wake().catch(() => {}); return !!r.meta.changes; }
   let version = 0;
-  if (TABLES[kind]) { const row = await d.q(`SELECT version FROM ${TABLES[kind]} WHERE story_id = ? AND status = 'with_editors'`, Number(id)).first(); if (!row) return false; version = row.version; }
+  if (TABLES[kind]) { const s = await d.plans.near(await d.story(Number(id))), row = s && await d.social(s.id, kind); if (!s || ["posting", "posted", "post_unsure"].includes(row?.status)) return false; version = row?.version || 0; }
   await d.setMeta(key, JSON.stringify({ who, at: new Date().toISOString(), version })); await note("post_dropped");
+  if (TABLES[kind]) for (const net of kind === "instagram" ? ["instagram", "reel"] : ["linkedin"]) await d.plans.cancel(Number(id), net, who);
   return true;
 }
 

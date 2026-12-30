@@ -89,15 +89,23 @@ export async function storyState(d, s, who, { link, names, idea, richText, holdT
   const toLinkedIn = async (label = "LinkedIn", main = true) => go(await link("social", s.id, who), label, main), toInstagram = async (label = "Instagram", main = true) => `<button type="button" class="${main ? "" : "plain"}" data-open="${escapeHtml(await link("insta", s.id, who))}">${label}</button>`;
 
   const lp = await d.plans.of(s.id, "linkedin"), ip = await d.plans.of(s.id, "instagram"), rp = await d.plans.of(s.id, "reel");
+  const [noLi, noIg] = [Boolean(await d.meta(`skip:linkedin:${s.id}`)), Boolean(await d.meta(`skip:instagram:${s.id}`))], NAMES = { linkedin: "LinkedIn", instagram: "Instagram" };
+  const sent = (r) => ["posting", "posted", "post_unsure"].includes(r?.status), off = { linkedin: noLi && !sent(li), instagram: noIg && !sent(ig) }, open2 = { linkedin: !sent(li), instagram: !sent(ig) && rl?.status !== "posted" };
+  // The end of every step: rule one out, or bring it back (Anshul, 30 December 2026).
+  const choices = async () => {
+    const out = []; for (const net of ["linkedin", "instagram"]) if (off[net]) out.push(`${NAMES[net]} is dropped for this story. ${go(await link("nopost", s.id, net, "back", who), `Bring ${NAMES[net]} back`)}`); else if (open2[net]) out.push(go(await link("nopost", s.id, net, "drop", who), `Not doing ${NAMES[net]}`));
+    return out.length ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:4px">${out.map((x) => (x.startsWith("<") ? x : `<p>${x}</p>`)).join(" ")}</div>` : "";
+  };
   // Each side says how far it is: null (not started), working, ready (an editor is needed) or done.
   async function linkedIn() {
-    if (!li) return null;
+    if (!li || off.linkedin) return null;
     if (busy(li)) return { how: "working", at: li.updated_at, line: "The LinkedIn posts are being made.", show: async () => at0(3, await working(d, s, "linkedin", li.claimed_at, at)) };
-    if (li.status === "with_editors" && lp) return { how: "done", at: lp.changed_at, line: `LinkedIn is set for ${sayWhen(lp.at)}.`, show: async () => at0(3, box("done", "LinkedIn is scheduled", `<p>Angle ${lp.n + 1} goes out <b>${sayWhen(lp.at)}</b>. You can change the time or cancel it below.</p><p>Do you want to work on Instagram too? Choose a post or a reel at the end of the angle below, or stop here.</p>`, { pick: lp.n, frames: await options(li, "post", "Angle") })) };
+    if (li.status === "with_editors" && lp) return { how: "done", at: lp.changed_at, line: `LinkedIn is set for ${sayWhen(lp.at)}.`, show: async () => at0(3, box("done", "LinkedIn is scheduled", `<p>Angle ${lp.n + 1} goes out <b>${sayWhen(lp.at)}</b>. You can change the time or cancel it below.</p>${off.instagram ? "" : "<p>Do you want to work on Instagram too? Choose a post or a reel at the end of the angle below, or stop here.</p>"}`, { pick: lp.n, frames: await options(li, "post", "Angle") })) };
     if (li.status === "with_editors") return { how: "ready", at: li.updated_at, line: "The LinkedIn posts are ready too.", show: async () => at0(3, box("ready", "Your LinkedIn posts are ready", JSON.parse(li.posts || "[]").some((p) => p.chosen) ? "<p>Only the angle you chose was changed. Post it with your code, or ask for more changes. The others are as they were.</p>" : "<p>Look at each one, then post the one you like with your code, or ask for changes.</p>", { frames: await options(li, "post", "Angle") })) };
-    return { how: "done", at: li.updated_at, show: async () => at0(4, box(li.status === "posting" ? "posting" : "ready", li.status === "posted" ? "It is on LinkedIn" : li.status === "posting" ? "It is on its way to LinkedIn" : "Please check LinkedIn", "<p>Do you want to work on Instagram too? Choose a post or a reel below, or stop here.</p>", { frames: [{ label: "", url: await link("post", s.id, li.version, n, who) }] })) };
+    return { how: "done", at: li.updated_at, show: async () => at0(4, box(li.status === "posting" ? "posting" : "ready", li.status === "posted" ? "It is on LinkedIn" : li.status === "posting" ? "It is on its way to LinkedIn" : "Please check LinkedIn", off.instagram ? "<p>Nothing else is needed.</p>" : "<p>Do you want to work on Instagram too? Choose a post or a reel below, or stop here.</p>", { frames: [{ label: "", url: await link("post", s.id, li.version, n, who) }] })) };
   }
   async function instagram() {
+    if (off.instagram) return null;
     const reelTab = async () => ({ label: "Create a reel", url: await link("reel", s.id, who) }), made = ig?.status === "with_editors" ? await options(ig, "instapost", "Post") : [];
     if (busy(ig)) return { how: "working", at: ig.updated_at, line: "The Instagram post is being made.", show: async () => at0(4, await working(d, s, "instagram", ig.claimed_at, at)) };
     if (busy(rl)) return { how: "working", at: rl.updated_at, line: "The reel is being written.", show: async () => at0(4, await working(d, s, "reel", rl.claimed_at, at)) };
@@ -116,10 +124,10 @@ export async function storyState(d, s, who, { link, names, idea, richText, holdT
     return null;
   }
   const one = await linkedIn(), two = await instagram();
-  if (plan && !one && !two) return at0(1, box("done", "Your story is scheduled", `<p>It goes live on wocult.com <b>${sayWhen(plan.at)}</b>. You can change the time or cancel it below.</p><p><b>Want to get its posts ready too?</b> We make them now, and you give each its own time after the story is live.</p>${await toLinkedIn()} ${await toInstagram()}`, { frames: [{ ...draft, label: "" }] }));
+  if (plan && !one && !two) return at0(1, box("done", "Your story is scheduled", `<p>It goes live on wocult.com <b>${sayWhen(plan.at)}</b>. You can change the time or cancel it below.</p>${off.linkedin && off.instagram ? "" : `<p><b>Want to get its posts ready too?</b> We make them now, and you give each its own time after the story is live.</p>${off.linkedin ? "" : await toLinkedIn()} ${off.instagram ? "" : await toInstagram()}`}${await choices()}`, { frames: [{ ...draft, label: "" }] }));
   if (!one && !two) {
     const placed = JSON.parse((await d.meta(`placed:${s.id}`)) || "null"), trouble = await last("social_problem", "social_requested");
-    return at0(2, box("ready", "Your story is live", `${trouble?.type === "social_problem" ? `<p><b>The LinkedIn posts were not made:</b></p>${richText(trouble.text)}` : ""}${placed?.length ? `<p><b>Where it is:</b></p><ul>${placed.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${live}<p><b>Where do you want to share it?</b> Start with either one. We ask about the other when you are done.</p>${await toLinkedIn()} ${await toInstagram()}`));
+    return at0(2, box("ready", "Your story is live", `${trouble?.type === "social_problem" ? `<p><b>The LinkedIn posts were not made:</b></p>${richText(trouble.text)}` : ""}${placed?.length ? `<p><b>Where it is:</b></p><ul>${placed.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : ""}${live}${off.linkedin && off.instagram ? "<p>Nothing else is needed.</p>" : off.linkedin || off.instagram ? `<p><b>Do you want to share it on ${off.linkedin ? "Instagram" : "LinkedIn"}?</b></p>${off.linkedin ? await toInstagram() : await toLinkedIn()}` : `<p><b>Where do you want to share it?</b> Start with either one. We ask about the other when you are done.</p>${await toLinkedIn()} ${await toInstagram()}`}${await choices()}`));
   }
   // The side that moved last is shown first. If the other one waits for an editor, its pages stay below.
   const rank = { ready: 2, working: 2, done: 1 }, sides = [one, two].filter(Boolean).sort((x, y) => rank[y.how] - rank[x.how] || String(y.at).localeCompare(String(x.at))), [main, other2] = sides, view = await main.show();
@@ -128,9 +136,11 @@ export async function storyState(d, s, who, { link, names, idea, richText, holdT
   if (plan) { view.html = `<p><b>The story goes live ${sayWhen(plan.at)}.</b></p>${view.html}`; view.frames = [...(view.frames || []).map((f) => (f.label ? f : { ...f, label: "This one" })), draft]; }
   if (!li && view.stage > 3) view.skip = [3];
   if (plan) view.skip = [...(view.skip || []), 2];
-  if (!li && main.how === "done") view.html += `<p><b>Do you want to work on LinkedIn too?</b> If not, you can close this window.</p>${await toLinkedIn("Work on LinkedIn")}`;
-  else if (!li && main.how === "working") view.html += `<p>While you wait, you can start on LinkedIn.</p>${await toLinkedIn("Work on LinkedIn", false)}`;
-  else if (!two && main.how === "working") view.html += `<p>While you wait, you can start on Instagram.</p>${await toInstagram("Work on Instagram", false)}`;
+  if (off.linkedin || off.instagram) view.skip = [...(view.skip || []), ...(off.linkedin ? [3] : []), ...(off.instagram ? [4] : [])];
+  if (!li && !off.linkedin && main.how === "done") view.html += `<p><b>Do you want to work on LinkedIn too?</b> If not, you can close this window.</p>${await toLinkedIn("Work on LinkedIn")}`;
+  else if (!li && !off.linkedin && main.how === "working") view.html += `<p>While you wait, you can start on LinkedIn.</p>${await toLinkedIn("Work on LinkedIn", false)}`;
+  else if (!two && !off.instagram && main.how === "working") view.html += `<p>While you wait, you can start on Instagram.</p>${await toInstagram("Work on Instagram", false)}`;
+  view.html += await choices();
   return view;
 }
 

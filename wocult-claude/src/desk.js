@@ -20,6 +20,7 @@ import { keepPicture, isOurs } from "./pictures.js";
 import { GROWTH_SCHEMA, fillTitles, jobsLeft } from "./growth.js";
 import { TALK_SCHEMA } from "./talks.js";
 import { AGREED, PLAN_SCHEMA, makePlans, planBox, readWhen, sayWhen, whenBox, whenScript } from "./schedule.js";
+import { skip } from "./today.js";
 import { UPPER_SCHEMA, readSignups, syncStories } from "./upper.js";
 import { drawSamples, redraw } from "./guide.js";
 import { readNumbers } from "./numbers.js";
@@ -56,6 +57,8 @@ export const NETWORKS = {
   instagram: { table: "instagram", log: "insta", name: "Instagram", one: "Option", ask: "instagram", post: "instapost", place: "Wocult's Instagram" },
   reel: { table: "reels", log: "reel", name: "Reel", one: "Reel", ask: "reel", post: "reelview", place: "Wocult's Instagram" }
 };
+// Nothing more is made for a network that an editor has ruled out for that story.
+const wanted = (net) => ` AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'skip:${net === "linkedin" ? "linkedin" : "instagram"}:' || story_id)`;
 const SOCIAL_WAITING = `(status IN ('requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?) AND tries < 4)`;
 
 export function desk(env) {
@@ -182,7 +185,10 @@ export function desk(env) {
   const social = (id, net = "linkedin") => q(`SELECT * FROM ${NETWORKS[net].table} WHERE story_id = ?`, id).first();
   const socialNote = async (id, who, text, net = "linkedin") => { await log(id, who, `${NETWORKS[net].log}_note`, text); await q(`UPDATE ${NETWORKS[net].table} SET updated_at = ? WHERE story_id = ?`, now(), id).run(); };
   // One request per story for each network. A second click changes nothing.
+  // Starting work on a network again brings it back by itself.
+  const undrop = (id, net) => q("DELETE FROM meta WHERE key = ?", `skip:${net === "linkedin" ? net : "instagram"}:${id}`).run();
   async function askSocial(id, who, net = "linkedin") {
+    await undrop(id, net);
     const r = await q(`INSERT INTO ${NETWORKS[net].table} (story_id, status, asked_by, updated_at) SELECT id, 'requested', ?, ? FROM stories WHERE id = ? AND (status = 'published' OR EXISTS (SELECT 1 FROM schedule c WHERE c.story_id = stories.id AND c.net = 'story' AND c.state = 'waiting')) ON CONFLICT(story_id) DO NOTHING`, who, now(), id).run();
     if (!r.meta.changes) return { changed: false, row: await social(id, net) };
     await log(id, who, `${NETWORKS[net].log}_requested`);
@@ -192,6 +198,7 @@ export function desk(env) {
   const reelVoice = async (id) => { const e = await q("SELECT who, text FROM events WHERE story_id = ? AND type = 'reel_voice' ORDER BY id DESC LIMIT 1", id).first(); return e && { text: e.text, name: PEOPLE[e.who]?.name || "An editor" }; };
   const reelBrief = async (id) => JSON.parse((await q("SELECT text FROM events WHERE story_id = ? AND type = 'reel_requested' ORDER BY id DESC LIMIT 1", id).first())?.text || "null");
   async function askReel(id, who, brief) {
+    await undrop(id, "reel");
     const r = await q("INSERT INTO reels (story_id, status, asked_by, updated_at) SELECT id, 'requested', ?, ? FROM stories WHERE id = ? AND (status = 'published' OR EXISTS (SELECT 1 FROM schedule c WHERE c.story_id = stories.id AND c.net = 'story' AND c.state = 'waiting')) ON CONFLICT(story_id) DO NOTHING", who, now(), id).run();
     if (!r.meta.changes) return false;
     await log(id, who, "reel_requested", JSON.stringify(brief));
@@ -201,6 +208,7 @@ export function desk(env) {
   async function changeSocial(id, version, who, text, net = "linkedin") {
     const r = await q(`UPDATE ${NETWORKS[net].table} SET status = 'changes_requested', claimed_at = NULL, tries = 0, updated_at = ? WHERE story_id = ? AND version = ? AND status IN ('with_editors','changes_requested')`, now(), id, version).run();
     if (!r.meta.changes) return false;
+    await undrop(id, net);
     await log(id, who, `${NETWORKS[net].log}_note`, text);
     await wake().catch(() => {});
     return true;
@@ -209,7 +217,7 @@ export function desk(env) {
   // The go-ahead for a reel, or changes to a finished video. Only an editor's button starts this (Anshul, 28 December 2026).
   async function goReel(id, version, who, note = "") {
     const r = await q("UPDATE reels SET status = 'video_requested', claimed_at = NULL, tries = 0, updated_at = ? WHERE story_id = ? AND version = ? AND status IN ('with_editors','video_ready')", now(), id, version).run();
-    if (!r.meta.changes) return false;
+    if (!r.meta.changes) return false; await undrop(id, "reel");
     if (note) await log(id, who, "reel_note", note);
     await log(id, who, "reel_go"); await wake().catch(() => {});
     return true;
@@ -281,6 +289,7 @@ export function desk(env) {
   async function forInstagram(id, n) {
     const s = (await plans.near(await story(id))) || {}, from = await social(id), p = JSON.parse(from?.posts || "[]")[n], key = `${from?.version}:${n}`;
     if (!p || !s.id) return { ok: false };
+    await undrop(id, "instagram");
     let row = await social(id, "instagram"), list = JSON.parse(row?.posts || "[]"), at = list.findIndex((x) => x.from === key);
     if (row && (at >= 0 || row.status !== "with_editors")) return at >= 0 ? { ok: true, version: row.version, n: at } : { ok: false, status: row.status, who: JSON.parse((await meta(`insta_post:${id}`)) || "{}").who };
     // LinkedIn slides point to the first comment. Instagram has no such link.
@@ -668,12 +677,12 @@ export function desk(env) {
     }
     const stale = await q(`SELECT 1 FROM stories WHERE ${WAITING} AND updated_at < ? AND updated_at > ? LIMIT 1`, ago(45), ago(2), ago(180)).first();
     let slow = false;
-    for (const { table } of Object.values(NETWORKS)) slow ||= await q(`SELECT 1 FROM ${table} WHERE ${SOCIAL_WAITING} AND updated_at < ? AND updated_at > ? LIMIT 1`, ago(45), ago(2), ago(180)).first();
+    for (const [net, { table }] of Object.entries(NETWORKS)) slow ||= await q(`SELECT 1 FROM ${table} WHERE ${SOCIAL_WAITING}${wanted(net)} AND updated_at < ? AND updated_at > ? LIMIT 1`, ago(45), ago(2), ago(180)).first();
     slow ||= await jobsLeft({ q }, ago(45), ago(2), ago(180));
     if (stale || slow) await wake(5).catch(() => {});
   }
 
-  const api = { keepPicture: (url) => keepPicture(env, url, { meta, setMeta }), db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, askReel, goReel, saveReelVideo, reelPosted, reelBrief, reelVoice, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, wf, collectionId, dated, asEmailed };
+  const api = { keepPicture: (url) => keepPicture(env, url, { meta, setMeta }), db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, askReel, goReel, saveReelVideo, reelPosted, reelBrief, reelVoice, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, undrop, wf, collectionId, dated, asEmailed };
   plans = makePlans(api, { PEOPLE, NETWORKS, BASE, same: sameSecret, codeOk, windowLink });
   return Object.assign(api, { plans });
 }
@@ -982,6 +991,14 @@ export async function deskSite(request, env) {
   // A page opened on its own, from an email or an older tab, becomes the story window, so every step follows in one tab.
   const alone = request.headers.get("Sec-Fetch-Dest") === "document", carryOn = async (id, who, pick) => storyWindow(d, await d.story(id), who, pick);
   const d = desk(env), form = request.method === "POST" ? await request.formData().catch(() => null) : null;
+  // Not doing LinkedIn or Instagram for this story, or doing it after all. Only the story window has these buttons.
+  if (parts[0] === "nopost" && parts.length === 6) {
+    const [, id, net, way, who, sig] = parts;
+    if (!/^\d+$/.test(id) || !["linkedin", "instagram"].includes(net) || !["drop", "back"].includes(way) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("nopost", Number(id), net, way, who)))) return gone();
+    if (!form) return page('<h1>Saving your answer</h1><form method="post" id="f"><noscript><button>Save</button></noscript></form>', 200, "document.getElementById('f').submit()");
+    await d.setup(); const ok = await skip(d, who, net, id, way === "back"), name = NETWORKS[net].name;
+    return page(ok ? `<h1>${name} is ${way === "back" ? "back" : "dropped"} for this story</h1>` : "<h1>Nothing was changed</h1><p>This has already gone out or was changed before.</p>");
+  }
   if (parts[0] === "pick" && parts.length === 5) {
     const [, id, action, who, sig] = parts;
     if (!/^\d+$/.test(id) || !["draft", "work", "later", "pass", "delete"].includes(action) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("pick", Number(id), action, who)))) return gone();
@@ -1333,4 +1350,4 @@ export async function deskSite(request, env) {
   return gone();
 }
 
-export { WAITING, SOCIAL_WAITING, artUrl, ago };
+export { WAITING, SOCIAL_WAITING, wanted, artUrl, ago };

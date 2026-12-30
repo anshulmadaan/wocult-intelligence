@@ -81,6 +81,7 @@ export function makePlans(d, { PEOPLE, NETWORKS, BASE, same, codeOk, windowLink 
     const done = await q("INSERT INTO schedule (story_id, net, version, n, picks, who, at, sig, url, state, said, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'waiting', '', ?) ON CONFLICT(story_id, net) DO UPDATE SET version = excluded.version, n = excluded.n, picks = excluded.picks, who = excluded.who, at = excluded.at, sig = excluded.sig, url = excluded.url, state = 'waiting', said = '', changed_at = excluded.changed_at WHERE state != 'going'",
       id, net, version, n, r.picks, who, t.at, await sign(r, print), url, now()).run();
     if (!done.meta.changes) return no("This is going out right now, so the time was not changed.");
+    if (net !== "story") await d.undrop(id, net);
     await d.log(id, who, "scheduled", `${words(net)}: ${t.at}`);
     // A post that would now come before its story loses its time.
     let moved = "";
@@ -155,12 +156,12 @@ export function makePlans(d, { PEOPLE, NETWORKS, BASE, same, codeOk, windowLink 
 
   // For the Schedule page and the editorial calendar.
   async function board(who) {
-    const { results: plans } = await q("SELECT c.story_id AS id, c.net, c.at, c.n, c.who, c.state, c.said, c.url, c.changed_at, s.title, s.section, s.status, s.live_url, s.version, l.status AS linkedin, i.status AS instagram FROM schedule c JOIN stories s ON s.id = c.story_id LEFT JOIN social l ON l.story_id = c.story_id LEFT JOIN instagram i ON i.story_id = c.story_id WHERE c.state IN ('waiting','going') OR c.changed_at > ? ORDER BY c.at LIMIT 300", new Date(Date.now() - 120 * 86400000).toISOString()).all();
+    const { results: plans } = await q("SELECT c.story_id AS id, c.net, c.at, c.n, c.who, c.state, c.said, c.url, c.changed_at, s.title, s.section, s.status, s.live_url, s.version, CASE WHEN EXISTS (SELECT 1 FROM meta WHERE key = 'skip:linkedin:' || s.id) THEN 'off' ELSE l.status END AS linkedin, CASE WHEN EXISTS (SELECT 1 FROM meta WHERE key = 'skip:instagram:' || s.id) THEN 'off' ELSE i.status END AS instagram FROM schedule c JOIN stories s ON s.id = c.story_id LEFT JOIN social l ON l.story_id = c.story_id LEFT JOIN instagram i ON i.story_id = c.story_id WHERE c.state IN ('waiting','going') OR c.changed_at > ? ORDER BY c.at LIMIT 300", new Date(Date.now() - 120 * 86400000).toISOString()).all();
     const { results: open } = await q(`SELECT * FROM (
       SELECT s.id, 'story' AS net, s.title, s.section, s.updated_at AS at, s.version, 1 AS live FROM stories s WHERE s.status = 'with_editors' AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'hold:' || s.id)
       UNION ALL SELECT s.id, 'linkedin', s.title, s.section, l.updated_at, l.version, s.status = 'published' FROM social l JOIN stories s ON s.id = l.story_id WHERE l.status = 'with_editors' AND s.status IN ('published','with_editors') AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'skip:linkedin:' || s.id)
       UNION ALL SELECT s.id, 'instagram', s.title, s.section, i.updated_at, i.version, s.status = 'published' FROM instagram i JOIN stories s ON s.id = i.story_id WHERE i.status = 'with_editors' AND s.status IN ('published','with_editors') AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'skip:instagram:' || s.id)
-      UNION ALL SELECT s.id, 'reel', s.title, s.section, v.updated_at, v.version, s.status = 'published' FROM reels v JOIN stories s ON s.id = v.story_id WHERE v.status = 'video_ready' AND s.status IN ('published','with_editors')
+      UNION ALL SELECT s.id, 'reel', s.title, s.section, v.updated_at, v.version, s.status = 'published' FROM reels v JOIN stories s ON s.id = v.story_id WHERE v.status = 'video_ready' AND s.status IN ('published','with_editors') AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'skip:instagram:' || s.id)
       ) x WHERE NOT EXISTS (SELECT 1 FROM schedule c WHERE c.story_id = x.id AND c.net = x.net AND c.state IN ('waiting','going')) ORDER BY at DESC LIMIT 80`).all();
     const link = async (id) => (who ? { open: `${BASE + await windowLink(d, id, who)}#schedule` } : {});
     const plan = async (r) => ({ id: r.id, net: r.net, title: r.title, section: r.section, at: r.at, by: PEOPLE[r.who]?.name || "", state: r.state, said: r.said, angle: r.net === "linkedin" ? r.n + 1 : null, live: r.status === "published" ? r.live_url : "", linkedin: r.linkedin || "", instagram: r.instagram || "", ended: r.changed_at, ...(await link(r.id)) });

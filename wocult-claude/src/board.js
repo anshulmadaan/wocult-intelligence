@@ -47,13 +47,14 @@ export async function boardData(env, who) {
     (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'draft_sent') AS drafted,
     (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'comment') AS changed,
     (SELECT group_concat(c.net || '=' || c.at) FROM schedule c WHERE c.story_id = s.id AND c.state IN ('waiting','going')) AS planned,
+    (SELECT group_concat(m.key) FROM meta m WHERE m.key IN ('skip:linkedin:' || s.id, 'skip:instagram:' || s.id)) AS off,
     (SELECT group_concat(m.key) FROM meta m WHERE m.key IN ('later:' || s.id || ':ash', 'later:' || s.id || ':divya')) AS later
     FROM stories s LEFT JOIN social l ON l.story_id = s.id LEFT JOIN instagram i ON i.story_id = s.id LEFT JOIN meta h ON h.key = 'hold:' || s.id LEFT JOIN meta x ON x.key = 'dropped:' || s.id WHERE s.status != 'passed' OR x.value IS NOT NULL ORDER BY s.id DESC`).all();
   const name = (k) => PEOPLE[k]?.name || "", out = { needs: [], hold: [], writing: [], published: [], ideas: [], dropped: [] };
   for (const s of results) {
     const row = { id: s.id, section: s.section, title: s.title, ...(who && { open: BASE + await windowLink(d, s.id, who) }), ...(s.planned && { planned: Object.fromEntries(s.planned.split(",").map((x) => x.split("="))) }) }, hold = s.hold && JSON.parse(s.hold);
     if (s.status === "passed") { const x = JSON.parse(s.dropped); out.dropped.push({ ...row, version: s.version, by: name(x.who), at: x.at }); }
-    else if (s.status === "published") out.published.push({ ...row, at: s.published_at, live: s.live_url, linkedin: s.linkedin || "", instagram: s.instagram || "" });
+    else if (s.status === "published") out.published.push({ ...row, at: s.published_at, live: s.live_url, linkedin: s.linkedin || "", instagram: s.instagram || "", ...(s.off && { off: s.off.split(",").map((k) => k.split(":")[1]) }) });
     else if (WORK[s.status]) out.writing.push({ ...row, doing: WORK[s.status], by: s.status === "changes_requested" ? "" : name(s.chosen_by), at: (s.status === "changes_requested" ? s.changed : s.status === "publishing" ? s.updated_at : s.chosen_at) || s.updated_at });
     else if (hold) out.hold.push({ ...row, version: s.version, company: hold.company, by: name(hold.who), at: hold.at });
     else if (s.status === "pitched") out.ideas.push({ ...row, at: s.created_at, ...(s.later && { later: s.later.split(",").map((k) => name(k.split(":")[2])).sort().join(" and ") }) });
@@ -91,6 +92,7 @@ export async function board(request, env) {
     if (request.method === "POST") {
       if (!who) return say({ error: "Only Anshul and Divya can do this." }, 403);
       const form = await request.formData().catch(() => null);
+      if (form && view === "schedule" && form.get("do") === "off") { const d = desk(env); await d.setup(); const net = form.get("net") === "reel" ? "instagram" : String(form.get("net")), ok = ["linkedin", "instagram"].includes(net) && await skip(d, who, net, String(form.get("id") || "")); return say({ ...(!ok && { error: "This has already gone out or was changed, so nothing was dropped." }), ...(await timed()) }, ok ? 200 : 409); }
       // Only cancelling is done here. Setting a time needs the code, which is given on the story's own page.
       if (form && view === "schedule") { const ok = form.get("do") === "cancel" && await desk(env).plans.cancel(Number(form.get("id")), String(form.get("net")), who); return say({ ...(!ok && { error: "This has already gone out or was changed, so nothing was cancelled." }), ...(await timed()) }, ok ? 200 : 409); }
       if (form && view === "talks") {
