@@ -14,7 +14,7 @@ var staffInvitation = (function() {
   return {token:token};
 })();
 </script>
-<link rel="stylesheet" href="app-ui.css?v=15.59">
+<link rel="stylesheet" href="app-ui.css?v=15.60">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:var(--font-ui);background:var(--app-bg);color:var(--app-text);min-height:100vh}
@@ -285,7 +285,7 @@ We’re looking for honest, experience-led stories — not polished perfection.<
   <div class="app-brand"><span class="app-brand-mark">W</span><span><strong>Wocult</strong><small>Intelligence</small></span></div>
   <nav id="app-nav" class="app-nav" aria-label="Primary"></nav>
   <div class="app-profile">
-    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.59</small></span></div>
+    <div class="app-profile-row"><span id="app-avatar" class="app-avatar" aria-hidden="true">W</span><span class="app-profile-copy"><strong id="app-profile-email"></strong><small id="app-version">v15.60</small></span></div>
     <button type="button" class="app-logout" onclick="logout()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4"/></svg><span>Logout</span></button>
   </div>
 </aside>
@@ -1220,6 +1220,7 @@ There are no right or wrong answers here. Please answer openly and in your own v
       <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:18px;flex-wrap:wrap">
         <button class="app-back-link" onclick="editorialCalendarBackToDashboard()" style="background:none;border:none;color:var(--g3);cursor:pointer;font-size:var(--text-small);padding:0">&larr; Back</button>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" onclick="showAppSection('schedule')">Schedule stories and posts</button>
           <button class="btn" onclick="showEditorialTracker()">Open Editorial Tracker</button>
           <button class="btn" onclick="editorialCalendarRefresh()">Refresh</button>
           <button class="btn" onclick="editorialCalendarExportCsv()">Export visible month CSV</button>
@@ -3760,8 +3761,14 @@ function editorialCalendarStopLive() {
     editorialCalendarState.unsubscribe = null;
   }
 }
+// Stories and posts with a time set on the desk. The time itself is changed on the Schedule page.
+function editorialCalendarLoadDesk() {
+  if (typeof scheduleForCalendar !== 'function') return;
+  scheduleForCalendar().then(function(list) { editorialCalendarState.desk = list; editorialCalendarState.deskFailed = false; editorialCalendarRender(); }, function() { editorialCalendarState.deskFailed = true; editorialCalendarRender(); });
+}
 function editorialCalendarStartLive() {
   if (!guardStaffScreen() || !db) return;
+  editorialCalendarLoadDesk();
   if (editorialCalendarState.unsubscribe) {
     editorialCalendarRender();
     return;
@@ -3846,7 +3853,7 @@ function editorialCalendarEntrySearchText(entry) {
   ].join(' ').toLowerCase();
 }
 function editorialCalendarBaseEntries() {
-  return editorialCalendarExpandRecurring(editorialCalendarState.entries || []);
+  return editorialCalendarExpandRecurring(editorialCalendarState.entries || []).concat(editorialCalendarState.desk || []);
 }
 function editorialCalendarFilteredEntries() {
   var query = (document.getElementById('editorial-calendar-search') ? document.getElementById('editorial-calendar-search').value.trim().toLowerCase() : '');
@@ -3905,7 +3912,7 @@ function editorialCalendarRender() {
     var key = editorialCalendarDateKey(e.publishDate);
     return key >= bounds.start && key <= bounds.end;
   });
-  if (status) status.textContent = monthEntries.length + ' item(s) shown for this month.';
+  if (status) status.textContent = monthEntries.length + ' item(s) shown for this month.' + (editorialCalendarState.deskFailed ? ' Scheduled stories could not be loaded. Press Refresh to try again.' : '');
   var first = new Date(month.getFullYear(), month.getMonth(), 1);
   var start = new Date(first);
   start.setDate(first.getDate() - first.getDay());
@@ -4127,6 +4134,7 @@ function editorialCalendarDefaultEntry(dateKey) {
 }
 function editorialCalendarOpenEditor(entryId, dateKey, occurrenceDate) {
   if (!guardStaffScreen()) return;
+  if (String(entryId || '').indexOf('desk-') === 0) { if (typeof editorialCalendarCloseMoreModal === 'function') editorialCalendarCloseMoreModal(); showAppSection('schedule'); return; }
   editorialCalendarInitControls();
   var entry = null;
   if (entryId) entry = editorialCalendarBaseEntries().find(function(e){return e.id === entryId && (!occurrenceDate || e.occurrenceDate === occurrenceDate);});
@@ -16086,16 +16094,17 @@ if (staffInvitation) {
   }
 }
 </script>
-<script src="todo.js?v=15.59"></script>
-<script src="desk-guide.js?v=15.59"></script>
-<script src="desk-board.js?v=15.59"></script>
-<script src="today-board.js?v=15.59"></script>
-<script src="board-kit.js?v=15.59"></script>
-<script src="talks-board.js?v=15.59"></script>
-<script src="upper-board.js?v=15.59"></script>
-<script src="growth-board.js?v=15.59"></script>
-<script src="idea-board.js?v=15.59"></script>
-<script src="app-ui.js?v=15.59"></script>
-<script src="app-navigation.js?v=15.59"></script>
+<script src="todo.js?v=15.60"></script>
+<script src="desk-guide.js?v=15.60"></script>
+<script src="desk-board.js?v=15.60"></script>
+<script src="today-board.js?v=15.60"></script>
+<script src="board-kit.js?v=15.60"></script>
+<script src="talks-board.js?v=15.60"></script>
+<script src="schedule-board.js?v=15.60"></script>
+<script src="upper-board.js?v=15.60"></script>
+<script src="growth-board.js?v=15.60"></script>
+<script src="idea-board.js?v=15.60"></script>
+<script src="app-ui.js?v=15.60"></script>
+<script src="app-navigation.js?v=15.60"></script>
 </body>
 </html>

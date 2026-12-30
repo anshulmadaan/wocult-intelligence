@@ -15,10 +15,10 @@
   // What each thing is, in the words on its label.
   const KIND = {story:'Web story',linkedin:'LinkedIn post',instagram:'Instagram post',podcast:'Podcast answers',writer:'Guest story',partner:'Partner',talk:'Conversation',edition:'The Upper Hand'};
   function everything(data, sent) {
-    const skips = data.today.skips || {}, finished = data.today.completed || {}, list = data.needs.map(s => ({...s, kind:'story', why:`${esc(s.section)}. Draft ${esc(s.version)}, ready since ${esc(when(s.at))}. Not published yet.`, act:'Read the draft'}));
+    const skips = data.today.skips || {}, finished = data.today.completed || {}, list = data.needs.filter(s => !s.planned?.story).map(s => ({...s, kind:'story', why:`${esc(s.section)}. Draft ${esc(s.version)}, ready since ${esc(when(s.at))}. Not published yet.`, act:'Read the draft'}));
     for (const s of data.published) for (const kind of ['linkedin','instagram']) {
       const name = kind === 'linkedin' ? 'LinkedIn' : 'Instagram', live = /^https:\/\//.test(s.live || '') ? `<a href="${esc(s.live)}" target="_blank" rel="noopener noreferrer">The web story</a>` : 'The web story', gone = skips[kind+':'+s.id];
-      if (s[kind] === 'with_editors') list.push({...s, kind, gone, why:`${live} is already live. This ${name} post has not gone out yet.`, act:'See the post'});
+      if (s[kind] === 'with_editors' && !s.planned?.[kind]) list.push({...s, kind, gone, why:`${live} is already live. This ${name} post has not gone out yet.`, act:'See the post'});
       if (s[kind] === 'post_unsure') list.push({...s, kind, fixed:true, why:`${live} is already live. We could not confirm that this ${name} post went out.`, act:'Check it'});
     }
     for (const p of data.today.partners_due || []) list.push({id:p.id, title:p.name, kind:'partner', fixed:true, why:`${esc(p.next_step || 'Decide the next step')}. This was due by ${esc(new Date(p.next_date+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'long',timeZone:'UTC'}))}.`});
@@ -29,6 +29,8 @@
     return list;
   }
   const waiting = (data, sent) => everything(data,sent).filter(s => !s.gone && !s.over);
+  const PLAN = {story:'Goes live',linkedin:'LinkedIn',instagram:'Instagram reminder',reel:'Reel reminder'};
+  const ahead = at => { const k = t => new Date(t).toLocaleDateString('en-CA',IST), c = new Date(at).toLocaleTimeString('en-GB',{...IST,hour:'numeric',minute:'2-digit',hour12:true}).toLowerCase(); return `${k(at) === k(Date.now()) ? 'Today' : k(at) === k(Date.now()+86400000) ? 'Tomorrow' : new Date(at).toLocaleDateString('en-GB',{...IST,weekday:'long',day:'numeric',month:'long'})}, ${c}`; };
   const PAGE = {partner:'growth',talk:'talks',edition:'upper'};
   const NAMES = {ash:'Anshul',divya:'Divya'};
   const ASK = {story:'Drop this web story? It will not be published. You can bring it back below.',linkedin:'Drop this LinkedIn post? The web story stays live. You can bring the post back below.',instagram:'Drop this Instagram post? The web story stays live. You can bring the post back below.',podcast:'Take this off your list? The answers are kept in Podcast. You can bring it back below.',writer:'Take this off your list? The story is kept in Guest writers. You can bring it back below.'};
@@ -50,7 +52,7 @@
     const over = everything(data,sent).filter(s => s.over && Date.parse(s.over.at) > recent).map(s => ({...s,when:s.over.at,by:NAMES[s.over.who]})).sort((x,y) => x.when < y.when ? 1 : -1);
     const t = data.today, g = t.goals, live = `<strong>${num(t.done.live)} ${t.done.live===1?'story':'stories'}</strong> went live`;
     const top = t.top && data.can_open, followed = t.top && t.top.asked;
-    const coming = [{at:t.next_scan, text:'Next set of story ideas'}, ...data.hold.map(s => ({label:'On hold', text:`${esc(s.title)}. Waiting for ${esc(s.company)}.`})), ...calendar.map(c => ({label:new Date(c.when).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'}), text:esc(c.title)}))];
+    const coming = [{at:t.next_scan, text:'Next set of story ideas'}, ...[...data.needs,...data.published].flatMap(s => Object.entries(s.planned || {}).map(([net,at]) => ({net,at,title:s.title}))).sort((x,y) => x.at < y.at ? -1 : 1).slice(0,4).map(p => ({label:ahead(p.at), text:`${PLAN[p.net]}: ${esc(p.title)}`})), ...data.hold.map(s => ({label:'On hold', text:`${esc(s.title)}. Waiting for ${esc(s.company)}.`})), ...calendar.map(c => ({label:new Date(c.when).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'}), text:esc(c.title)}))];
     root.innerHTML = `<p class="today-date">${esc(new Date().toLocaleDateString('en-GB',{...IST,weekday:'long',day:'numeric',month:'long',year:'numeric'}))}</p>
       <h1 class="today-title">${WORDS[list.length] || num(list.length)+' things are waiting for you'}</h1>
       ${t.top ? `<section class="today-one" aria-labelledby="today-one-title"><div><h2>If you do one thing today</h2><p class="today-one-title" id="today-one-title">${followed ? 'A follow-up is on its way' : 'Follow up your most-read story while people are still looking for it'}</p><p><a href="${esc(t.top.url)}" target="_blank" rel="noopener noreferrer">${esc(t.top.title)}</a></p><p>${num(t.top.views)} views in seven days, ${esc(t.top.share)}% of everything we got.${followed ? ' The new idea will come to you by email.' : ''}</p></div>${top && !followed ? `<button type="button" class="btn" id="today-follow" data-path="${esc(t.top.path)}">Ask for a follow-up</button>` : ''}</section>` : ''}

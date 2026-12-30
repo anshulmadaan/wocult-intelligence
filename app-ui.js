@@ -1,7 +1,7 @@
 (function () {
   'use strict';
 
-  var APP_VERSION = '15.59';
+  var APP_VERSION = '15.60';
   var THEME_KEY = 'wocult_ui_theme';
   var currentSection = 'today';
   var lastDrawerFocus = null;
@@ -46,7 +46,7 @@
     var growth = navItem('growth','Growth','growth',section('growth')); growth.count = 'growth';
     var talks = navItem('talks','Conversations','interview',section('talks')); talks.count = 'talks';
     var upper = navItem('upper','The Upper Hand','upper',section('upper')); upper.count = 'upper';
-    var stories = group('stories','Stories','draft',[navItem('desk','Desk','desk',section('desk')), navItem('draft','Draft new stories','draft',section('draft')), talks, navItem('tracker','Editorial tracker','tracker',screen('showEditorialTracker','tracker'))]); stories.count = 'stories';
+    var stories = group('stories','Stories','draft',[navItem('desk','Desk','desk',section('desk')), navItem('schedule','Schedule','calendar',section('schedule')), navItem('draft','Draft new stories','draft',section('draft')), talks, navItem('tracker','Editorial tracker','tracker',screen('showEditorialTracker','tracker'))]); stories.count = 'stories';
     var people = group('people','People','community',[navItem('interviews','Interviews','interview',section('interviews')), navItem('podcast','Podcast','podcast',section('podcast')), navItem('community','Guest writers','community',section('community'))],'interviews, podcast, writers'); people.items[2].was = 'was Manage community'; people.count = 'people';
     // Ideas and to-dos can be about anything at Wocult, so they stand on their own (Anshul, 29 December 2026).
     var items = [today, stories,
@@ -73,7 +73,7 @@
     document.getElementById('landing').style.display='block'; document.getElementById('main').style.display='none'; document.getElementById('workflow').style.display='none';
     setSection(id); window[name]();
   }
-  function stopBoards() { ['stopIdeaBoard','stopTodo','stopDeskBoard','stopTodayBoard','stopGrowthBoard','stopTalksBoard','stopUpperBoard'].forEach(function(name){ if(typeof window[name]==='function')window[name](); }); }
+  function stopBoards() { ['stopIdeaBoard','stopTodo','stopDeskBoard','stopTodayBoard','stopGrowthBoard','stopTalksBoard','stopScheduleBoard','stopUpperBoard'].forEach(function(name){ if(typeof window[name]==='function')window[name](); }); }
   function roleNav() {
     if (currentAccessMode === 'staff' && typeof isStaffUser === 'function' && isStaffUser(currentUser)) return staffNav();
     if (currentAccessMode === 'podcast_prep_guest') return [navItem('podcast','Podcast Prep','podcast',function(){ if(currentAccessKey) loadPodcastPrepGuestSession(currentAccessKey); })];
@@ -87,7 +87,7 @@
     document.body.classList.toggle('app-authenticated', !!visible);
     var sidebar = document.getElementById('app-sidebar');
     if (sidebar) sidebar.setAttribute('aria-hidden', visible ? 'false' : 'true');
-    if (!visible) { navCounts = {}; closeAppDrawer(); if(typeof stopIdeaBoard==='function')stopIdeaBoard(); if(typeof stopTodo==='function')stopTodo(); if(typeof stopDeskBoard==='function')stopDeskBoard(); if(typeof stopTodayBoard==='function')stopTodayBoard(); if(typeof stopGrowthBoard==='function')stopGrowthBoard(); if(typeof stopTalksBoard==='function')stopTalksBoard(); if(typeof stopUpperBoard==='function')stopUpperBoard(); }
+    if (!visible) { navCounts = {}; closeAppDrawer(); if(typeof stopIdeaBoard==='function')stopIdeaBoard(); if(typeof stopTodo==='function')stopTodo(); if(typeof stopDeskBoard==='function')stopDeskBoard(); if(typeof stopTodayBoard==='function')stopTodayBoard(); if(typeof stopGrowthBoard==='function')stopGrowthBoard(); if(typeof stopTalksBoard==='function')stopTalksBoard(); if(typeof stopScheduleBoard==='function')stopScheduleBoard(); if(typeof stopUpperBoard==='function')stopUpperBoard(); }
   };
   window.renderAppShell = function () {
     if(currentAccessMode!=='staff' && typeof stopTodo==='function')stopTodo();
@@ -294,7 +294,7 @@
     if (currentAccessMode !== 'staff' || (typeof isStaffUser === 'function' && !isStaffUser(currentUser))) { renderAppShell(); return; }
     if (section === 'admin' && (typeof isAdminUser !== 'function' || !isAdminUser(currentUser))) { if(typeof guardAdminScreen==='function')guardAdminScreen(); return; }
     if (!options || !options.skipHide) { if(typeof hideStaffLandingPanels==='function')hideStaffLandingPanels(); document.getElementById('landing').style.display='block'; document.getElementById('landing-cards').style.display='flex'; document.getElementById('main').style.display='none'; document.getElementById('workflow').style.display='none'; }
-    if(typeof stopIdeaBoard==='function')stopIdeaBoard(); if(typeof stopTodo==='function')stopTodo(); if(typeof stopDeskBoard==='function')stopDeskBoard(); if(typeof stopTodayBoard==='function')stopTodayBoard(); if(typeof stopGrowthBoard==='function')stopGrowthBoard(); if(typeof stopTalksBoard==='function')stopTalksBoard(); if(typeof stopUpperBoard==='function')stopUpperBoard();
+    if(typeof stopIdeaBoard==='function')stopIdeaBoard(); if(typeof stopTodo==='function')stopTodo(); if(typeof stopDeskBoard==='function')stopDeskBoard(); if(typeof stopTodayBoard==='function')stopTodayBoard(); if(typeof stopGrowthBoard==='function')stopGrowthBoard(); if(typeof stopTalksBoard==='function')stopTalksBoard(); if(typeof stopScheduleBoard==='function')stopScheduleBoard(); if(typeof stopUpperBoard==='function')stopUpperBoard();
     // Without its own file, Today falls back to Home.
     // Home is gone: Today shows everything it did (Anshul, 29 December 2026).
     if(section==='home' && typeof mountTodayBoard==='function')section='today';
@@ -302,6 +302,7 @@
     setSection(section, section==='home'?'Home':null);
     if(section==='today'){mountTodayBoard(overviewRoot());return;}
     if(section==='talks'){if(typeof mountTalksBoard==='function')mountTalksBoard(overviewRoot());return;}
+    if(section==='schedule'){if(typeof mountScheduleBoard==='function')mountScheduleBoard(overviewRoot());return;}
     if(section==='upper'){if(typeof mountUpperBoard==='function')mountUpperBoard(overviewRoot());return;}
     if(section==='growth'){if(typeof mountGrowthBoard==='function')mountGrowthBoard(overviewRoot());return;}
     if(section==='desk'){mountDeskBoard(overviewRoot());return;}

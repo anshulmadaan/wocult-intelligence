@@ -13,6 +13,7 @@
     const day = dayKey(t)===dayKey(now) ? 'today' : dayKey(t)===dayKey(now-86400000) ? 'yesterday' : new Date(t).toLocaleDateString('en-GB',{...IST,day:'numeric',month:'short'});
     return day+', '+clock;
   }
+  const plan = at => { const t = new Date(at), d = o => t.toLocaleDateString('en-GB',{...IST,...o}); return `${d({weekday:'long',day:'numeric',month:'long'})}, ${t.toLocaleTimeString('en-GB',{...IST,hour:'numeric',minute:'2-digit',hour12:true}).toLowerCase()}`; };
   const SOCIAL = {'':'Not made yet',requested:'Being made',changes_requested:'Being changed',with_editors:'Ready to post',posting:'Going out',posted:'Posted',post_unsure:'Please check'};
   const chip = (name, state) => `<span class="desk-chip" data-state="${esc(state || 'none')}">${name}: ${esc(SOCIAL[state] || 'Please check')}</span>`;
   const openButton = (s, main) => s.open ? `<a class="btn desk-open${main?' desk-main':''}" href="${esc(s.open)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(s.title)}">Open</a>` : '';
@@ -24,7 +25,7 @@
     ? row({...s,open:''}, 'Drop this story? It will not be published. You can bring it back later.', '', false, act(s,'keep','Keep it')+act(s,'drop','Yes, drop it'))
     : row(s, line, '', main, act(s,'ask','Drop'));
   const PARTS = [
-    ['needs','Needs you','No drafts are waiting.', s => draftRow(s, `${esc(s.section)} · Draft ${esc(s.version)} · Since ${esc(when(s.at))}`, true)],
+    ['needs','Needs you','No drafts are waiting.', s => draftRow(s, `${esc(s.section)} · Draft ${esc(s.version)} · ${s.planned?.story ? `<strong>Goes live ${esc(plan(s.planned.story))}</strong>` : `Since ${esc(when(s.at))}`}`, !s.planned?.story)],
     ['hold','On hold','Nothing is on hold.', s => draftRow(s, `Waiting for <strong>${esc(s.company)}</strong> · ${esc(s.by || 'Someone')} asked ${esc(when(s.at))}`)],
     ['writing','Being written','Nothing is being written right now.', s => row(s, `${esc(s.section)} · ${esc(s.doing)} · ${s.by ? 'Asked by '+esc(s.by)+', ' : 'Asked '}${esc(when(s.at))}`)],
     ['published','Published','Nothing has been published yet.', s => row(s, `${esc(s.section)} · ${esc(when(s.at))}${/^https:\/\//.test(s.live || '') ? ` · <a href="${esc(s.live)}" target="_blank" rel="noopener noreferrer">Read it on wocult.com</a>` : ''}`, `<div class="desk-chips">${chip('LinkedIn',s.linkedin)}${chip('Instagram',s.instagram)}</div>`)],

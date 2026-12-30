@@ -46,11 +46,12 @@ export async function boardData(env, who) {
   const { results } = await d.q(`SELECT s.id, s.section, s.title, s.status, s.version, s.created_at, s.updated_at, s.chosen_by, s.chosen_at, s.live_url, s.published_at, l.status AS linkedin, i.status AS instagram, h.value AS hold, x.value AS dropped,
     (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'draft_sent') AS drafted,
     (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'comment') AS changed,
+    (SELECT group_concat(c.net || '=' || c.at) FROM schedule c WHERE c.story_id = s.id AND c.state IN ('waiting','going')) AS planned,
     (SELECT group_concat(m.key) FROM meta m WHERE m.key IN ('later:' || s.id || ':ash', 'later:' || s.id || ':divya')) AS later
     FROM stories s LEFT JOIN social l ON l.story_id = s.id LEFT JOIN instagram i ON i.story_id = s.id LEFT JOIN meta h ON h.key = 'hold:' || s.id LEFT JOIN meta x ON x.key = 'dropped:' || s.id WHERE s.status != 'passed' OR x.value IS NOT NULL ORDER BY s.id DESC`).all();
   const name = (k) => PEOPLE[k]?.name || "", out = { needs: [], hold: [], writing: [], published: [], ideas: [], dropped: [] };
   for (const s of results) {
-    const row = { id: s.id, section: s.section, title: s.title, ...(who && { open: BASE + await windowLink(d, s.id, who) }) }, hold = s.hold && JSON.parse(s.hold);
+    const row = { id: s.id, section: s.section, title: s.title, ...(who && { open: BASE + await windowLink(d, s.id, who) }), ...(s.planned && { planned: Object.fromEntries(s.planned.split(",").map((x) => x.split("="))) }) }, hold = s.hold && JSON.parse(s.hold);
     if (s.status === "passed") { const x = JSON.parse(s.dropped); out.dropped.push({ ...row, version: s.version, by: name(x.who), at: x.at }); }
     else if (s.status === "published") out.published.push({ ...row, at: s.published_at, live: s.live_url, linkedin: s.linkedin || "", instagram: s.instagram || "" });
     else if (WORK[s.status]) out.writing.push({ ...row, doing: WORK[s.status], by: s.status === "changes_requested" ? "" : name(s.chosen_by), at: (s.status === "changes_requested" ? s.changed : s.status === "publishing" ? s.updated_at : s.chosen_at) || s.updated_at });
@@ -82,12 +83,16 @@ export async function board(request, env) {
     const view = new URL(request.url).searchParams.get("view"), grow = async () => { const d = desk(env); await d.setup(); return { can_open: !!who, growth: await growthData(d, who) }; };
     if (request.method === "GET" && view === "growth") return say(await grow());
     const talk = async () => { const d = desk(env); await d.setup(); return { can_open: !!who, talks: await talksData(d, who) }; }, upper = async (pool) => { const d = desk(env); await d.setup(); return { can_open: !!who, upper: await upperData(d, who, pool) }; };
+    const timed = async () => { const d = desk(env); await d.setup(); return { can_open: !!who, schedule: await d.plans.board(who) }; };
+    if (request.method === "GET" && view === "schedule") return say(await timed());
     if (request.method === "GET" && view === "talks") return say(await talk());
     if (request.method === "GET" && view === "upper") return say(await upper(true));
     const answer = () => (new URL(request.url).searchParams.get("view") === "today" ? wide() : boardData(env, who));
     if (request.method === "POST") {
       if (!who) return say({ error: "Only Anshul and Divya can do this." }, 403);
       const form = await request.formData().catch(() => null);
+      // Only cancelling is done here. Setting a time needs the code, which is given on the story's own page.
+      if (form && view === "schedule") { const ok = form.get("do") === "cancel" && await desk(env).plans.cancel(Number(form.get("id")), String(form.get("net")), who); return say({ ...(!ok && { error: "This has already gone out or was changed, so nothing was cancelled." }), ...(await timed()) }, ok ? 200 : 409); }
       if (form && view === "talks") {
         const d = desk(env); await d.setup();
         const error = await talkAction(d, who, form, (batch, rows) => d.mail(`Ready to send: invitation to ${rows[0].firm}`, (w) => outboxEmail(d, batch, rows, `${PEOPLE[who].name} asked for this on the Conversations page.`, w)));
