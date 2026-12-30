@@ -15,8 +15,18 @@ export const GROWTH_SCHEMA = [
 ];
 export const STAGES = ["idea", "approach", "written", "talking", "agreed", "later", "no"];
 export const STORY = /^\/(news|posts)\/([a-z0-9-]+)$/;
-// The witty headline that comes with every set (Anshul, 29 December 2026).
-export const WITTY = "Dry and clever, like a good magazine cover line, in plain words that a reader gets at once. A familiar phrase with a twist works well, such as: The party's just getting started on AI. It must still fit the story and be true: no false promise, no clickbait. The joke is never on people who are hurt, on workers, or on a real person's looks, religion, caste or background.";
+// The witty headline that comes with every set (Anshul, 29 December 2026). It is a real headline with wit added, and never a riddle
+// (Anshul, 30 December 2026, about "Diamonds are forever, but these 70 staff got cars": no one could tell what it was about).
+const COMMON = new Set("india indian indians rs us uk ai january february march april may june july august september october november december monday tuesday wednesday thursday friday saturday sunday".split(" "));
+// Does the witty headline name what the plain ones name? Where they have a company, person or place, it needs one of them too.
+export function tellsTheNews(witty, plain) {
+  const list = (s) => s.replace(/[\u2018\u2019']s\b/g, "").match(/[\p{L}\p{N}][\p{L}\p{N}&.-]*/gu) || [], key = (w) => w.toLowerCase().replace(/[.-]+$/, ""), has = new Set(list(witty).map(key)), names = new Set(), words = new Set();
+  for (const h of plain) for (const part of h.split(/[:?.!]\s+/)) list(part).forEach((w, n) => { const k = key(w); if (COMMON.has(k)) return; if (/^\p{Lu}/u.test(w) && (n > 0 || /^\p{Lu}{2}/u.test(w))) names.add(k); if (k.length > 3) words.add(k); });
+  // A name that opens a headline looks like any other first word, so one that opens two of them counts as a name.
+  const first = plain.map((h) => key(list(h)[0] || "")); for (const k of first) if (k.length > 3 && first.filter((x) => x === k).length > 1) names.add(k);
+  return [...(names.size ? new Set([...names, ...first.filter((k) => k.length > 3)]) : words)].some((k) => has.has(k));
+}
+export const WITTY = "Start from a regular headline that tells the news, then make it witty. Never drop the news to make room for the joke. Someone who has seen nothing else must know what the story is about: name the company, person or place, say what happened, and give the main number where it matters. For a story with no company or person in it, name the subject. Weak: Diamonds are forever, but these 70 staff got cars. Better: Diamonds are forever, but Surat's HK Designs gave 70 staff cars, six of them BMWs. Good as it is: SBI wants 17,000 people. Its careers page has room for 28. Use dry wit and plain words. It must fit the story and be true: no false promise, no clickbait. The joke is never on people who are hurt, on workers, or on a real person's looks, religion, caste or background.";
 const HOW = {
   headlines: `${WALL} Google shows this story often and few people click. Read the live story first. Suggest three sharper headlines, each under 60 characters, that say exactly what the reader gets and use the words people search for. Every one must be fully true to the story as written: never promise something it does not say. If the searches are from people who want something else, such as a share price, say so in problem and be honest that a new headline may not help. Add one witty headline too. ${WITTY} Then call desk_growth_save with headlines.`,
   campaign: `${WALL} Suggest one campaign for the next two weeks that brings the right readers and makes the Wocult name stick. Two people run Wocult, there is no budget for ads, and nothing may be posted from Anshul's own profile. Start from what already works in the figures given. One goal, one reader, one message, one number to watch, an end date and a first step that can be done tomorrow. Do not repeat an earlier campaign. Then call desk_growth_save with campaign.`,

@@ -169,7 +169,7 @@ const post = (path, fields = {}) => hit(path, { method: "POST", body: new URLSea
 const tick = async () => { const w = await mf.getWorker("wocult-claude"); await w.scheduled({ cron: "* * * * *" }); };
 const ITEM = "a".repeat(24), ITEM2 = "b".repeat(24);
 let lastName = "A headline for the first test";
-const WIT = "The party is just getting started";
+const WIT = "The headline party is just getting started";
 const HEADS = () => [lastName, "A second headline to choose from", "A third headline to choose from"];
 const wfDraft = (id, name = "US rule may cut a tax refund") => (lastName = name) && deskItems.set(id, { id, isDraft: true, lastPublished: null, fieldData: { name, slug: "us-rule", standfirst: "What it means for families.", body: "<p>Body text here.</p>", "news-image": { fileId: "f", url: "https://cdn.x/i.jpg", alt: "A form" }, "published-date": "2026-01-01T00:00:00.000Z" } });
 const pitch = (o = {}) => ({ section: "News brief", kind: "brief", title: "US rule may cut a tax refund", angle: "A new rule changes who can receive part of four tax credits next year.", source_name: "Federal Register", source_url: "https://example.org/rule", story_time: "23 Dec, 8 pm", coverage: [], ...o });
@@ -218,18 +218,18 @@ await test("desk: the editor picks a headline and a place; the story that was th
     lastName = `Placement test number ${n}`; deskItems.set(I, { id: I, posts: true, isDraft: true, lastPublished: null, fieldData: { name: lastName, slug: `place-${n}`, body: "<p>Body.</p><p>Lead picture: Old Name on <a href=\"https://old.test\">Pexels</a></p>", "post-image": { url: "https://cdn.x/i.jpg", alt: "A desk" } } });
     const send = (h) => call("desk_send_draft", { id, collection: "posts", webflow_item_id: I, sources: [{ name: "a source", url: "https://e.org" }], headlines: h, witty_headline: WIT, pictures: PICS });
     assert.match((await send(["Something else entirely", ...HEADS().slice(1)])).error, /exactly the title/); assert.match((await send([lastName, lastName, "A third headline to choose from"])).error, /different/);
-    const no = (o) => call("desk_send_draft", { id, collection: "posts", webflow_item_id: I, sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), pictures: PICS, ...o }); assert.match((await no({})).error, /witty_headline/); assert.match((await no({ witty_headline: lastName })).error, /different from/); assert.match((await no({ witty_headline: "A joke \u2014 with a dash" })).error, /em dash/);
+    const no = (o) => call("desk_send_draft", { id, collection: "posts", webflow_item_id: I, sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), pictures: PICS, ...o }); assert.match((await no({})).error, /witty_headline/); assert.match((await no({ witty_headline: lastName })).error, /different from/); assert.match((await no({ witty_headline: "A joke \u2014 with a dash" })).error, /em dash/); assert.match((await no({ headlines: [lastName, "HK Designs marks 25 years with cars for 70 staff", "HK Designs gifts staff BMWs"], witty_headline: "Diamonds are forever, but these 70 staff got cars" })).error, /does not say what the story is about/);
     sent.length = 0; assert.equal((await send(HEADS())).version, 1); return links(sent[0].html, "/desk/draft/")[0];
   };
   // Before the page design is live, only the safe spots are offered.
-  const A = "3".repeat(24), a = await make(1, A); assert.match(sent[0].html, /A second headline to choose from/); assert.match(sent[0].html, /Three headlines, and a witty one.*The party is just getting started <b>\(witty\)/s); assert.match(sent[0].html, /Where it will appear/);
+  const A = "3".repeat(24), a = await make(1, A); assert.match(sent[0].html, /A second headline to choose from/); assert.match(sent[0].html, /Three headlines, and a witty one.*The headline party is just getting started <b>\(witty\)/s); assert.match(sent[0].html, /Where it will appear/);
   let h = await (await hit(a)).text(); assert.ok(!h.includes("What&#39;s Hot") && !h.includes("What's Hot")); await post(a, { code: CODE, spot: "lead", front: "hot" });
   let f = deskItems.get(A).fieldData; assert.equal(f.trending, true); assert.equal(f["affairs-page-section"], CULTURE); assert.equal(f["section-lead"], false); assert.ok(!f.hot); assert.equal(f.name, "Placement test number 1");
   await db.prepare("INSERT INTO meta (key, value) VALUES ('leads_ready', '1')").run(); await db.prepare("DELETE FROM meta WHERE key = 'mail_checked'").run(); await tick();
   const B = "4".repeat(24), b = await make(2, B); h = await (await hit(b)).text(); assert.match(h, /There now: The old big story/); assert.match(h, /There now: The old hot story/);
   assert.match(await (await post(b, { code: "000000", headline: "2", spot: "lead" })).text(), /value="lead" checked/);
   await post(links(sent[0].html, "/desk/picture/")[1]); assert.ok(!deskItems.get(B).fieldData.body.includes("Old Name")); assert.ok(deskItems.get(B).fieldData.body.includes(PICS[1].credit) && deskItems.get(B).fieldData.body.includes(PICS[1].source_url)); assert.match(deskItems.get(B).fieldData.body, /^<p>Body\.<\/p>/);
-  const done = await (await post(b, { code: CODE, headline: "3", spot: "lead", front: "hot" })).text(); assert.match(done, /It is live/); assert.match(done, /The party is just/);
+  const done = await (await post(b, { code: CODE, headline: "3", spot: "lead", front: "hot" })).text(); assert.match(done, /It is live/); assert.match(done, /The headline party is just/);
   f = deskItems.get(B).fieldData; assert.equal(f.name, WIT); assert.equal(f.slug, "place-2"); assert.equal(f["section-lead"], true); assert.equal(f.hot, true); assert.equal(f.trending, true);
   assert.equal(deskItems.get(OLD).fieldData["section-lead"], false); assert.equal(deskItems.get(HOT).fieldData.hot, false); assert.equal(deskItems.get(HOT).fieldData["section-lead"], true); assert.equal(deskItems.get(OLD).fieldData["publish-date"], "2026-01-01");
   assert.match(sent.at(-1).html, /Where it is/);

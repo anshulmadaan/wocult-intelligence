@@ -2,7 +2,7 @@ import { z } from "zod";
 import { need, httpUrl, legalCheck, stripHtml } from "./lib.js";
 import { BASE, desk, PEOPLE, SECTIONS, WAITING, SOCIAL_WAITING, artUrl, ago, contentHash, reelEmail, reelProblemEmail, pitchEmail, draftEmail, noteEmail, ruleEmail, topicsEmail, outboxEmail, socialEmail, storyDate, postText, NETWORKS } from "./desk.js";
 import { ADDRESS, addToOutbox, batchOf } from "./outbox.js";
-import { WITTY, saveJob, takeJob } from "./growth.js";
+import { WITTY, saveJob, tellsTheNews, takeJob } from "./growth.js";
 import { FORMATS } from "./talks.js";
 import { SLOTS } from "./upper.js";
 import { heldBack } from "./late.js";
@@ -305,7 +305,7 @@ export function deskTools(env, read, write) {
     need(a.headlines[0].trim() === String(f.name).trim(), "The first headline must be exactly the title saved in the Webflow draft.");
     need(new Set(a.headlines.map((x) => x.trim().toLowerCase())).size === 3, "The three headlines must be different."); need(!/[\u2014"]/.test([...a.headlines, a.witty_headline].join(" ")), "Headlines must not have em dashes or straight double quotes.");
     // The editors want a witty one beside the three, to use when they like it (Anshul, 29 December 2026).
-    need(a.witty_headline || a.why_no_witty.length > 9, `Add witty_headline as well. ${WITTY} If the story is too sad for wit, say so in why_no_witty.`); need(!a.witty_headline || (a.witty_headline.length > 7 && !a.headlines.some((x) => x.trim().toLowerCase() === a.witty_headline.toLowerCase())), "The witty headline must be a real headline, different from the other three.");
+    need(a.witty_headline || a.why_no_witty.length > 9, `Add witty_headline as well. ${WITTY} If the story is too sad for wit, say so in why_no_witty.`); need(!a.witty_headline || (a.witty_headline.length > 7 && !a.headlines.some((x) => x.trim().toLowerCase() === a.witty_headline.toLowerCase())), "The witty headline must be a real headline, different from the other three."); need(!a.witty_headline || tellsTheNews(a.witty_headline, a.headlines), `The witty headline does not say what the story is about. Name the company, person, place or subject that the other headlines name. ${WITTY}`);
     const heads = [...a.headlines.map((x) => x.trim()), ...(a.witty_headline ? [a.witty_headline] : [])];
     need(f[a.collection === "news" ? "news-image" : "post-image"]?.url, "The Webflow draft has no picture. Add one before sending.");
     const legal = a.needs_ajay || s.legal || legalCheck({ headlines: [f.name, f.standfirst], body: f.body }).blocked ? 1 : 0;
