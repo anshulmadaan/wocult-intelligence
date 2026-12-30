@@ -155,18 +155,21 @@ export function makePlans(d, { PEOPLE, NETWORKS, BASE, same, codeOk, windowLink 
   }
 
   // For the Schedule page and the editorial calendar.
+  // Every row carries its story's whole state, so the page can show one card for each story (Anshul, 30 December 2026).
+  const STATE = `s.status = 'published' AS is_live, l.status AS linkedin, i.status AS instagram, v.status AS reel, (SELECT group_concat(substr(key, 6)) FROM meta WHERE key IN ('skip:linkedin:' || s.id, 'skip:instagram:' || s.id)) AS off`, SOCIAL = "LEFT JOIN social l ON l.story_id = s.id LEFT JOIN instagram i ON i.story_id = s.id LEFT JOIN reels v ON v.story_id = s.id";
+  const state = (r) => ({ version: r.version, live: r.is_live ? r.live_url : "", linkedin: r.linkedin || "", instagram: r.instagram || "", ...(r.reel && { reel: r.reel }), ...(r.off && { off: r.off.split(",").map((k) => k.split(":")[0]) }) });
   async function board(who) {
-    const { results: plans } = await q("SELECT c.story_id AS id, c.net, c.at, c.n, c.who, c.state, c.said, c.url, c.changed_at, s.title, s.section, s.status, s.live_url, s.version, CASE WHEN EXISTS (SELECT 1 FROM meta WHERE key = 'skip:linkedin:' || s.id) THEN 'off' ELSE l.status END AS linkedin, CASE WHEN EXISTS (SELECT 1 FROM meta WHERE key = 'skip:instagram:' || s.id) THEN 'off' ELSE i.status END AS instagram FROM schedule c JOIN stories s ON s.id = c.story_id LEFT JOIN social l ON l.story_id = c.story_id LEFT JOIN instagram i ON i.story_id = c.story_id WHERE c.state IN ('waiting','going') OR c.changed_at > ? ORDER BY c.at LIMIT 300", new Date(Date.now() - 120 * 86400000).toISOString()).all();
-    const { results: open } = await q(`SELECT * FROM (
+    const { results: plans } = await q(`SELECT c.story_id AS id, c.net, c.at, c.n, c.who, c.state, c.said, c.url, c.changed_at, s.title, s.section, s.live_url, s.version, ${STATE} FROM schedule c JOIN stories s ON s.id = c.story_id ${SOCIAL} WHERE c.state IN ('waiting','going') OR c.changed_at > ? ORDER BY c.at LIMIT 300`, new Date(Date.now() - 120 * 86400000).toISOString()).all();
+    const { results: open } = await q(`SELECT x.id, x.net, x.title, x.section, x.at, s.live_url, s.version, ${STATE} FROM (
       SELECT s.id, 'story' AS net, s.title, s.section, s.updated_at AS at, s.version, 1 AS live FROM stories s WHERE s.status = 'with_editors' AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'hold:' || s.id)
       UNION ALL SELECT s.id, 'linkedin', s.title, s.section, l.updated_at, l.version, s.status = 'published' FROM social l JOIN stories s ON s.id = l.story_id WHERE l.status = 'with_editors' AND s.status IN ('published','with_editors') AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'skip:linkedin:' || s.id)
       UNION ALL SELECT s.id, 'instagram', s.title, s.section, i.updated_at, i.version, s.status = 'published' FROM instagram i JOIN stories s ON s.id = i.story_id WHERE i.status = 'with_editors' AND s.status IN ('published','with_editors') AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'skip:instagram:' || s.id)
       UNION ALL SELECT s.id, 'reel', s.title, s.section, v.updated_at, v.version, s.status = 'published' FROM reels v JOIN stories s ON s.id = v.story_id WHERE v.status = 'video_ready' AND s.status IN ('published','with_editors') AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'skip:instagram:' || s.id)
-      ) x WHERE NOT EXISTS (SELECT 1 FROM schedule c WHERE c.story_id = x.id AND c.net = x.net AND c.state IN ('waiting','going')) ORDER BY at DESC LIMIT 80`).all();
+      ) x JOIN stories s ON s.id = x.id ${SOCIAL} WHERE NOT EXISTS (SELECT 1 FROM schedule c WHERE c.story_id = x.id AND c.net = x.net AND c.state IN ('waiting','going')) ORDER BY x.at DESC LIMIT 80`).all();
     const link = async (id) => (who ? { open: `${BASE + await windowLink(d, id, who)}#schedule` } : {});
-    const plan = async (r) => ({ id: r.id, net: r.net, title: r.title, section: r.section, at: r.at, by: PEOPLE[r.who]?.name || "", state: r.state, said: r.said, angle: r.net === "linkedin" ? r.n + 1 : null, live: r.status === "published" ? r.live_url : "", linkedin: r.linkedin || "", instagram: r.instagram || "", ended: r.changed_at, ...(await link(r.id)) });
+    const plan = async (r) => ({ id: r.id, net: r.net, title: r.title, section: r.section, at: r.at, by: PEOPLE[r.who]?.name || "", state: r.state, said: r.said, angle: r.net === "linkedin" ? r.n + 1 : null, ...state(r), ended: r.changed_at, ...(await link(r.id)) });
     const all = []; for (const r of plans) all.push(await plan(r));
-    const ready = []; for (const r of open) ready.push({ ...r, live: Boolean(r.live), ...(await link(r.id)) });
+    const ready = []; for (const r of open) ready.push({ id: r.id, net: r.net, title: r.title, section: r.section, at: r.at, ...state(r), ...(await link(r.id)) });
     return { waiting: all.filter((r) => ["waiting", "going"].includes(r.state)), past: all.filter((r) => !["waiting", "going"].includes(r.state)).sort((a, b) => (a.ended < b.ended ? 1 : -1)), ready };
   }
   return { of, near, make, cancel, run, board };

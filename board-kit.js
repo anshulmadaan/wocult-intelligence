@@ -36,5 +36,25 @@
     return {load, send, get data() { return data; }, stop() { active = false; clearTimeout(timer); document.removeEventListener('visibilitychange',back); }};
   }
   const copy = async (text, tell) => { try { await navigator.clipboard.writeText(text); tell('Copied.'); } catch (_) { tell('Your browser did not allow copying. Select the words and copy them.',true); } };
-  window.boardKit = {esc,num,day,link,btn,field,busy,nothing,today,feed,copy,IST,staff:() => currentAccessMode === 'staff' && isStaffUser(currentUser)};
+  // One card for each story, used by Today and Schedule: where its web story, LinkedIn post and Instagram post stand (Anshul, 30 December 2026).
+  const clockOf = t => new Date(t).toLocaleTimeString('en-GB',{...IST,hour:'numeric',minute:'2-digit',hour12:true}).toLowerCase(), keyOf = t => new Date(t).toLocaleDateString('en-CA',IST);
+  const dayOf = t => keyOf(t) === keyOf(Date.now()) ? 'Today' : keyOf(t) === keyOf(Date.now()+86400000) ? 'Tomorrow' : keyOf(t) === keyOf(Date.now()-86400000) ? 'Yesterday' : new Date(t).toLocaleDateString('en-GB',{...IST,weekday:'long',day:'numeric',month:'long'});
+  const STATE = {'':['Not made yet',''],requested:['Being made',''],changes_requested:['Being changed',''],with_editors:['Ready to post','ready'],posting:['Going out now','time'],posted:['Posted','done'],post_unsure:['Please check','ready']};
+  const REEL = {requested:['Reel being written',''],changes_requested:['Reel being changed',''],with_editors:['Reel script ready','ready'],video_requested:['Reel being made',''],video_ready:['Reel ready to post','ready'],posted:['Reel posted','done']};
+  const NET = {story:'Web story',linkedin:'LinkedIn',instagram:'Instagram'};
+  // s.planned: {story|linkedin|instagram|reel: time}
+  function stand(s, net) {
+    const p = s.planned || {}, at = net === 'instagram' ? p.instagram || p.reel : p[net], out = ['posting','posted'].includes(s[net]);
+    if (net === 'story') return s.live ? ['Live','done'] : at ? [`${dayOf(at)}, ${clockOf(at)}`,'time'] : [`Draft ${s.version}, ready to read`,'ready'];
+    if (at && !out) return [`${net === 'instagram' ? 'Reminder ' : ''}${net === 'instagram' ? dayOf(at).replace(/^T/,'t') : dayOf(at)}, ${clockOf(at)}`,'time'];
+    if ((s.off || []).includes(net) && !out) return ['Dropped','off'];
+    return net === 'instagram' && !s.instagram && REEL[s.reel] || STATE[s[net] || ''] || STATE.post_unsure;
+  }
+  // o.words: the main button. o.main: true for the yellow one. o.more: the less common actions, folded.
+  function storyCard(s, o = {}) {
+    const box = net => { const [words,tone] = stand(s,net); return `<div data-tone="${tone}"><dt>${NET[net]}</dt><dd>${net === 'story' && s.live ? link(s.live,words) : esc(words)}</dd></div>`; };
+    return `<li class="story-card"><div class="story-head"><div class="desk-copy"><h3>${esc(s.title)}</h3><p>${esc(s.section)}</p></div>${s.open ? `<a class="btn desk-open${o.main?' desk-main':''}" href="${esc(s.open)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(o.words || 'Open')}: ${esc(s.title)}">${esc(o.words || 'Open')}</a>` : ''}</div><dl class="story-nets">${['story','linkedin','instagram'].map(box).join('')}</dl>${o.more ? `<details class="story-more" data-fold="more-${esc(s.id)}"><summary aria-label="More for ${esc(s.title)}">More</summary>${o.more}</details>` : ''}</li>`;
+  }
+  const moreRow = (name, words, buttons) => `<div class="story-act"><p><strong>${esc(name)}</strong>${words ? ` ${words}` : ''}</p><div>${buttons}</div></div>`;
+  window.boardKit = {storyCard,moreRow,stand,dayOf,clockOf,keyOf,NET,esc,num,day,link,btn,field,busy,nothing,today,feed,copy,IST,staff:() => currentAccessMode === 'staff' && isStaffUser(currentUser)};
 }());

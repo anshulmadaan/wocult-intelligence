@@ -43,22 +43,22 @@ async function signedIn(token, project) {
 const WORK = { draft_requested: "Writing the draft", work_requested: "Reworking the idea", changes_requested: "Making the changes", publishing: "Going live" };
 export async function boardData(env, who) {
   const d = desk(env); await d.setup();
-  const { results } = await d.q(`SELECT s.id, s.section, s.title, s.status, s.version, s.created_at, s.updated_at, s.chosen_by, s.chosen_at, s.live_url, s.published_at, l.status AS linkedin, i.status AS instagram, h.value AS hold, x.value AS dropped,
+  const { results } = await d.q(`SELECT s.id, s.section, s.title, s.status, s.version, s.created_at, s.updated_at, s.chosen_by, s.chosen_at, s.live_url, s.published_at, l.status AS linkedin, i.status AS instagram, r.status AS reel, h.value AS hold, x.value AS dropped,
     (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'draft_sent') AS drafted,
     (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'comment') AS changed,
     (SELECT group_concat(c.net || '=' || c.at) FROM schedule c WHERE c.story_id = s.id AND c.state IN ('waiting','going')) AS planned,
     (SELECT group_concat(m.key) FROM meta m WHERE m.key IN ('skip:linkedin:' || s.id, 'skip:instagram:' || s.id)) AS off,
     (SELECT group_concat(m.key) FROM meta m WHERE m.key IN ('later:' || s.id || ':ash', 'later:' || s.id || ':divya')) AS later
-    FROM stories s LEFT JOIN social l ON l.story_id = s.id LEFT JOIN instagram i ON i.story_id = s.id LEFT JOIN meta h ON h.key = 'hold:' || s.id LEFT JOIN meta x ON x.key = 'dropped:' || s.id WHERE s.status != 'passed' OR x.value IS NOT NULL ORDER BY s.id DESC`).all();
+    FROM stories s LEFT JOIN social l ON l.story_id = s.id LEFT JOIN instagram i ON i.story_id = s.id LEFT JOIN reels r ON r.story_id = s.id LEFT JOIN meta h ON h.key = 'hold:' || s.id LEFT JOIN meta x ON x.key = 'dropped:' || s.id WHERE s.status != 'passed' OR x.value IS NOT NULL ORDER BY s.id DESC`).all();
   const name = (k) => PEOPLE[k]?.name || "", out = { needs: [], hold: [], writing: [], published: [], ideas: [], dropped: [] };
   for (const s of results) {
-    const row = { id: s.id, section: s.section, title: s.title, ...(who && { open: BASE + await windowLink(d, s.id, who) }), ...(s.planned && { planned: Object.fromEntries(s.planned.split(",").map((x) => x.split("="))) }) }, hold = s.hold && JSON.parse(s.hold);
+    const row = { id: s.id, section: s.section, title: s.title, ...(who && { open: BASE + await windowLink(d, s.id, who) }), ...(s.planned && { planned: Object.fromEntries(s.planned.split(",").map((x) => x.split("="))) }) }, hold = s.hold && JSON.parse(s.hold), social = { linkedin: s.linkedin || "", instagram: s.instagram || "", ...(s.reel && { reel: s.reel }), ...(s.off && { off: s.off.split(",").map((k) => k.split(":")[1]) }) };
     if (s.status === "passed") { const x = JSON.parse(s.dropped); out.dropped.push({ ...row, version: s.version, by: name(x.who), at: x.at }); }
-    else if (s.status === "published") out.published.push({ ...row, at: s.published_at, live: s.live_url, linkedin: s.linkedin || "", instagram: s.instagram || "", ...(s.off && { off: s.off.split(",").map((k) => k.split(":")[1]) }) });
+    else if (s.status === "published") out.published.push({ ...row, at: s.published_at, live: s.live_url, ...social });
     else if (WORK[s.status]) out.writing.push({ ...row, doing: WORK[s.status], by: s.status === "changes_requested" ? "" : name(s.chosen_by), at: (s.status === "changes_requested" ? s.changed : s.status === "publishing" ? s.updated_at : s.chosen_at) || s.updated_at });
     else if (hold) out.hold.push({ ...row, version: s.version, company: hold.company, by: name(hold.who), at: hold.at });
     else if (s.status === "pitched") out.ideas.push({ ...row, at: s.created_at, ...(s.later && { later: s.later.split(",").map((k) => name(k.split(":")[2])).sort().join(" and ") }) });
-    else out.needs.push({ ...row, version: s.version, at: s.drafted || s.updated_at });
+    else out.needs.push({ ...row, version: s.version, at: s.drafted || s.updated_at, ...social });
   }
   const late = (a, b) => (a.at < b.at ? 1 : -1);
   for (const k of ["needs", "published", "ideas", "dropped"]) out[k].sort(late);

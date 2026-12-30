@@ -1,37 +1,34 @@
 /* Schedule: every open story and post, and the day and time each one goes out. Setting a time needs the 6-digit code, which is given on the story's own page. */
 (function () {
   'use strict';
-  const {esc,num,btn,feed,IST,staff} = window.boardKit;
-  const KIND = {story:'Web story',linkedin:'LinkedIn post',instagram:'Instagram post',reel:'Reel'}, HAND = net => net === 'instagram' || net === 'reel';
-  const SHOW = {all:'Everything',story:'Web stories',linkedin:'LinkedIn',instagram:'Instagram'};
-  const fits = (r, show) => show === 'all' || r.net === show || (show === 'instagram' && r.net === 'reel');
-  const dayKey = t => new Date(t).toLocaleDateString('en-CA',IST), clock = t => new Date(t).toLocaleTimeString('en-GB',{...IST,hour:'numeric',minute:'2-digit',hour12:true}).toLowerCase();
-  const dayName = t => dayKey(t) === dayKey(Date.now()) ? 'Today' : dayKey(t) === dayKey(Date.now()+86400000) ? 'Tomorrow' : new Date(t).toLocaleDateString('en-GB',{...IST,weekday:'long',day:'numeric',month:'long'});
-  const kind = r => `<span class="today-kind" data-kind="${r.net === 'reel' ? 'instagram' : r.net}">${KIND[r.net]}${r.angle ? `, angle ${esc(r.angle)}` : ''}</span>`;
-  const open = (r, words, main) => r.open ? `<a class="btn desk-open${main?' desk-main':''}" href="${esc(r.open)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(words)}: ${esc(KIND[r.net])}, ${esc(r.title)}">${words}</a>` : '';
+  const {esc,btn,feed,IST,staff,storyCard,moreRow,dayOf,clockOf,keyOf} = window.boardKit;
+  const NAME = {story:'Web story',linkedin:'LinkedIn',instagram:'Instagram',reel:'Reel'}, dayKey = keyOf;
   const key = r => r.id+':'+r.net;
-  function planned(r, view, may) {
-    const sure = view.asked === key(r), posts = r.net === 'story' && !r.live ? `<div class="desk-chips">${[['LinkedIn',r.linkedin],['Instagram',r.instagram]].filter(x => x[1] !== 'posted').map(([n,s]) => `<span class="desk-chip">${n}: ${s === 'off' ? 'dropped' : s === 'with_editors' ? 'ready' : s ? 'being made' : 'not made yet'}</span>`).join('')}</div>` : '';
-    return `<li class="desk-row"><div class="desk-copy"><p class="plan-line"><strong class="plan-time">${esc(clock(r.at))}</strong> ${kind(r)}</p><h3>${esc(r.title)}</h3><p>${sure ? `Cancel this time?${r.net === 'story' ? ' Any LinkedIn or Instagram time set for this story is cancelled too.' : ''}` : r.state === 'going' ? 'Going out now.' : `${esc(r.by)} set this.${HAND(r.net) ? ' You both get a reminder to post it by hand.' : ''}`}</p>${posts}</div><div class="desk-actions">${sure ? btn('Keep it',{keep:1})+btn('Yes, cancel',{cancel:key(r)}) : r.state === 'going' ? '' : (may ? btn('Cancel',{ask:key(r)},false,`Cancel: ${KIND[r.net]}, ${r.title}`) : '')+open(r,'Change the time')}</div></li>`;
+  // The feed has one row for each thing that has a time or could have one. A story gets one card, whatever it has.
+  function stories(g) {
+    const all = new Map();
+    for (const [list,k] of [[g.waiting,'plans'],[g.ready,'ready']]) for (const r of list) { const s = all.get(r.id) || {...r,plans:[],ready:[],planned:{}}; s[k].push(r); if (k === 'plans') s.planned[r.net] = r.at; all.set(r.id,s); }
+    return [...all.values()].map(s => ({...s,next:s.plans.length ? s.plans.map(p => p.at).sort()[0] : ''}));
   }
-  const ready = (r, may) => `<li class="desk-row"><div class="desk-copy">${kind(r)}<h3>${esc(r.title)}</h3><p>${esc(r.section)}. ${r.net === 'story' ? `Draft ${esc(r.version)}, ready to read.` : r.live ? 'The web story is live.' : 'The web story is not live yet, so set its time first.'}</p></div><div class="desk-actions">${may && r.net !== 'story' ? btn('Drop',{off:key(r)},false,`Drop: ${KIND[r.net]}, ${r.title}`) : ''}${open(r,'Set a time',r.net === 'story')}</div></li>`;
-  const WAS = {done:'Done',stopped:'Stopped',cancelled:'Cancelled'};
-  const past = r => `<li class="desk-row"><div class="desk-copy">${kind(r)}<h3>${esc(r.title)}</h3><p><strong>${WAS[r.state] || ''}.</strong> ${esc(r.said)}${/[.!?]$/.test(r.said || '') ? '' : '.'} It was set for ${esc(dayName(r.at).replace(/^To/,'to'))}, ${esc(clock(r.at))}.</p></div><div class="desk-actions">${open(r,'Open')}</div></li>`;
+  function more(s, view) {
+    const sure = view.asked, rows = s.plans.filter(r => r.state !== 'going').map(r => sure === key(r) ? moreRow(NAME[r.net],`Cancel this time?${r.net === 'story' && s.plans.length > 1 ? ' The other times for this story are cancelled too.' : ''}`,btn('Keep it',{keep:1})+btn('Yes, cancel',{cancel:key(r)}))
+      : moreRow(NAME[r.net]+(r.angle ? `, angle ${r.angle}` : ''),`${esc(dayOf(r.at))}, ${esc(clockOf(r.at))}. ${esc(r.by)} set this.${r.net === 'instagram' || r.net === 'reel' ? ' You both get a reminder to post it by hand.' : ''}`,btn('Cancel the time',{ask:key(r)},false,`Cancel the time: ${NAME[r.net]}, ${r.title}`)));
+    return rows.concat(s.ready.filter(r => r.net !== 'story').map(r => moreRow(NAME[r.net],'Ready, with no time yet.',btn(`Not doing ${r.net === 'linkedin' ? 'LinkedIn' : 'Instagram'}`,{off:key(r)},false,`Not doing ${NAME[r.net]}: ${r.title}`)))).join('');
+  }
+  const WAS = {done:'went out',stopped:'was stopped',cancelled:'was cancelled'};
+  const past = rows => `<li class="desk-row"><div class="desk-copy"><h3>${esc(rows[0].title)}</h3>${rows.map(r => `<p><strong>${NAME[r.net]}</strong> ${r.state === 'done' && r.net === 'story' ? 'went live' : r.state === 'done' && r.net !== 'linkedin' ? 'reminder sent' : WAS[r.state] || ''}, set for ${esc(dayOf(r.at).replace(/^(To|Yes)/,x => x.toLowerCase()))}, ${esc(clockOf(r.at))}.${r.state === 'done' ? '' : ' '+esc(r.said)+(/[.!?]$/.test(r.said || '') ? '' : '.')}</p>`).join('')}</div></li>`;
   function draw(data, view) {
-    const g = data.schedule, may = data.can_open, w = g.waiting.filter(r => fits(r,view.show)), all = g.ready.filter(r => fits(r,view.show)), list = view.all ? all : all.slice(0,8), week = Date.now()-7*86400000, old = g.past.filter(r => fits(r,view.show) && Date.parse(r.ended) > week).slice(0,20);
-    const days = w.reduce((m,r) => { const k = dayKey(r.at); (m[k] = m[k] || []).push(r); return m; },{});
-    const count = k => g.waiting.filter(r => fits(r,k)).length + g.ready.filter(r => fits(r,k)).length;
-    return `<p class="growth-intro">Finish a story or a post now, and choose when it goes out. You give your code when you set the time. If anything in it changes after that, the time is cancelled and you are both told.</p>
-      <div class="uh-chips" role="group" aria-label="Show">${Object.entries(SHOW).map(([k,v]) => `<button type="button" data-show="${k}" aria-pressed="${view.show === k}">${v} <span>${num(count(k))}</span></button>`).join('')}</div>
-      <section class="desk-part"><header><h2>Going out</h2><span class="desk-count">${w.length}</span></header>${w.length ? Object.values(days).map(d => `<h3 class="plan-day">${esc(dayName(d[0].at))}</h3><ul>${d.map(r => planned(r,view,may)).join('')}</ul>`).join('') : '<p class="desk-empty">Nothing has a time yet.</p>'}</section>
-      <section class="desk-part"><header><h2>Ready, with no time yet</h2><span class="desk-count">${all.length}</span></header>${all.length ? `<ul>${list.map(r => ready(r,may)).join('')}</ul>${list.length < all.length ? `<p class="desk-empty">${btn(`Show all ${all.length}`,{all:1})}</p>` : ''}` : '<p class="desk-empty">Nothing is waiting for a time.</p>'}${may ? '' : '<p class="desk-empty">Only Anshul and Divya can set a time.</p>'}</section>
+    const g = data.schedule, may = data.can_open, all = stories(g), going = all.filter(s => s.next).sort((a,b) => a.next < b.next ? -1 : 1), idle = all.filter(s => !s.next), list = view.all ? idle : idle.slice(0,6);
+    const by = (rows, k) => [...rows.reduce((m,r) => m.set(k(r),[...(m.get(k(r)) || []),r]),new Map()).values()], week = Date.now()-7*86400000, old = by(g.past.filter(r => Date.parse(r.ended) > week),r => r.id).slice(0,20);
+    return `<section class="desk-part"><header><h2>Going out</h2><span class="desk-count">${going.length}</span></header>${going.length ? by(going,s => dayKey(s.next)).map(d => `<h3 class="plan-day">${esc(dayOf(d[0].next))}</h3><ul>${d.map(s => storyCard(s,{words:'Open',more:may && more(s,view)})).join('')}</ul>`).join('') : '<p class="desk-empty">Nothing has a time yet.</p>'}</section>
+      <section class="desk-part"><header><h2>No time yet</h2><span class="desk-count">${idle.length}</span></header>${idle.length ? `<ul>${list.map(s => storyCard(s,{words:'Set a time',main:!s.live,more:may && more(s,view)})).join('')}</ul>${list.length < idle.length ? `<p class="desk-empty">${btn(`Show all ${idle.length}`,{all:1})}</p>` : ''}` : '<p class="desk-empty">Nothing is waiting for a time.</p>'}<p class="desk-empty">${may ? 'You give your code when you set a time. If the story or post changes after that, the time is cancelled and you are both told.' : 'Only Anshul and Divya can set a time.'}</p></section>
       ${old.length ? `<details class="desk-part" data-fold="past"><summary><h2>Last seven days</h2><span class="desk-count">${old.length}</span></summary><ul>${old.map(past).join('')}</ul></details>` : ''}`;
   }
   let stop;
   window.stopScheduleBoard = () => { if (stop) stop(); stop = null; };
   window.mountScheduleBoard = function (root) {
     window.stopScheduleBoard(); if (!staff()) return;
-    const view = {show:'all',all:false,asked:null}, opened = new Set();
+    const view = {all:false,asked:null}, opened = new Set();
     root.innerHTML = '<div class="app-overview desk-board today-board growth-board schedule-board"><div class="today-top"><p id="desk-note" role="status">Loading...</p><button type="button" class="btn" id="desk-refresh">Refresh</button></div><h1 class="today-title">Schedule</h1><div id="plan-body"></div></div>';
     const box = root.querySelector('.schedule-board'), body = root.querySelector('#plan-body'), note = root.querySelector('#desk-note');
     const tell = (text, bad) => { note.textContent = text; note.className = bad ? 'desk-problem' : ''; };
@@ -40,8 +37,7 @@
     box.onclick = async e => {
       const t = e.target.closest('button'); if (!t || e.detail > 1) return; const d = t.dataset;
       if (t.id === 'desk-refresh') { tell('Checking...'); return f.load(); } if (!f.data) return;
-      if (d.show) { view.show = d.show; view.all = false; show(f.data); body.querySelector(`[data-show="${d.show}"]`).focus(); }
-      else if (d.all) { view.all = true; show(f.data); }
+      if (d.all) { view.all = true; show(f.data); }
       else if (d.ask) { view.asked = d.ask; show(f.data); body.querySelector('[data-keep]').focus(); }
       else if (d.keep) { const was = view.asked; view.asked = null; show(f.data); body.querySelector(`[data-ask="${was}"]`)?.focus(); }
       else if (d.off) { const [id,net] = d.off.split(':'); await f.send({do:'off',id,net},'Dropping...',`${net === 'linkedin' ? 'LinkedIn' : 'Instagram'} is dropped for this story. You can bring it back on Desk, under Published.`); }
