@@ -9,6 +9,7 @@ const google = generateKeyPairSync("rsa", { modulusLength: 2048 }), stranger = g
 const docs = new Map(), wfItems = [], outside = [];
 let mailWorks = true; let outsideReply = { ok: true }; const outsideMail = []; const buffer = { posts: [], uploads: [], state: "sending", channels: [{ id: "c0", name: "anshul", displayName: "Anshul", service: "linkedin", type: "profile" }, { id: "c1", name: "wocult", displayName: "Wocult", service: "linkedin", type: "page", isDisconnected: false }], refuse: null }, drawn = [], sent = [], fires = [], deskItems = new Map(); let inbox = { ok: true, messages: [] }, publishWorks = true;
 let clock = 1, webflowMode = "ok", trackerRows = 0;
+const cardsCms = { cards: [], cardslides: [] }, cardsAsked = [];
 const S = (v) => v === null ? { nullValue: null } : typeof v === "string" ? { stringValue: v } : typeof v === "number" ? { integerValue: String(v) } : typeof v === "boolean" ? { booleanValue: v } : Array.isArray(v) ? { arrayValue: { values: v.map(S) } } : { mapValue: { fields: Object.fromEntries(Object.entries(v).map(([k, x]) => [k, S(x)])) } };
 const U = (v) => "mapValue" in v ? Object.fromEntries(Object.entries(v.mapValue.fields || {}).map(([k, x]) => [k, U(x)])) : "arrayValue" in v ? (v.arrayValue.values || []).map(U) : "integerValue" in v ? Number(v.integerValue) : Object.values(v)[0];
 const stamp = () => new Date(1798000000000 + clock++ * 1000).toISOString();
@@ -54,6 +55,14 @@ async function outbound(req) {
   if (url.host === "wocult-claude.anmadaan.workers.dev") return new MfResponse("loop", { status: 522 });
   if (url.host === "img.test") return url.pathname.startsWith("/big") ? new MfResponse(new Uint8Array(200 * 1024), { headers: { "content-type": "image/jpeg" } }) : url.pathname.startsWith("/page") ? new MfResponse("<html>", { headers: { "content-type": "text/html" } }) : new MfResponse(new Uint8Array(1000), { headers: { "content-type": "image/jpeg" } });
   if (url.host === "api.anthropic.com") { fires.push({ body: await req.json(), beta: req.headers.get("anthropic-beta") }); return json({}, 200); }
+  // The two News on cards collections.
+  if (url.host === "api.webflow.com" && /^\/v2\/collections\/(cards|cardslides)\//.test(url.pathname)) {
+    const [, , , col, , id] = url.pathname.split("/"), list = cardsCms[col]; cardsAsked.push(`${req.method} ${col}${id ? `/${id}` : ""}`);
+    if (id === "publish") { const { itemIds } = await req.json(); for (const i of itemIds) { const x = list.find((y) => y.id === i); if (x) x.live = true; } return json({ publishedItemIds: itemIds.filter((i) => list.some((y) => y.id === i)) }, 202); }
+    if (id) { const x = list.find((y) => y.id === id); if (!x) return json({ message: "Not found" }, 404); if (req.method === "PATCH") { const b = await req.json(); Object.assign(x.fieldData, b.fieldData); } return json(x); }
+    if (req.method === "GET") return json({ items: list.filter((y) => y.fieldData.slug === url.searchParams.get("slug")) });
+    const b = await req.json(), x = { id: `${col}${list.length + 1}`, ...b }; list.push(x); return json(x, 202);
+  }
   if (url.host === "api.webflow.com" && deskItems.size) {
     const id = url.pathname.split("/")[5];
     if (id === "publish") { const { itemIds } = await req.json(); for (const i of itemIds) deskItems.get(i).lastPublished = "now"; return json({ publishedItemIds: publishWorks ? itemIds : [] }, 202); }
@@ -102,7 +111,7 @@ export class Browser extends WorkerEntrypoint { quickAction(kind, o) { return fe
 export class Painter extends WorkerEntrypoint { async run(model, o) { const f = await new Response(o.multipart.body, { headers: { "content-type": o.multipart.contentType } }).formData(); const r = await fetch("https://painter.test/", { method: "POST", body: JSON.stringify({ model, prompt: f.get("prompt"), w: f.get("width"), h: f.get("height") }) }); if (!r.ok) throw new Error(await r.text()); return r.json(); } }
 export default { fetch: () => new Response("x") };`;
 const mf = new Miniflare({ workers: [{ name: "wocult-claude", d1Databases: { DESK_DB: "desk" }, r2Buckets: ["DESK_ART"], serviceBindings: { DESK_MAIL: { name: "mail", entrypoint: "DeskMail" }, BROWSER: { name: "mail", entrypoint: "Browser" }, AI: { name: "mail", entrypoint: "Painter" } }, modules: [{ type: "ESModule", path: "index.js", contents: readFileSync("dist/index.js", "utf8") }], compatibilityDate: "2026-04-26", kvNamespaces: ["OAUTH_KV"], ratelimits: { LOGIN_LIMITER: { namespace_id: "7301", simple: { limit: 5, period: 60 } } }, outboundService: outbound,
-  bindings: { FIREBASE_PROJECT_ID: "wocult-tasks", FIREBASE_CLIENT_EMAIL: "a@b.c", FIREBASE_PRIVATE_KEY: privateKey.replace(/\n/g, "\\n"), WEBFLOW_TOKEN: "w", ACCESS_PASSWORD: PASSWORD, WEBFLOW_NEWS_COLLECTION_ID: "news", WEBFLOW_POSTS_COLLECTION_ID: "posts", NEWS_TRACKER_API: "https://script.google.com/x", DESK_LINK_KEY: "k".repeat(40), DESK_CODE: CODE, DESK_FIRE_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire", DESK_FIRE_TOKEN: "tok", DESK_READ_REPLIES: "on", BUFFER_API_KEY: "buf", BUFFER_FIRST_COMMENT: "on" } },
+  bindings: { FIREBASE_PROJECT_ID: "wocult-tasks", FIREBASE_CLIENT_EMAIL: "a@b.c", FIREBASE_PRIVATE_KEY: privateKey.replace(/\n/g, "\\n"), WEBFLOW_TOKEN: "w", ACCESS_PASSWORD: PASSWORD, WEBFLOW_NEWS_COLLECTION_ID: "news", WEBFLOW_POSTS_COLLECTION_ID: "posts", WEBFLOW_CARDS_COLLECTION_ID: "cards", WEBFLOW_CARD_SLIDES_COLLECTION_ID: "cardslides", NEWS_TRACKER_API: "https://script.google.com/x", DESK_LINK_KEY: "k".repeat(40), DESK_CODE: CODE, DESK_FIRE_URL: "https://api.anthropic.com/v1/claude_code/routines/trig_1/fire", DESK_FIRE_TOKEN: "tok", DESK_READ_REPLIES: "on", BUFFER_API_KEY: "buf", BUFFER_FIRST_COMMENT: "on" } },
   { name: "mail", compatibilityDate: "2026-04-26", modules: [{ type: "ESModule", path: "m.js", contents: mailStub }], outboundService: outbound }] });
 const BASE = "https://wocult-claude.anmadaan.workers.dev";
 const hit = (path, init = {}) => mf.dispatchFetch(BASE + path, { redirect: "manual", ...init });
@@ -195,10 +204,10 @@ await test("desk: legal stories need Ajay's clearance; five wrong codes lock a s
   const r = await call("desk_send_pitches", { pitches: [pitch({ section: "Legally Yours", kind: "editorial", title: "What your office laptop can see", source_url: "https://example.org/3" }), pitch({ title: "Lock test idea here", source_url: "https://example.org/4" })] });
   const [x, y] = ["What", "Lock"].map((t) => r.ids.find((i) => i.title.startsWith(t)).id); wfDraft(ITEM2, "What your office laptop can see"); sent.length = 0;
   assert.equal((await call("desk_send_draft", { id: x, collection: "news", webflow_item_id: ITEM2, sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), witty_headline: WIT, pictures: PICS.map((p) => ({ ...p, kind: "object" })) })).version, 1);
-  const l = links(sent[0].html, "/desk/draft/")[0]; assert.match(await (await post(l, { code: CODE })).text(), /Ajay has cleared/); assert.ok(!deskItems.get(ITEM2).lastPublished);
-  assert.match(await (await post(l, { code: CODE, ajay: "yes" })).text(), /It is live/);
+  const l = links(sent[0].html, "/desk/draft/")[0]; assert.match(await (await post(l, { code: CODE, cards: "no" })).text(), /Ajay has cleared/); assert.ok(!deskItems.get(ITEM2).lastPublished);
+  assert.match(await (await post(l, { code: CODE, ajay: "yes", cards: "no" })).text(), /It is live/);
   wfDraft("c".repeat(24), "Lock test idea here"); await call("desk_send_draft", { id: y, collection: "news", webflow_item_id: "c".repeat(24), sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), witty_headline: WIT, pictures: PICS });
-  const k = links(sent.at(-1).html, "/desk/draft/")[0]; for (let i = 0; i < 5; i++) await post(k, { code: "000000" }); assert.match(await (await post(k, { code: CODE })).text(), /locked/);
+  const k = links(sent.at(-1).html, "/desk/draft/")[0]; for (let i = 0; i < 5; i++) await post(k, { code: "000000", cards: "no" }); assert.match(await (await post(k, { code: CODE, cards: "no" })).text(), /locked/);
 });
 await test("desk: three pictures are offered; choosing one changes the draft and still publishes", async () => {
   await anHourLater(); const r = await call("desk_send_pitches", { pitches: [pitch({ title: "Picture choice test idea", source_url: "https://example.org/7" })] }), id = r.ids[0].id, I = "e".repeat(24); wfDraft(I, "Picture choice test idea");
@@ -207,7 +216,7 @@ await test("desk: three pictures are offered; choosing one changes the draft and
   sent.length = 0; assert.equal((await go(PICS)).version, 1); const pics = links(sent[0].html, "/desk/picture/"); assert.equal(pics.length, 3);
   await hit(pics[2]); assert.ok(!deskItems.get(I).fieldData["image-attribution"]); assert.equal((await post(pics[1].replace("/1/ash/", "/2/ash/"))).status, 404);
   assert.match(await (await post(pics[2])).text(), /Picture 3 is now/); assert.equal(deskItems.get(I).fieldData["news-image"].url, PICS[2].url); assert.equal(deskItems.get(I).fieldData["image-attribution"], PICS[2].credit); assert.equal(deskItems.get(I).isDraft, true);
-  const l = links(sent[0].html, "/desk/draft/")[0]; assert.match(await (await hit(l)).text(), /img\.test\/3\.jpg/); assert.match(await (await post(l, { code: CODE })).text(), /It is live/); assert.match(await (await post(pics[0])).text(), /already live/);
+  const l = links(sent[0].html, "/desk/draft/")[0]; assert.match(await (await hit(l)).text(), /img\.test\/3\.jpg/); assert.match(await (await post(l, { code: CODE, cards: "no" })).text(), /It is live/); assert.match(await (await post(pics[0])).text(), /already live/);
 });
 await test("desk: the editor picks a headline and a place; the story that was there moves out", async () => {
   const db = await mf.getD1Database("DESK_DB", "wocult-claude"), CULTURE = "38d370f21c30a067ea3e297fa06dfd81", OLD = "1".repeat(24), HOT = "2".repeat(24);
@@ -223,13 +232,13 @@ await test("desk: the editor picks a headline and a place; the story that was th
   };
   // Before the page design is live, only the safe spots are offered.
   const A = "3".repeat(24), a = await make(1, A); assert.match(sent[0].html, /A second headline to choose from/); assert.match(sent[0].html, /Three headlines, and a witty one.*The headline party is just getting started <b>\(witty\)/s); assert.match(sent[0].html, /Where it will appear/);
-  let h = await (await hit(a)).text(); assert.ok(!h.includes("What&#39;s Hot") && !h.includes("What's Hot")); await post(a, { code: CODE, spot: "lead", front: "hot" });
+  let h = await (await hit(a)).text(); assert.ok(!h.includes("What&#39;s Hot") && !h.includes("What's Hot")); await post(a, { code: CODE, spot: "lead", front: "hot", cards: "no" });
   let f = deskItems.get(A).fieldData; assert.equal(f.trending, true); assert.equal(f["affairs-page-section"], CULTURE); assert.equal(f["section-lead"], false); assert.ok(!f.hot); assert.equal(f.name, "Placement test number 1");
   await db.prepare("INSERT INTO meta (key, value) VALUES ('leads_ready', '1')").run(); await db.prepare("DELETE FROM meta WHERE key = 'mail_checked'").run(); await tick();
   const B = "4".repeat(24), b = await make(2, B); h = await (await hit(b)).text(); assert.match(h, /There now: The old big story/); assert.match(h, /There now: The old hot story/);
   assert.match(await (await post(b, { code: "000000", headline: "2", spot: "lead" })).text(), /value="lead" checked/);
   await post(links(sent[0].html, "/desk/picture/")[1]); assert.ok(!deskItems.get(B).fieldData.body.includes("Old Name")); assert.ok(deskItems.get(B).fieldData.body.includes(PICS[1].credit) && deskItems.get(B).fieldData.body.includes(PICS[1].source_url)); assert.match(deskItems.get(B).fieldData.body, /^<p>Body\.<\/p>/);
-  const done = await (await post(b, { code: CODE, headline: "3", spot: "lead", front: "hot" })).text(); assert.match(done, /It is live/); assert.match(done, /The headline party is just/);
+  const done = await (await post(b, { code: CODE, headline: "3", spot: "lead", front: "hot", cards: "no" })).text(); assert.match(done, /It is live/); assert.match(done, /The headline party is just/);
   f = deskItems.get(B).fieldData; assert.equal(f.name, WIT); assert.equal(f.slug, "place-2"); assert.equal(f["section-lead"], true); assert.equal(f.hot, true); assert.equal(f.trending, true);
   assert.equal(deskItems.get(OLD).fieldData["section-lead"], false); assert.equal(deskItems.get(HOT).fieldData.hot, false); assert.equal(deskItems.get(HOT).fieldData["section-lead"], true); assert.equal(deskItems.get(OLD).fieldData["publish-date"], "2026-01-01");
   assert.match(sent.at(-1).html, /Where it is/);
@@ -433,8 +442,72 @@ await test("desk: from the draft email to socials, everything carries on in one 
   await anHourLater(); const n = sent.length, r = await call("desk_send_pitches", { pitches: [pitch({ title: "One tab story for testing", source_url: "https://example.org/onetab" })] }); assert.ok(r.ids, JSON.stringify(r)); const id = r.ids[0].id, item = "ab".repeat(12), top = { "Sec-Fetch-Dest": "document" };
   await post(links(sent[n].html, `/pick/${id}/draft`)[0]); const q = await call("desk_queue"), m = sent.length; wfDraft(item, "One tab story for testing"); assert.equal((await call("desk_send_draft", { id, claim: q.next.claim, collection: "news", webflow_item_id: item, sources: [{ name: "FR", url: "https://e.org" }], headlines: HEADS(), witty_headline: WIT, pictures: PICS })).version, 1);
   const l = links(sent[m].html, "/desk/draft/")[0], opened = await (await hit(l, { headers: top })).text(); assert.match(opened, /Draft 1 is ready/); assert.match(opened, /<ol id="path">/);
-  const live = await (await hit(l, { method: "POST", headers: top, body: new URLSearchParams({ code: CODE }) })).text(); assert.match(live, /Your story is live.*Where it is.*>LinkedIn<.*>Instagram</s); assert.match(live, /<ol id="path">/); assert.match(await (await hit(l, { headers: top })).text(), /Where do you want to share it/);
+  const live = await (await hit(l, { method: "POST", headers: top, body: new URLSearchParams({ code: CODE, cards: "no" }) })).text(); assert.match(live, /Your story is live.*Where it is.*>LinkedIn<.*>Instagram</s); assert.match(live, /<ol id="path">/); assert.match(await (await hit(l, { headers: top })).text(), /Where do you want to share it/);
   const db = await mf.getD1Database("DESK_DB", "wocult-claude"); await db.prepare("DELETE FROM social WHERE story_id = ?").bind(id).run();
+});
+await test("desk: News on cards is asked just before publishing, and a Yes becomes cards once the LinkedIn carousel is out", async () => {
+  await anHourLater(); const n = sent.length, r = await call("desk_send_pitches", { pitches: [pitch({ title: "Cards story for testing", source_url: "https://example.org/cards" })] }); assert.ok(r.ids, JSON.stringify(r)); const id = r.ids[0].id, item = "cd".repeat(12), top = { "Sec-Fetch-Dest": "document" }, db = await mf.getD1Database("DESK_DB", "wocult-claude");
+  await post(links(sent[n].html, `/pick/${id}/draft`)[0]); const q = await call("desk_queue"), m = sent.length; wfDraft(item, "Cards story for testing"); deskItems.get(item).fieldData.slug = "cards-story";
+  assert.equal((await call("desk_send_draft", { id, claim: q.next.claim, collection: "news", webflow_item_id: item, sources: [{ name: "FR", url: "https://e.org" }], headlines: HEADS(), witty_headline: WIT, pictures: PICS })).version, 1);
+  const l = links(sent[m].html, "/desk/draft/")[0], page0 = await (await hit(l)).text();
+  // The question sits just above the code box. Nothing is ticked, and an answer is needed.
+  assert.match(page0, /<legend>Put this story on News on cards\?<\/legend>.*name="cards" value="yes" required>.*name="cards" value="no" required>.*<\/fieldset><label for="c">6-digit code/s); assert.ok(!/name="cards" value="(yes|no)" checked/.test(page0));
+  // No answer, nothing published, and the code is not even checked, so no try is used up.
+  let p = await post(l, { code: CODE }); assert.equal(p.status, 400); let t = await p.text(); assert.match(t, /Say Yes or No to News on cards.*Nothing was published\./s); assert.ok(!t.includes(CODE)); assert.ok(!deskItems.get(item).lastPublished);
+  assert.match(await (await post(l, { code: "000000" })).text(), /Say Yes or No to News on cards/); assert.equal((await db.prepare("SELECT wrong_codes FROM stories WHERE id = ?").bind(id).first()).wrong_codes, 0);
+  assert.match(await (await post(l, { code: CODE, when: "later", day: "2027-03-01", time: "09:00" })).text(), /Say Yes or No to News on cards.*Nothing was scheduled\./s);
+  // A Yes is kept by the story's address, and the place is listed.
+  t = await (await post(l, { code: CODE, cards: "yes" })).text(); assert.match(t, /It is live.*News on cards, once its LinkedIn carousel is posted/s);
+  const kept = async () => JSON.parse((await db.prepare("SELECT value FROM meta WHERE key = 'cards:/news/cards-story'").first())?.value || "null");
+  assert.deepEqual([(await kept()).answer, (await kept()).state, (await kept()).who], ["yes", "waiting", "ash"]);
+  assert.match(await (await hit(l, { headers: top })).text(), /<b>News on cards:<\/b> yes\. The cards are made from its LinkedIn carousel once that is posted\..*Change to No/s);
+  // Nothing happens until LinkedIn has its post.
+  await tick(); assert.equal(cardsCms.cards.length, 0); assert.equal((await kept()).state, "waiting");
+  const slides = [{ title: "What changes", paragraphs: ["The rule starts in March.", "It covers new staff. Full story in the first comment."] }, { title: "The fee", rows: [{ label: "Late fee", value: "Rs 5,000" }], highlight: "Full story in the first comment." }, { title: "Read more", paragraphs: ["Full story in the first comment."] }];
+  const posts = [{ angle: "One picture", format: "photo", headline: "h", text: "t", given: { title: "x" } }, { angle: "The carousel", format: "carousel", slides: 3, headline: "h", text: "t", given: { kicker: "The new rule", title: "What the rule <b> means", picture: "photo", look: "panel", accent: "gold", photo_url: "https://img.test/1.jpg", photo_credit: "Photo: A B, Unsplash", source: "Source: Federal Register", slides } }];
+  await db.prepare("INSERT INTO social (story_id, status, version, posts, updated_at) VALUES (?, 'posted', 1, ?, ?)").bind(id, JSON.stringify(posts), new Date().toISOString()).run();
+  await db.prepare("INSERT INTO meta (key, value) VALUES (?, ?)").bind(`social_post:${id}`, JSON.stringify({ n: 0, who: "ash" })).run();
+  const d0 = drawn.length, mails = sent.length; await tick();
+  // The posted angle was one picture, so the set's carousel is used. The lines about the first comment come out, and an empty card goes.
+  const deck = cardsCms.cards.at(-1), made = cardsCms.cardslides.slice(-2); assert.equal(cardsCms.cards.length, 1, JSON.stringify(await kept()));
+  assert.ok(drawn.slice(d0).length >= 3 && drawn.slice(d0).every((x) => !/first comment/i.test(x.html)));
+  assert.deepEqual(made.map((x) => [x.fieldData.slug, x.fieldData.position, x.fieldData["count-label"], x.fieldData["top-label"], x.fieldData["card-alt"]]), [[`s${id}-2`, 2, "2 of 3", "News", "What changes. The rule starts in March. It covers new staff."], [`s${id}-3`, 3, "3 of 3", "News", "The fee. Late fee: Rs 5,000."]]);
+  assert.ok(made.every((x) => x.fieldData.card.url.startsWith(`${BASE}/desk/art/`) && x.fieldData.card.alt === x.fieldData["card-alt"] && x.isDraft === false && x.live));
+  const f = deck.fieldData; assert.deepEqual([f.name, f.slug, f["story-link"], f["section-label"], f["card-count"], f["desk-story-id"], f["on-news-on-cards"], f["cover-alt"], f.slides], ["What the rule <b> means", "cards-story", "https://www.wocult.com/news/cards-story", "News", 3, id, true, "The new rule. What the rule <b> means", made.map((x) => x.id)]);
+  assert.ok(deck.live && /^\d{1,2} [A-Z][a-z]{2}$/.test(f["date-label"]) && f.cover.url.startsWith(`${BASE}/desk/art/`));
+  assert.equal((await kept()).state, "done"); const told = sent.slice(mails).filter((x) => /^News on cards: /.test(x.subject)); assert.deepEqual(told.map((x) => x.to).sort(), ["ash@wocult.com", "divya@wocult.com"]); assert.match(told[0].html, /It is now on News on cards, as 3 cards.*news-on-cards/s);
+  assert.match(await (await hit(l, { headers: top })).text(), /<b>News on cards:<\/b> yes, it is up\./);
+  // Once the cards are up, the answer no longer changes from here.
+  const back = (await (await hit(l, { headers: top })).text()).match(/\/desk\/cards\/[^"]+/); assert.equal(back, null);
+  await tick(); assert.equal(cardsCms.cards.length, 1, "made once");
+  await db.prepare("DELETE FROM social WHERE story_id = ?").bind(id).run();
+});
+await test("desk: a story that went live without the question is asked in the story window and the ideas email", async () => {
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"), at = new Date().toISOString(), top = { "Sec-Fetch-Dest": "document" };
+  // One published by an emailed code, so it was never asked.
+  await anHourLater(); const n = sent.length, r = await call("desk_send_pitches", { pitches: [pitch({ title: "Reply published story", source_url: "https://example.org/replied" })] }); const id = r.ids[0].id, item = "ce".repeat(12);
+  await post(links(sent[n].html, `/pick/${id}/draft`)[0]); const q = await call("desk_queue"), m = sent.length; wfDraft(item, "Reply published story"); deskItems.get(item).fieldData.slug = "reply-story";
+  await call("desk_send_draft", { id, claim: q.next.claim, collection: "news", webflow_item_id: item, sources: [{ name: "FR", url: "https://e.org" }], headlines: HEADS(), witty_headline: WIT, pictures: PICS }); const l = links(sent[m].html, "/desk/draft/")[0];
+  reply(id, 1, CODE); await tick(); assert.equal(await statusOf(id), "published");
+  // Stories from before the question were decided by hand, so their windows do not ask.
+  const was = (await db.prepare("SELECT published_at FROM stories WHERE id = ?").bind(id).first()).published_at; await db.prepare("UPDATE stories SET published_at = '2026-12-01T00:00:00.000Z' WHERE id = ?").bind(id).run();
+  assert.ok(!(await (await hit(l, { headers: top })).text()).includes("News on cards:")); await db.prepare("UPDATE stories SET published_at = ? WHERE id = ?").bind(was, id).run();
+  let w = await (await hit(l, { headers: top })).text(); assert.match(w, /<b>News on cards:<\/b> not answered yet\. Should this story go on it\?/); const no = w.match(/\/desk\/cards\/news\/reply-story\/no\/[^"]+/)[0];
+  assert.equal((await hit(no.replace(/.$/, "x"), { method: "POST" })).status, 404); assert.match(await (await post(no)).text(), /It stays off News on cards/);
+  w = await (await hit(l, { headers: top })).text(); assert.match(w, /<b>News on cards:<\/b> no\./); const yes = w.match(/\/desk\/cards\/news\/reply-story\/yes\/[^"]+/)[0]; assert.match(await (await post(yes)).text(), /It goes on News on cards/);
+  // LinkedIn was dropped, so there is nothing to make the cards from. The editors are told once.
+  await db.prepare("INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT(key) DO NOTHING").bind(`skip:linkedin:${id}`).run(); const k = sent.length; await tick(); await tick();
+  assert.equal(sent.slice(k).filter((x) => /^News on cards: Reply published story/.test(x.subject)).length, 2, "one email to each editor"); assert.match((await (await hit(l, { headers: top })).text()), /yes, but LinkedIn was dropped for this story.*Try again/s);
+  // Published straight in Webflow: the ideas email asks, and a set made by hand is switched on.
+  for (const [path, title] of [["/posts/outside-made", "Made by hand outside"], ["/posts/outside-none", "Nothing made outside"]]) await db.prepare("INSERT INTO uh_stories (path, section, title, line, act, image, alt, extra, published, seen) VALUES (?, 'Work Culture', ?, '', '', '', '', '{}', ?, ?)").bind(path, title, at, at).run();
+  cardsCms.cardslides.push({ id: "hand1", isDraft: false, fieldData: { slug: "s0-2" } }); cardsCms.cards.push({ id: "hand2", isDraft: false, fieldData: { slug: "outside-made", "card-count": 4, slides: ["hand1"], "on-news-on-cards": false } });
+  await anHourLater(); const e = sent.length; await call("desk_send_pitches", { pitches: [pitch({ title: "First idea for the ask", source_url: "https://example.org/ask1" }), pitch({ title: "Second idea for the ask", source_url: "https://example.org/ask2" })] });
+  const mail = sent[e].html; assert.match(mail, /<h2>News on cards\?<\/h2>.*Nothing made outside/s); assert.match(mail, /<h2>News on cards\?<\/h2>.*Made by hand outside/s); assert.ok(!mail.includes("Reply published story"), "answered stories are not asked again");
+  assert.match(await (await post(links(mail, "/desk/cards/posts/outside-made/yes/")[0])).text(), /Saved: Yes.*outside the desk/s); assert.match(await (await post(links(mail, "/desk/cards/posts/outside-none/yes/")[0])).text(), /Saved: Yes/);
+  await tick(); await tick(); const kept = async (p) => JSON.parse((await db.prepare("SELECT value FROM meta WHERE key = ?").bind(`cards:${p}`).first()).value);
+  assert.equal((await kept("/posts/outside-made")).state, "done"); assert.ok(cardsCms.cards.find((x) => x.id === "hand2").fieldData["on-news-on-cards"] && cardsCms.cards.find((x) => x.id === "hand2").live && cardsCms.cardslides.find((x) => x.id === "hand1").live);
+  assert.equal((await kept("/posts/outside-none")).state, "none"); assert.equal(cardsCms.cards.length, 2, "nothing new is drawn for a story from outside");
+  const e2 = sent.length; await anHourLater(); await call("desk_send_pitches", { pitches: [pitch({ title: "Third idea for the ask", source_url: "https://example.org/ask3" }), pitch({ title: "Fourth idea for the ask", source_url: "https://example.org/ask4" })] }); assert.ok(!sent[e2].html.includes("News on cards?"), "nothing left to ask");
 });
 await test("desk: pass means not now, so a passed story can come back", async () => {
   await anHourLater(); const db = await mf.getD1Database("DESK_DB", "wocult-claude"), p = (o = {}) => pitch({ title: "Passed for now test story", source_url: "https://example.org/notnow", ...o }), n = sent.length, r = await call("desk_send_pitches", { pitches: [p()] }); assert.ok(r.ids, JSON.stringify(r)); const id = r.ids[0].id;
@@ -450,7 +523,7 @@ await test("desk: a story waits on hold for a company's statement and cannot be 
   const held = await view(l); assert.match(held, /On hold: waiting for Realme &lt;b&gt;/); assert.ok(!held.includes("Publish on wocult.com")); assert.match(await (await post(l, { code: CODE })).text(), /on hold until/); assert.equal(deskItems.get(item).isDraft, true);
   const w = await (await hit(links(sent[m].html, "/desk/story/")[0])).text(); assert.match(w, /On hold: waiting for Realme/);
   await post(l, { hold: "off" }); assert.match(await view(l), /Publish on wocult.com/); await post(l, { company: "Realme" }); const m2 = sent.length; assert.match(await (await post(l, { statement: "We value our partners." })).text(), /We have your changes/);
-  const q = await give(); assert.match(q.next.history.at(-1).text, /Realme has replied.*We value our partners\./s); const l2 = links(sent[m2].html, "/desk/draft/")[0]; await post(l2, { company: "Realme" }); await post(l2, { hold: "noreply" }); const m3 = sent.length; assert.match((await give()).next.history.at(-1).text, /had not received a reply/); assert.match(await (await post(links(sent[m3].html, "/desk/draft/")[0], { code: CODE })).text(), /It is live/);
+  const q = await give(); assert.match(q.next.history.at(-1).text, /Realme has replied.*We value our partners\./s); const l2 = links(sent[m2].html, "/desk/draft/")[0]; await post(l2, { company: "Realme" }); await post(l2, { hold: "noreply" }); const m3 = sent.length; assert.match((await give()).next.history.at(-1).text, /had not received a reply/); assert.match(await (await post(links(sent[m3].html, "/desk/draft/")[0], { code: CODE, cards: "no" })).text(), /It is live/);
 });
 await test("desk: an editor's own headline comes back for a second review, and Publish and Send changes never mix", async () => {
   await anHourLater(); const n = sent.length, r = await call("desk_send_pitches", { pitches: [pitch({ title: "Own headline story for testing", source_url: "https://example.org/ownhead" })] }); assert.ok(r.ids, JSON.stringify(r)); const id = r.ids[0].id, item = "ef".repeat(12), MINE = "Banks were attacked, and it isn't over <b>";
@@ -467,7 +540,7 @@ await test("desk: an editor's own headline comes back for a second review, and P
   deskItems.get(item).fieldData.name = MINE; const two = await give([MINE, ...HEADS().slice(1)]); assert.equal(two.q.next.history.at(-1).text, `Shorten it\n\nUse this headline, word for word: ${MINE}`);
   // One of our own three can go back with a change too. The reviewed draft then goes live with the editor's headline.
   await post(two.l, { do: "change", headline: "2" }); const three = await give([MINE, ...HEADS().slice(1)]); assert.match(three.q.next.history.at(-1).text, /^Use this headline, word for word: A third headline/);
-  assert.match(await (await post(three.l, { do: "publish", code: CODE, headline: "0", comment: "", own: "" })).text(), /It is live/); assert.equal(deskItems.get(item).fieldData.name, MINE); assert.ok(live());
+  assert.match(await (await post(three.l, { do: "publish", code: CODE, headline: "0", comment: "", own: "", cards: "no" })).text(), /It is live/); assert.equal(deskItems.get(item).fieldData.name, MINE); assert.ok(live());
   if (process.env.SHOW) (await import("node:fs")).writeFileSync(process.env.SHOW, h);
   await (await mf.getD1Database("DESK_DB", "wocult-claude")).prepare("UPDATE stories SET published_at = '2020-01-01T00:00:00Z' WHERE id = ?").bind(id).run();
 });
@@ -901,8 +974,8 @@ await test("desk: a story and its posts can wait for a chosen time, with the cod
   await post(links(sent[n].html, `/pick/${id}/draft`)[0]); wfDraft(item, "Scheduled story for testing"); let html = await give(), l = links(html, "/desk/draft/")[0]; assert.match(html, /#schedule"[^>]*>Schedule<\/a>/); const win = links(html, "/desk/story/")[0];
   const ist = (ms) => new Date(Date.now() + ms + 330 * 60000).toISOString(), when = (ms) => ({ when: "later", day: ist(ms).slice(0, 10), time: ist(ms).slice(11, 16) }), text = async (p, f) => (await post(p, f)).text(), plan = (net = "story") => one("SELECT * FROM schedule WHERE story_id = ? AND net = ?", id, net), live = () => Boolean(deskItems.get(item).lastPublished), HOUR = 3600000;
   // Nothing is set without the right code, a real date and a time still to come.
-  assert.match(await (await hit(l)).text(), /When\?.*id="now" checked.*type="date".*type="time"/s); assert.match(await text(l, { do: "publish", when: "later", code: CODE }), /Pick a date and a time/); assert.match(await text(l, { do: "publish", ...when(-HOUR), code: CODE }), /already passed/); assert.match(await text(l, { do: "publish", when: "later", day: "2027-02-31", time: "09:00", code: CODE }), /does not exist/); assert.match(await text(l, { do: "publish", ...when(2 * HOUR), code: "111111" }), /not right. No time was set/); assert.equal(await plan(), null); assert.ok(!live());
-  let k = sent.length; const ok = await text(l, { do: "publish", ...when(2 * HOUR), code: CODE, headline: "1" }); assert.match(ok, /It is scheduled.*A second headline to choose from.*goes live on wocult\.com/s); assert.deepEqual(sent.slice(k).map((m) => m.to), ["divya@wocult.com"]); assert.match(sent[k].subject, /^Scheduled, Story/); assert.ok(!live()); assert.ok(!JSON.stringify(await plan()).includes(CODE), "the code is not kept");
+  assert.match(await (await hit(l)).text(), /When\?.*id="now" checked.*type="date".*type="time"/s); assert.match(await text(l, { do: "publish", cards: "no", when: "later", code: CODE }), /Pick a date and a time/); assert.match(await text(l, { do: "publish", cards: "no", ...when(-HOUR), code: CODE }), /already passed/); assert.match(await text(l, { do: "publish", cards: "no", when: "later", day: "2027-02-31", time: "09:00", code: CODE }), /does not exist/); assert.match(await text(l, { do: "publish", cards: "no", ...when(2 * HOUR), code: "111111" }), /not right. No time was set/); assert.equal(await plan(), null); assert.ok(!live());
+  let k = sent.length; const ok = await text(l, { do: "publish", cards: "no", ...when(2 * HOUR), code: CODE, headline: "1" }); assert.match(ok, /It is scheduled.*A second headline to choose from.*goes live on wocult\.com/s); assert.deepEqual(sent.slice(k).map((m) => m.to), ["divya@wocult.com"]); assert.match(sent[k].subject, /^Scheduled, Story/); assert.ok(!live()); assert.ok(!JSON.stringify(await plan()).includes(CODE), "the code is not kept");
   await tick(); assert.ok(!live(), "nothing before its time"); assert.match(await (await hit(l)).text(), /This goes live (today|tomorrow) at .*Cancel the schedule.*id="later" checked/s); assert.match(await (await hit(win)).text(), /Your story is scheduled/);
   // Its LinkedIn posts are made ahead, from the draft in Webflow.
   const s1 = (await (await hit(win)).text()).match(/data-go="([^"]*\/desk\/social\/[^"]+)"/)[1]; assert.ok(s1, "the window offers LinkedIn"); await text(s1); const q = (await call("desk_queue")).next; assert.equal(q.id, id); assert.match(q.wanted, /LinkedIn/); assert.match(q.not_live_yet, /not on the website yet/); assert.equal(q.live_url, "https://www.wocult.com/news/us-rule");
@@ -917,7 +990,7 @@ await test("desk: a story and its posts can wait for a chosen time, with the cod
   b = (await (await at(A, { do: "cancel", id, net: "story" })).json()).schedule; assert.ok(!b.waiting.some((x) => x.id === id), "its posts lose their time too"); assert.ok(b.ready.some((x) => x.id === id && x.net === "story")); assert.equal((await at(A, { do: "cancel", id, net: "story" })).status, 409);
   // Moving the time in the database without the key does nothing but stop it.
   const hs = (...a) => createHmac("sha256", "k".repeat(40)).update(a.join("|")).digest("base64url"), move = async (net, print, ms) => { const x = await plan(net), t = new Date(Date.now() + ms).toISOString(); await db.prepare("UPDATE schedule SET at = ?, sig = ? WHERE story_id = ? AND net = ?").bind(t, print === null ? x.sig : hs("plan", id, net, x.version, x.n, x.picks, x.who, t, JSON.stringify(print)), id, net).run(); };
-  const set = async () => assert.match(await text(l, { do: "publish", ...when(2 * HOUR), code: CODE, headline: "1" }), /It is scheduled/), hash = async () => [(await one("SELECT hash FROM stories WHERE id = ?", id)).hash], state = async (net) => { const x = await plan(net); return [x.state, x.said]; };
+  const set = async () => assert.match(await text(l, { do: "publish", cards: "no", ...when(2 * HOUR), code: CODE, headline: "1" }), /It is scheduled/), hash = async () => [(await one("SELECT hash FROM stories WHERE id = ?", id)).hash], state = async (net) => { const x = await plan(net); return [x.state, x.said]; };
   await set(); await move("story", null, -60000); k = sent.length; await tick(); assert.ok(!live()); assert.equal((await plan()).state, "stopped"); assert.equal(sent.slice(k).filter((m) => /^Not going out as planned/.test(m.subject)).length, 2);
   // More than three hours late, on hold, or changed: it stops and says why.
   await set(); await move("story", await hash(), -4 * HOUR); await tick(); assert.match((await state())[1], /within three hours/); await set(); await post(l, { company: "Kite Mills" }); await tick(); assert.match((await state())[1], /on hold/); await post(l, { hold: "off" });

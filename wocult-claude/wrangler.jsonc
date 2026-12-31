@@ -20,6 +20,8 @@
     "BUFFER_FIRST_COMMENT": "on",
     "WEBFLOW_NEWS_COLLECTION_ID": "6a4d6ad32871d46ed1edc6a4",
     "WEBFLOW_POSTS_COLLECTION_ID": "695be252bae2cf37c3a4b17b",
+    "WEBFLOW_CARDS_COLLECTION_ID": "6b34f5295d7c58cafac8fb69",
+    "WEBFLOW_CARD_SLIDES_COLLECTION_ID": "6b34f528d3c2949667f99d2f",
     "NEWS_TRACKER_API": "https://script.google.com/macros/s/AKfycbx0jptMFVvxkqzxzPLjh0buzWyeILTS_D8gcKWciLVmUhd2AdQ9CIWvfyGYbXcZH-Dx/exec?key=wocult-news-tracker-2026"
   }
   // Secrets, added in the Cloudflare dashboard and never in this file:

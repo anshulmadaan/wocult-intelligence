@@ -25,6 +25,7 @@ import { UPPER_SCHEMA, readSignups, syncStories } from "./upper.js";
 import { drawSamples, redraw } from "./guide.js";
 import { readNumbers } from "./numbers.js";
 import { bufferReady, sendPost, postState } from "./buffer.js";
+import { cardsPath, makeCards } from "./cards.js";
 
 export const PEOPLE = { ash: { name: "Anshul", email: "ash@wocult.com" }, divya: { name: "Divya", email: "divya@wocult.com" } };
 export const SECTIONS = ["News brief", "Affairs (Long View)", "Signals", "Worklife Playbook", "Work Culture", "Unwind", "Legally Yours"];
@@ -62,7 +63,7 @@ const wanted = (net) => ` AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'skip:$
 const SOCIAL_WAITING = `(status IN ('requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?) AND tries < 4)`;
 
 export function desk(env) {
-  const db = env.DESK_DB; let plans;
+  const db = env.DESK_DB; let plans, cards;
   need(db, "The desk database is not connected.");
   const q = (sql, ...args) => db.prepare(sql).bind(...args);
   const story = (id) => q("SELECT * FROM stories WHERE id = ?", id).first();
@@ -485,13 +486,16 @@ export function desk(env) {
       const done = await wf(`${col}/items/publish`, { method: "POST", body: JSON.stringify({ itemIds: [s.item_id] }) });
       need((done.publishedItemIds || []).includes(s.item_id), "Webflow did not confirm that the story is live.");
       const url = `https://www.wocult.com/${s.collection === "news" ? "news" : "posts"}/${item.fieldData.slug}`;
+      // The News on cards answer, given just before publishing (Anshul, 31 December 2026). It is kept by the story's address.
+      const said = ["yes", "no"].includes(picks.cards) ? picks.cards : null, onCards = said && cardsPath(url), names = said === "yes" ? [...put.names, "News on cards, once its LinkedIn carousel is posted"] : put.names;
       // The email is recorded as due in the same step, so it still goes out if this request is cut off.
-      await db.batch([q("UPDATE stories SET status = 'published', title = ?, live_url = ?, published_at = ?, updated_at = ? WHERE id = ?", title, url, at, at, id), q("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", `placed:${id}`, JSON.stringify(put.names)), ...(put.takes.length ? [q("INSERT INTO meta (key, value) VALUES ('spots_due', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify({ item: s.item_id, takes: put.takes }))] : []), q("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", `live_due:${id}`, who)]);
+      await db.batch([q("UPDATE stories SET status = 'published', title = ?, live_url = ?, published_at = ?, updated_at = ? WHERE id = ?", title, url, at, at, id), q("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", `placed:${id}`, JSON.stringify(names)), ...(onCards ? [q("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", `cards:${onCards}`, JSON.stringify({ answer: said, who, at, state: said === "yes" ? "waiting" : "off" }))] : []), ...(put.takes.length ? [q("INSERT INTO meta (key, value) VALUES ('spots_due', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify({ item: s.item_id, takes: put.takes }))] : []), q("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", `live_due:${id}`, who)]);
       await log(id, who, "published", url);
-      await log(id, who, "placed", `${title}. ${put.names.join(". ")}`);
+      await log(id, who, "placed", `${title}. ${names.join(". ")}`);
+      if (said) await log(id, who, "cards_answer", said === "yes" ? "Yes to News on cards" : "No to News on cards");
       await sendDue(id).catch(() => {});
       await clearSpots().catch(() => {});
-      return { ok: true, url, names: put.names };
+      return { ok: true, url, names };
     } catch (e) {
       // It may or may not be live, so it is not offered for approval again until someone has looked.
       await back("publish_failed");
@@ -680,11 +684,14 @@ export function desk(env) {
     for (const [net, { table }] of Object.entries(NETWORKS)) slow ||= await q(`SELECT 1 FROM ${table} WHERE ${SOCIAL_WAITING}${wanted(net)} AND updated_at < ? AND updated_at > ? LIMIT 1`, ago(45), ago(2), ago(180)).first();
     slow ||= await jobsLeft({ q }, ago(45), ago(2), ago(180));
     if (stale || slow) await wake(5).catch(() => {});
+    // News on cards: a story answered Yes gets its cards once its LinkedIn carousel is out. Last, because drawing takes a while.
+    await cards.run().catch((e) => setMeta("cards_error", `${now()} ${String(e.message).slice(0, 200)}`));
   }
 
   const api = { keepPicture: (url) => keepPicture(env, url, { meta, setMeta }), db, q, setMeta, story, drop, bringBack, hold, holdOf, endHold, social, socialNote, askSocial, askReel, goReel, saveReelVideo, reelPosted, reelBrief, reelVoice, changeSocial, postSocial, forInstagram, markPosted, sendLive, meta, pictures, savePictures, headlines, saveHeadlines, readSpots, checkPicture, usePicture, log, setup, sign, mail, wake, choose, changer, addNote, comment, publish, readReplies, tick, undrop, wf, collectionId, dated, asEmailed };
   plans = makePlans(api, { PEOPLE, NETWORKS, BASE, same: sameSecret, codeOk, windowLink });
-  return Object.assign(api, { plans });
+  cards = makeCards(api, env, { PEOPLE, BASE, button, storyDate });
+  return Object.assign(api, { plans, cards });
 }
 
 export const storyDate = (s) => new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "long", year: "numeric" }).format(new Date(s.published_at));
@@ -822,6 +829,18 @@ export function talkHtml(raw) {
   const at = (mail, page, label) => (mail ? `<br>${label}: <a href="mailto:${escapeHtml(mail)}">${escapeHtml(mail)}</a> <span class="m">(<a href="${escapeHtml(page)}">where we found it</a>)</span>` : "");
   return `<div style="background:#FFFFFF;border-left:4px solid #FFC500;padding:12px 16px;margin:0 0 14px"><p style="margin:0 0 8px"><b>Who we could talk to</b></p>${list.map((x) => `<p style="margin:0 0 12px"><b>${escapeHtml(x.name)}</b>, ${escapeHtml(x.role)}, ${escapeHtml(x.organisation)}<br><b>${escapeHtml(x.format[0].toUpperCase() + x.format.slice(1))}.</b> ${escapeHtml(x.why)}<br><i>We would ask: ${escapeHtml(x.question)}</i>${at(x.email, x.email_page, "Email")}${at(x.comms_email, x.comms_page, "Corporate communications")}${x.email || x.comms_email ? "" : '<br><span class="m">No published email address found yet.</span>'}</p>`).join("")}</div>`;
 }
+// Stories that went live without the News on cards question, such as ones published straight in Webflow (Anshul, 31 December 2026).
+async function cardsAsk(d, who) {
+  const since = (await d.q("SELECT value FROM meta WHERE key = 'cards_since'").first())?.value; if (!since) return "";
+  const { results } = await d.q("SELECT path, section, title FROM uh_stories u WHERE published >= ? AND (path LIKE '/news/%' OR path LIKE '/posts/%') AND NOT EXISTS (SELECT 1 FROM meta WHERE key = 'cards:' || u.path) ORDER BY published DESC LIMIT 8", since).all();
+  if (!results.length) return "";
+  let html = `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><h2>News on cards?</h2><p>These went live without the question. Should each one go on News on cards? It uses the story's LinkedIn carousel.</p>`;
+  for (const r of results) {
+    const [, kind, slug] = r.path.split("/"), link = async (a) => `${BASE}/desk/cards/${kind}/${slug}/${a}/${who}/${await d.sign("cards", kind, slug, a, who)}`;
+    html += `<p style="margin:14px 0 2px"><a href="https://www.wocult.com${escapeHtml(r.path)}">${escapeHtml(r.title)}</a><br><span class="m">${escapeHtml(r.section)}</span></p>${button(await link("yes"), "Yes")}${button(await link("no"), "No")}`;
+  }
+  return `${html}</div>`;
+}
 export async function pitchEmail(d, stories, who, none = "", late = null, noOwn = "", keen = true) {
   let html = `<h1>${stories.length === 1 ? "One story idea" : `${stories.length} story ideas`}</h1><p>Hi ${escapeHtml(PEOPLE[who].name)}, one click is enough. The first answer from either of you counts.</p>`;
   // Original ideas have their own section, first (Anshul, 28 December 2026).
@@ -842,6 +861,7 @@ export async function pitchEmail(d, stories, who, none = "", late = null, noOwn 
   if (stories.length > 1) html += await sitesHtml(d, who);
   const { results: waiting } = stories.length > 1 ? await d.q("SELECT s.id, s.title, m.value FROM meta m JOIN stories s ON m.key = 'hold:' || s.id WHERE s.status != 'published' ORDER BY s.id").all() : { results: [] };
   if (waiting.length) { html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><h2>On hold</h2>`; for (const w of waiting) { const h = JSON.parse(w.value); html += `<p style="margin:0 0 10px"><a href="${BASE}${await windowLink(d, w.id, who)}">${escapeHtml(w.title)}</a><br><span class="m">Waiting for ${escapeHtml(h.company)} since ${holdTime(h.at)}</span></p>`; } html += "</div>"; }
+  if (stories.length > 1) html += await cardsAsk(d, who);
   return html + (stories.length === 1 ? `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${await topicsLink(d, who)}">Topics we follow</a></p>` : `<p class="m" style="border-top:1px solid #CFC7BA;padding-top:14px"><a href="${await topicsLink(d, who)}">Topics we follow</a> · <a href="${await kindsLink(d, who)}">Choose what to get early</a> · <a href="${BASE}/desk/sources/${who}/${await d.sign("sources", who)}">Original sources we watch</a> · <a href="${BASE}/desk/missed/${who}/${await d.sign("missed", who)}">Tell us about a story we missed</a></p>`);
 }
 
@@ -928,6 +948,7 @@ async function stateFor(d, s, who) {
   const link = async (kind, ...parts) => `/desk/${kind}/${parts.join("/")}/${await d.sign(kind, ...parts)}`, names = Object.fromEntries(Object.entries(PEOPLE).map(([k, p]) => [k, p.name]));
   const x = await storyState(d, s, who, { link, names, richText, holdTime, idea: `<p><b>${escapeHtml(s.title)}</b></p>${richText(s.angle)}${s.original ? originalHtml(s.original) : coverageHtml(s.coverage, s.updated_at)}${talkHtml(s.talk)}` }), by = await working(d, s), theirs = by && by !== who;
   if (theirs && x.html) x.html += `<p>${escapeHtml(names[by] || "Someone")} is already working on this story, so please wait for the result before you add anything.</p>`;
+  if (s.status === "published" && x.html && d.cards) x.html += await d.cards.line(s, who, link);
   return { ...x, mine: !theirs, name: s.title };
 }
 async function storyWindow(d, s, who, pick, start) {
@@ -991,6 +1012,15 @@ export async function deskSite(request, env) {
   // A page opened on its own, from an email or an older tab, becomes the story window, so every step follows in one tab.
   const alone = request.headers.get("Sec-Fetch-Dest") === "document", carryOn = async (id, who, pick) => storyWindow(d, await d.story(id), who, pick);
   const d = desk(env), form = request.method === "POST" ? await request.formData().catch(() => null) : null;
+  // A Yes or No for News on cards, from the story window or the ideas email. It can change until the cards are up.
+  if (parts[0] === "cards" && parts.length === 6) {
+    const [, kind, slug, said, who, sig] = parts;
+    if (!["news", "posts"].includes(kind) || !/^[a-z0-9][a-z0-9-]{0,199}$/.test(slug) || !["yes", "no"].includes(said) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign("cards", kind, slug, said, who)))) return gone();
+    if (!form) return page('<h1>Saving your answer</h1><form method="post" id="f"><noscript><button>Save</button></noscript></form>', 200, "document.getElementById('f').submit()");
+    await d.setup(); const r = await d.cards.answer(`/${kind}/${slug}`, said, who);
+    if (!r.ok) return page(r.state === "done" ? "<h1>It is already on News on cards</h1><p>To take it off, switch off On News on cards for this story in Webflow.</p>" : r.state === "making" ? "<h1>The cards are being made now</h1><p>Nothing was changed.</p>" : "<h1>Nothing was changed</h1><p>The answer changed at the same moment. Open the story again to see it.</p>");
+    return page(said === "no" ? "<h1>It stays off News on cards</h1>" : r.desk ? `<h1>It goes on News on cards</h1>${next("We make the cards from its LinkedIn carousel once that is posted. You both get an email when they are up.")}` : "<h1>Saved: Yes</h1><p>This story went live outside the desk, so there is no LinkedIn carousel here to make its cards from. Ask Claude in the Wocult chat to make them.</p>");
+  }
   // Not doing LinkedIn or Instagram for this story, or doing it after all. Only the story window has these buttons.
   if (parts[0] === "nopost" && parts.length === 6) {
     const [, id, net, way, who, sig] = parts;
@@ -1197,17 +1227,19 @@ export async function deskSite(request, env) {
     const whole = framed && saved?.name ? await draftInWindow(d, s, saved, who, list, now) : "";
     const plan = s.status === "with_editors" ? await d.plans.of(s.id) : null, chose = plan ? JSON.parse(plan.picks) : {}, setBy = plan && (PEOPLE[plan.who]?.name || "Someone");
     const picked = (name, fallback) => String(form?.get(name) ?? chose[name] ?? fallback);
-    const radio = (name, value, label, small, fallback) => `<label class="pick"><input type="radio" name="${name}" value="${value}"${picked(name, fallback) === String(value) ? " checked" : ""}><span>${escapeHtml(label)}${small ? `<small>${escapeHtml(small)}</small>` : ""}</span></label>`;
+    const radio = (name, value, label, small, fallback, req) => `<label class="pick"><input type="radio" name="${name}" value="${value}"${picked(name, fallback) === String(value) ? " checked" : ""}${req ? " required" : ""}><span>${escapeHtml(label)}${small ? `<small>${escapeHtml(small)}</small>` : ""}</span></label>`;
     const replaces = (key) => (spots[key] ? `There now: ${spots[key]}` : "Empty now");
     // What an editor typed stays in the box when the page comes back with a question. The code is never shown again.
     const secret = String(env.DESK_CODE || "").trim(), noCode = (x) => (secret ? String(x || "").split(secret).join("") : String(x || "")), kept = (name, most) => escapeHtml(noCode(form?.get(name)).slice(0, most));
     const small = (text) => `<p style="margin:6px 0 0;font-size:14px;color:#6B665F">${text}</p>`;
     const headlineBox = `${titles.length > 1 ? `<fieldset><legend>Headline</legend>${titles.map((t, n) => radio("headline", n, t, n === 0 ? "Our pick" : n === 3 ? "The witty one. It catches the eye, but Google may find it less easily" : "", 0)).join("")}</fieldset>` : ""}<label for="own">${titles.length > 1 ? "Or write your own headline" : "Write your own headline"}</label><input id="own" name="own" type="text" maxlength="${OWN[1]}" autocomplete="off" value="${kept("own", OWN[1])}">${small("Then press Send changes. It comes back in a new draft for a second review.")}`;
     const choices = `<fieldset><legend>Where in its section?</legend>${s.section === "News brief" ? `<p>${escapeHtml(usual(s.section).name)}.</p>` : `${radio("spot", "usual", usual(s.section, saved || {}, ready).name, "The usual spot", "usual")}${SPOTS[s.section] && offered(s.section, ready) ? radio("spot", "lead", SPOTS[s.section].name, replaces(s.section), "usual") : ""}`}</fieldset>${s.section === "News brief" || (!ready && !canPick(s.section)) ? "" : `<fieldset><legend>Also at the top of the front page?</legend>${radio("front", "none", "No", "", "none")}${ready ? radio("front", "hot", SPOTS.hot.name, replaces("hot"), "none") : ""}${canPick(s.section) ? radio("front", "pick", "Editor's Pick, the column beside it", "Newest first, ten stories", "none") : ""}</fieldset>`}`;
+    // Asked every time, just before publishing (Anshul, 31 December 2026). Nothing is ticked for them.
+    const cardsBox = `<fieldset><legend>Put this story on News on cards?</legend>${radio("cards", "yes", "Yes", "Its LinkedIn carousel becomes cards on the Affairs page and on News on cards", "", true)}${radio("cards", "no", "No", "", "", true)}</fieldset>`;
     const waiting = await d.holdOf(s.id), who0 = waiting && escapeHtml(PEOPLE[waiting.who]?.name || "Someone"), co = waiting && escapeHtml(waiting.company);
     const holdBox = waiting && `<h2 class="part">On hold: waiting for ${co}</h2><p>${who0} asked for a statement, ${holdTime(waiting.at)}. This story cannot be published while it is on hold.</p><form method="post"><label for="st">They have replied</label><p style="margin:0 0 8px">Paste their statement, with the name of the person if you have it. We add it to the story and send you a new draft.</p><textarea id="st" name="statement" maxlength="7000" required></textarea><button>Add their statement</button></form><form method="post"><p><b>No reply?</b> We add a line saying that Wocult asked and had no reply, and send you a new draft.</p><input type="hidden" name="hold" value="noreply"><button>Carry on without a reply</button></form><form method="post"><p><b>No longer needed?</b> The draft stays as it is, and you can publish it.</p><input type="hidden" name="hold" value="off"><button style="background:#fff;border:1px solid #6B665F">Take it off hold</button></form>`;
     const askBox = `<form method="post"><h2 class="part">Waiting for a company's statement?</h2><p>Use this once you have written to them. The story goes on hold and cannot be published until you hear back or take it off hold.</p><label for="co">Who have you asked?</label><input id="co" name="company" type="text" maxlength="80" required><button style="background:#fff;border:1px solid #6B665F">We have asked, put it on hold</button></form>`;
-    const show = (error = "", status = 200) => page(`${whole ? `${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}${planBox(plan, setBy, "This goes live")}${whole}<h2 class="part">Change it</h2>` : `<h1>${escapeHtml(s.title)}</h1><p>Draft ${v}</p>${planBox(plan, setBy, "This goes live")}`}${now && !whole ? `<img src="${escapeHtml(now.url)}" alt="${escapeHtml(now.alt)}"><p>This picture will be published. To change it, use the buttons in the draft email.</p>` : ""}${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}<form method="post" id="change"><label for="t">What should change?</label><textarea id="t" name="comment" maxlength="8000">${kept("comment", 8000)}</textarea>${headlineBox}<button name="do" value="change" formnovalidate style="background:#fff;border:1px solid #6B665F">Send changes</button>${small(`Nothing is published. The new draft comes to both of you by email.${plan ? " This cancels the schedule, because the draft changes." : ""}`)}${waiting ? `</form>${holdBox}` : `<h2 class="part" id="publish">Publish it, now or later</h2><p>This draft goes live as it is${titles.length > 1 ? ", with the headline you picked above" : ""}.</p>${choices}${whenBox({ nowWords: "Now", laterWords: "Later, at a time I choose", plan, form, note: "If the draft changes after this, the schedule is cancelled and you are both told." })}<label for="c">6-digit code</label><input id="c" name="code" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required>${s.legal ? `<label class="check"><input type="checkbox" name="ajay" value="yes" required> Ajay has cleared this story</label>` : ""}<button id="go" name="do" value="publish">${form?.get("when") === "later" || (!form && plan) ? "Schedule it" : "Publish on wocult.com"}</button></form>${askBox}`}`, status, waiting ? "" : PUBLISH_KEY + whenScript("go", "Publish on wocult.com", plan ? "Save the new time" : "Schedule it"));
+    const show = (error = "", status = 200) => page(`${whole ? `${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}${planBox(plan, setBy, "This goes live")}${whole}<h2 class="part">Change it</h2>` : `<h1>${escapeHtml(s.title)}</h1><p>Draft ${v}</p>${planBox(plan, setBy, "This goes live")}`}${now && !whole ? `<img src="${escapeHtml(now.url)}" alt="${escapeHtml(now.alt)}"><p>This picture will be published. To change it, use the buttons in the draft email.</p>` : ""}${error ? `<p role="alert"><b>${escapeHtml(error)}</b></p>` : ""}<form method="post" id="change"><label for="t">What should change?</label><textarea id="t" name="comment" maxlength="8000">${kept("comment", 8000)}</textarea>${headlineBox}<button name="do" value="change" formnovalidate style="background:#fff;border:1px solid #6B665F">Send changes</button>${small(`Nothing is published. The new draft comes to both of you by email.${plan ? " This cancels the schedule, because the draft changes." : ""}`)}${waiting ? `</form>${holdBox}` : `<h2 class="part" id="publish">Publish it, now or later</h2><p>This draft goes live as it is${titles.length > 1 ? ", with the headline you picked above" : ""}.</p>${choices}${whenBox({ nowWords: "Now", laterWords: "Later, at a time I choose", plan, form, note: "If the draft changes after this, the schedule is cancelled and you are both told." })}${cardsBox}<label for="c">6-digit code</label><input id="c" name="code" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{6}" maxlength="6" required>${s.legal ? `<label class="check"><input type="checkbox" name="ajay" value="yes" required> Ajay has cleared this story</label>` : ""}<button id="go" name="do" value="publish">${form?.get("when") === "later" || (!form && plan) ? "Schedule it" : "Publish on wocult.com"}</button></form>${askBox}`}`, status, waiting ? "" : PUBLISH_KEY + whenScript("go", "Publish on wocult.com", plan ? "Save the new time" : "Schedule it"));
     if (s.status === "published") return page(`<h1>Already live</h1><p><a href="${escapeHtml(s.live_url)}">${escapeHtml(s.title)}</a></p>`);
     if (s.status === "passed") return page(`<h1>This story was dropped</h1><p>${escapeHtml(s.title)}</p><p>To work on it again, bring it back from the Desk screen in Wocult Intelligence.</p>`);
     if (s.version !== v) return page("<h1>There is a newer draft</h1><p>Please use the newest email for this story.</p>");
@@ -1234,7 +1266,10 @@ export async function deskSite(request, env) {
       if (!text) return show(raw ? "To publish, put the code in its own box, under Publish it." : "There is nothing to send yet. Say what should change, or write your own headline. To publish this draft as it is, press Publish on wocult.com.", 400);
     } else if (!reply && (said || own)) return show(`Nothing was published, because you have written ${said ? "a change" : "your own headline"} above. Press Send changes to get it back in a new draft, or clear the box to publish this draft as it is.`, 400);
     if (text) return (await d.comment(s.id, v, who, text)) ? alone ? carryOn(s.id, who) : page(`<h1>We have your changes</h1><p>${escapeHtml(s.title)}</p>${next("We change the draft now. The new draft comes to you and the other editor by email, usually within 10 minutes. You can then ask for more changes or publish it. Please use the new email, because the old one will stop working.")}`) : page("<h1>This story has moved on</h1><p>Please use the newest email for it.</p>");
-    const picks = { headline: form.get("headline"), spot: form.get("spot"), front: form.get("front") };
+    // No answer, no publishing: checked before the code, so a missing answer never costs a try.
+    const onCards = String(form.get("cards") || "");
+    if (!waiting && !["yes", "no"].includes(onCards)) return show(`Say Yes or No to News on cards, just above the code box. ${form.get("when") === "later" ? "Nothing was scheduled." : "Nothing was published."}`, 400);
+    const picks = { headline: form.get("headline"), spot: form.get("spot"), front: form.get("front"), cards: onCards };
     if (form.get("when") === "later") {
       const x = await d.plans.make(s.id, "story", { version: v, picks, who, code: String(form.get("code") || ""), ajay: form.get("ajay") === "yes", day: form.get("day"), time: form.get("time") });
       return !x.ok ? show(x.reason, 400) : alone ? carryOn(s.id, who) : page(`<h1>It is scheduled</h1><p>${escapeHtml(x.title)}</p><p>It goes live on wocult.com <b>${sayWhen(x.at)}</b>. You both get an email when it is live.</p>${x.moved ? `<p>${escapeHtml(x.moved)}</p>` : ""}<p>You can make its LinkedIn and Instagram posts now, in the story window, and give each its own time.</p>`);
