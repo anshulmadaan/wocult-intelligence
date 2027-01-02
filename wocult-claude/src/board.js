@@ -1,7 +1,7 @@
 // The Desk screen in Wocult Intelligence (Anshul, 27 December 2026): where every desk story stands.
 // It shows stories, opens their windows, and can drop a draft or bring it back. Publishing still needs the 6-digit code on the draft page.
 import { firestore } from "./firestore.js";
-import { PEOPLE, BASE, SCANS, desk, outboxEmail, windowLink } from "./desk.js";
+import { PEOPLE, SECTIONS, BASE, SCANS, desk, outboxEmail, windowLink } from "./desk.js";
 import { todayData, askFollowUp, skip, complete } from "./today.js";
 import { growthAction, growthData } from "./growth.js";
 import { talkAction, talksData } from "./talks.js";
@@ -113,7 +113,7 @@ export async function board(request, env) {
       if (form?.get("action") === "followup") { const ok = await askFollowUp(desk(env), who, String(form.get("path") || "")); return say({ ...(!ok && { error: "A follow-up to this story has already been asked for." }), ...(await wide()) }, ok ? 200 : 409); }
       if (["complete", "reopen"].includes(form?.get("action"))) { const ok = await complete(desk(env), who, String(form.get("kind") || ""), String(form.get("id") || ""), form.get("action") === "reopen"); return say({ ...(!ok && { error: "This has moved on, so nothing was changed." }), ...(await wide()) }, ok ? 200 : 409); }
       if (["skip", "unskip"].includes(form?.get("action"))) { const ok = await skip(desk(env), who, String(form.get("kind") || ""), String(form.get("id") || ""), form.get("action") === "unskip"); return say({ ...(!ok && { error: "This has moved on, so nothing was changed." }), ...(await wide()) }, ok ? 200 : 409); }
-      if (form?.get("action") === "idea") { const d = desk(env); await d.setup(); const error = await giveIdea(d, who, form); return say({ ...(error && { error }), ...(await answer()) }, error ? 409 : 200); }
+      if (form?.get("action") === "idea") { const d = desk(env); await d.setup(); const error = await giveIdea(d, who, form, { PEOPLE, SECTIONS }); return say({ ...(error && { error }), ...(await answer()) }, error ? 409 : 200); }
       const [id, version] = ["id", "version"].map((k) => Number(form?.get(k))), act = { drop: "drop", back: "bringBack" }[form?.get("action")];
       if (!act || !Number.isInteger(id) || !Number.isInteger(version)) return say({ error: "That did not work." }, 400);
       if (!(await desk(env)[act](id, version, who))) return say({ error: "This story has moved on, so nothing was changed.", ...(await answer()) }, 409);

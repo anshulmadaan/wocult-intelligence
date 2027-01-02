@@ -21,6 +21,7 @@ import { GROWTH_SCHEMA, fillTitles, jobsLeft } from "./growth.js";
 import { TALK_SCHEMA } from "./talks.js";
 import { UNWIND_SCHEMA, topicOf as unwindTopic } from "./unwind.js";
 import { OWN_SCHEMA, ownIdea } from "./own.js";
+import { askFormat, fromLinkedIn, linkedInFirst, readFormat } from "./format.js";
 import { AGREED, PLAN_SCHEMA, makePlans, planBox, readWhen, sayWhen, whenBox, whenScript } from "./schedule.js";
 import { skip } from "./today.js";
 import { UPPER_SCHEMA, readSignups, syncStories } from "./upper.js";
@@ -190,11 +191,12 @@ export function desk(env) {
   // One request per story for each network. A second click changes nothing.
   // Starting work on a network again brings it back by itself.
   const undrop = (id, net) => q("DELETE FROM meta WHERE key = ?", `skip:${net === "linkedin" ? net : "instagram"}:${id}`).run();
-  async function askSocial(id, who, net = "linkedin") {
+  async function askSocial(id, who, net = "linkedin", brief = null, note = "") {
     await undrop(id, net);
     const r = await q(`INSERT INTO ${NETWORKS[net].table} (story_id, status, asked_by, updated_at) SELECT id, 'requested', ?, ? FROM stories WHERE id = ? AND (status = 'published' OR EXISTS (SELECT 1 FROM schedule c WHERE c.story_id = stories.id AND c.net = 'story' AND c.state = 'waiting')) ON CONFLICT(story_id) DO NOTHING`, who, now(), id).run();
     if (!r.meta.changes) return { changed: false, row: await social(id, net) };
-    await log(id, who, `${NETWORKS[net].log}_requested`);
+    await log(id, who, `${NETWORKS[net].log}_requested`, brief ? JSON.stringify(brief) : "");
+    if (note) await log(id, who, `${NETWORKS[net].log}_note`, note);
     return { changed: true, started: await wake().catch(() => "failed") };
   }
   // A reel starts with the editor's brief, kept in the story's history.
@@ -916,7 +918,7 @@ export const reelProblemEmail = async (d, s, text, who) => `<p class="m">#${s.id
 const ideaLine = (p) => (p.given?.idea ? `<p class="m"><b>The idea:</b> ${escapeHtml(p.given.idea)}</p>` : "") + (p.given?.forward_text ? `<p class="m"><b>Who would forward it:</b> ${escapeHtml(p.given.sent_by)}<br><b>What they would type:</b> “${escapeHtml(p.given.forward_text)}”</p>` : "");
 export async function socialEmail(d, s, version, posts, note, who, net = "linkedin") {
   const { name, one, post } = NETWORKS[net], insta = net === "instagram", chosen = posts.findIndex((p) => p.chosen), rest = posts.length > 2 ? "The others have" : "The other one has";
-  let html = `<p class="m">#${s.id} · ${escapeHtml(s.section)} · ${name}${version > 1 ? ` · Version ${version}` : ""}</p><h1>${escapeHtml(s.title)}</h1><p>${chosen >= 0 ? `Your changes to ${one.toLowerCase()} ${chosen + 1} are in. ${rest} not been touched, and you can still find them in the story window.` : insta ? "Choose one image or a carousel. <b>Open the one you like on your phone</b>, because music can be added only in the Instagram app." : "Three angles, each with its own artwork. Open the one you like to post it now or set a time for it."}</p>${s.planned ? `<p><b>The story goes live ${sayWhen(s.planned)}.</b> Set a time for the post after that.</p>` : ""}${button(BASE + await windowLink(d, s.id, who), chosen >= 0 ? "Open the story window" : "See them all in the story window")}${note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(note)}</div>` : ""}`;
+  let html = `<p class="m">#${s.id} · ${escapeHtml(s.section)} · ${name}${version > 1 ? ` · Version ${version}` : ""}</p><h1>${escapeHtml(s.title)}</h1><p>${chosen >= 0 ? `Your changes to ${one.toLowerCase()} ${chosen + 1} are in. ${rest} not been touched, and you can still find them in the story window.` : insta ? "Choose one image or a carousel. <b>Open the one you like on your phone</b>, because music can be added only in the Instagram app." : "Each angle has its own artwork. Open the one you like to post it now or set a time for it."}</p>${s.planned ? `<p><b>The story goes live ${sayWhen(s.planned)}.</b> Set a time for the post after that.</p>` : ""}${button(BASE + await windowLink(d, s.id, who), chosen >= 0 ? "Open the story window" : "See them all in the story window")}${note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(note)}</div>` : ""}`;
   for (const [n, p] of posts.entries()) if (chosen < 0 || n === chosen) html += `<div style="border-top:1px solid #CFC7BA;margin-top:22px;padding-top:20px"><h2>${one} ${n + 1}: ${escapeHtml(insta ? kind(p, net) : p.angle)}</h2><p class="m">${escapeHtml(insta ? p.angle : kind(p, net))}${p.recommended && !p.chosen ? " · <b>Our pick</b>" : ""}</p><img src="${artUrl(p.preview || p.file)}" alt="${escapeHtml(p.alt)}" width="600" style="width:100%;height:auto;display:block;margin:0 0 14px">${ideaLine(p)}<p><b>${escapeHtml(p.headline)}</b></p>${richText(p.text)}${insta ? "" : tagList(p)}${button(`${BASE}/desk/${post}/${s.id}/${version}/${n}/${who}/${await d.sign(post, s.id, version, n, who)}`, `Use ${one.toLowerCase()} ${n + 1}`, true)}</div>`;
   if (!insta) html += shareNote(posts[Math.max(0, chosen)]?.divya_share, "For Divya's own profile", "When a post is live, Divya gets these lines again with the link, to share it from her own profile.");
   return html;
@@ -954,6 +956,18 @@ async function stateFor(d, s, who) {
   if (s.status === "published" && x.html && d.cards) x.html += await d.cards.line(s, who, link);
   return { ...x, mine: !theirs, name: s.title };
 }
+async function formatQuestion(d, s, who, net) {
+  const path = cardsPath(s.live_url), yes = net === "linkedin" && path && JSON.parse((await d.meta(`cards:${path}`)) || "null")?.state === "waiting", ask = NETWORKS[net].ask;
+  return askFormat(`${BASE}/desk/${ask}/${s.id}/${who}/${await d.sign(ask, s.id, who)}`, NETWORKS[net].name, { brief: s.section === "News brief", cards: yes });
+}
+// The post half of the Instagram page. With LinkedIn posts there, they are used again and no picture is made.
+async function instagramTop(d, s, who) {
+  const li = await d.social(s.id); if (!li) return formatQuestion(d, s, who, "instagram");
+  const list = JSON.parse(li.posts || "[]"); if (!list.length || ["requested", "changes_requested"].includes(li.status)) return linkedInFirst;
+  const plan = await d.plans.of(s.id, "linkedin"), sent = li.status !== "with_editors" ? JSON.parse((await d.meta(`social_post:${s.id}`)) || "{}").n ?? 0 : plan?.n, pick = sent !== undefined && list[sent] ? [sent] : list.map((_, n) => n), out = [];
+  for (const n of pick) out.push({ n, angle: list[n].angle, url: `${BASE}/desk/post/${s.id}/${li.version}/${n}/${who}/${await d.sign("post", s.id, li.version, n, who)}` });
+  return fromLinkedIn(out);
+}
 async function storyWindow(d, s, who, pick, start) {
   await d.setup();
   const first = { ...await stateFor(d, s, who), pick, ...(start && { start }) }, url = await windowLink(d, s.id, who);
@@ -979,8 +993,8 @@ const NEXT = {
   delete: "Nothing. This story will not come back to you or the other editor. Pass is for not now; Delete is for never.",
   later: "This idea will be under Later in every ideas email you get, until you draft it, change it or pass it. The other editor can still pick it.",
   pass: "Nothing for now. We take a pass as not now, so similar news will still come to you, and this story may come back if it still matters or something changes.",
-  linkedin: "Three LinkedIn posts, each with its artwork, come to you and the other editor by email, usually within 10 minutes. Open the one you like and post it with the code. After that, the page asks if you want Instagram too.",
-  instagram: "The Instagram options, one image or a carousel, come to you and the other editor by email, usually within 10 minutes. Open the one you like on your phone. From there you save the pictures, add music in Instagram and share the post yourself."
+  linkedin: "The LinkedIn posts, each with its artwork, come to you and the other editor by email, usually within 10 minutes. Open the one you like and post it with the code. After that, the page asks if you want Instagram too.",
+  instagram: "The Instagram options come to you and the other editor by email, usually within 10 minutes. Open the one you like on your phone. From there you save the pictures, add music in Instagram and share the post yourself."
 };
 // Browsers let a page close its own tab only in some cases, so the button also says it is safe to close.
 const CLOSE = `{const r=document.getElementById("reel"),b=document.getElementById("brief");if(r)r.onclick=()=>{b.hidden=!b.hidden;r.setAttribute("aria-expanded",!b.hidden);if(!b.hidden)document.getElementById("story").focus()}}document.getElementById("close").onclick=()=>{window.close();setTimeout(()=>{document.getElementById("closed").textContent="All done. You can close this tab."},200)}`;
@@ -1106,7 +1120,7 @@ export async function deskSite(request, env) {
     await d.setup(); const begun = (await d.social(s.id, "instagram")) || (await d.social(s.id, "reel"));
     if (request.headers.get("Sec-Fetch-Dest") !== "iframe") return storyWindow(d, s, who, undefined, begun ? undefined : new URL(request.url).pathname);
     if (begun) return page("<h1>Instagram has already been started</h1><p>You will find it in this window.</p>");
-    return page(instagramStart(`${BASE}/desk/instagram/${s.id}/${who}/${await d.sign("instagram", s.id, who)}`, `${BASE}/desk/reel/${s.id}/${who}/${await d.sign("reel", s.id, who)}`, await d.reelBrief(s.id) || {}), 200, 'const r=document.getElementById("reel"),b=document.getElementById("brief");r.onclick=()=>{b.hidden=!b.hidden;r.setAttribute("aria-expanded",!b.hidden);if(!b.hidden)document.getElementById("story").focus()}');
+    return page(instagramStart(await instagramTop(d, s, who), `${BASE}/desk/reel/${s.id}/${who}/${await d.sign("reel", s.id, who)}`, await d.reelBrief(s.id) || {}), 200, 'const r=document.getElementById("reel"),b=document.getElementById("brief");r.onclick=()=>{b.hidden=!b.hidden;r.setAttribute("aria-expanded",!b.hidden);if(!b.hidden)document.getElementById("story").focus()}');
   }
   // A reel: the brief first, then the script to read and change.
   if (parts[0] === "reel" && parts.length === 4) {
@@ -1147,15 +1161,17 @@ export async function deskSite(request, env) {
     const [, id, who, sig] = parts;
     if (!/^\d+$/.test(id) || !PEOPLE[who] || !(await sameSecret(sig, await d.sign(ask, Number(id), who)))) return gone();
     const s = await d.plans.near(await d.story(Number(id))); if (!s) return gone();
+    await d.setup(); const begun = await d.social(s.id, net), brief = readFormat(form), linked = net === "instagram" && !begun && await d.social(s.id);
+    // Nothing is made until the editor has said a single post or a carousel (Anshul, 2 January 2027). Instagram takes LinkedIn's pictures once it has any.
+    if (!begun && (!brief || linked)) return request.headers.get("Sec-Fetch-Dest") !== "iframe" ? storyWindow(d, s, who, undefined, new URL(request.url).pathname) : page(net === "instagram" ? await instagramTop(d, s, who) : await formatQuestion(d, s, who, net));
     if (!form) return page(`<h1>Saving your answer</h1><form method="post" id="f"><noscript><button>Start</button></noscript></form>`, 200, "document.getElementById('f').submit()");
-    await d.setup();
     const said = String(form.get("note") || "").trim().slice(0, 5000), note = noNote(said) ? "" : said, box = '<form method="post"><label for="n">Anything we should know? (optional)</label><textarea id="n" name="note" maxlength="5000" required></textarea><button>Send note</button></form>';
-    if (note) {
+    if (note && begun) {
       const row = await d.social(s.id, net);
       if (row?.status === "with_editors") return page("<h1>The posts have already been emailed</h1><p>To change them, open one in that email and use the box there.</p>");
       await d.socialNote(s.id, who, note, net); return storyWindow(d, s, who);
     }
-    const r = await d.askSocial(s.id, who, net);
+    const r = await d.askSocial(s.id, who, net, brief, note);
     // From an email the story window opens. Inside the window this short page stays hidden.
     if (request.headers.get("Sec-Fetch-Dest") !== "iframe") return storyWindow(d, s, who);
     if (!r.changed) return page(["posting", "posted", "post_unsure"].includes(r.row?.status) ? `<h1>Already sent to ${name}</h1><p>A post for this story has already gone out.</p>` : r.row?.status === "with_editors" ? "<h1>These are ready</h1><p>The posts are already in your email. To change them, open one there and use the box.</p>" : `<h1>Already on it</h1><p>${escapeHtml(PEOPLE[r.row?.asked_by]?.name || "Someone")} asked for this. The posts will come by email.</p>`);
@@ -1173,8 +1189,8 @@ export async function deskSite(request, env) {
     const text = String(form?.get("comment") || "").trim().slice(0, 5000);
     if (text) return (await d.changeSocial(s.id, row.version, who, `About ${one.toLowerCase()} ${Number(n) + 1}: ${text}`, net)) ? alone ? carryOn(s.id, who) : page(`<h1>We have your changes</h1><p>${escapeHtml(s.title)}</p>${next(`We make the changes now. A new ${name} email with ${one.toLowerCase()} ${Number(n) + 1} comes to you and the other editor, usually within 10 minutes. Please use that one, because the old email will stop working.`)}`) : page(`<h1>This has moved on</h1><p>Please use the newest ${name} email for this story.</p>`);
     if (net === "linkedin" && form?.get("instagram")) {
-      // Only a post that has gone to LinkedIn moves on to Instagram, as the page offers it.
-      if (!plan && !["posting", "posted", "post_unsure"].includes(row.status)) return page("<h1>Post it on LinkedIn first</h1><p>The Instagram version is offered once this post has gone to LinkedIn or has a time set.</p>");
+      // Any finished LinkedIn post can move on to Instagram, with its pictures, whether or not it has gone out (Anshul, 2 January 2027).
+      if (!["with_editors", "posting", "posted", "post_unsure"].includes(row.status)) return page("<h1>The LinkedIn post is being changed</h1><p>Instagram uses the same pictures, so come back when the change is ready.</p>");
       const x = await d.forInstagram(s.id, Number(n)).catch((e) => ({ ok: false, reason: e instanceof ToolError ? e.message : "Something went wrong." }));
       if (x.ok) return new Response(null, { status: 303, headers: { Location: `${BASE}/desk/instapost/${s.id}/${x.version}/${x.n}/${who}/${await d.sign("instapost", s.id, x.version, x.n, who)}`, "Cache-Control": "no-store" } });
       return page(x.status === "posted" ? `<h1>${escapeHtml(PEOPLE[x.who]?.name || "Someone")} has already posted this story on Instagram</h1><p>${escapeHtml(s.title)}</p><p>Nothing else is needed. You can close this tab.</p>` : x.status ? `<h1>Instagram posts are already being made</h1><p>${escapeHtml(s.title)}</p><p>They were asked for earlier and will come to both of you by email. You can close this tab.</p>` : `<h1>The Instagram version is not ready</h1><p>${escapeHtml(x.reason || "Something went wrong.")}</p><form method="post"><input type="hidden" name="instagram" value="yes"><button>Try again</button></form>`);

@@ -171,7 +171,7 @@ export function makePlans(d, { PEOPLE, NETWORKS, BASE, same, codeOk, windowLink 
     const plan = async (r) => ({ id: r.id, net: r.net, title: r.title, section: r.section, at: r.at, by: PEOPLE[r.who]?.name || "", state: r.state, said: r.said, angle: r.net === "linkedin" ? r.n + 1 : null, ...state(r), ended: r.changed_at, ...(await link(r.id)) });
     const all = []; for (const r of plans) all.push(await plan(r));
     const ready = []; for (const r of open) ready.push({ id: r.id, net: r.net, title: r.title, section: r.section, at: r.at, ...state(r), ...(await link(r.id)) });
-    return { waiting: all.filter((r) => ["waiting", "going"].includes(r.state)), past: all.filter((r) => !["waiting", "going"].includes(r.state)).sort((a, b) => (a.ended < b.ended ? 1 : -1)), ready, own: await ownForCalendar(q) };
+    return { waiting: all.filter((r) => ["waiting", "going"].includes(r.state)), past: all.filter((r) => !["waiting", "going"].includes(r.state)).sort((a, b) => (a.ended < b.ended ? 1 : -1)), ready, own: await ownForCalendar(q, PEOPLE) };
   }
   return { of, near, make, cancel, run, board };
 }
