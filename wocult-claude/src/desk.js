@@ -19,6 +19,7 @@ import { EACH_GO, OUTBOX_SCHEMA, batchOf, outboxPage, planOf, planOutbox, runPla
 import { keepPicture, isOurs } from "./pictures.js";
 import { GROWTH_SCHEMA, fillTitles, jobsLeft } from "./growth.js";
 import { TALK_SCHEMA } from "./talks.js";
+import { UNWIND_SCHEMA, topicOf as unwindTopic } from "./unwind.js";
 import { AGREED, PLAN_SCHEMA, makePlans, planBox, readWhen, sayWhen, whenBox, whenScript } from "./schedule.js";
 import { skip } from "./today.js";
 import { UPPER_SCHEMA, readSignups, syncStories } from "./upper.js";
@@ -46,7 +47,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS reels (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS events_story ON events (story_id, type, at)",
   "CREATE INDEX IF NOT EXISTS stories_status ON stories (status, updated_at)",
-  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...TASK_SCHEMA, ...DELAY_SCHEMA, ...EARLY_SCHEMA, ...TOPIC_SCHEMA, ...GROWTH_SCHEMA, ...TALK_SCHEMA, ...UPPER_SCHEMA, ...PLAN_SCHEMA
+  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...TASK_SCHEMA, ...DELAY_SCHEMA, ...EARLY_SCHEMA, ...TOPIC_SCHEMA, ...GROWTH_SCHEMA, ...TALK_SCHEMA, ...UPPER_SCHEMA, ...PLAN_SCHEMA, ...UNWIND_SCHEMA
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
 const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
@@ -854,7 +855,8 @@ export async function pitchEmail(d, stories, who, none = "", late = null, noOwn 
     if (split && first.length && n === first.length && (own.length || noOwn)) html += ownPart();
     if (split && n === first.length + own.length) html += part("More story ideas", "Other outlets may already have run these. Each one says who has.");
     const link = async (a) => `${BASE}/desk/pick/${s.id}/${a}/${who}/${await d.sign("pick", s.id, a, who)}`;
-    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)} · ${escapeHtml(s.kind)}${s.local ? " · State or city news" : ""}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${s.original ? originalHtml(s.original, await link("draft")) : coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${talkHtml(s.talk)}${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("later"), "Later")}${button(await link("pass"), "Pass")}${keen ? button(`${BASE}/desk/late/${s.id}/keen/${who}/${await d.sign("late", s.id, "keen", who)}`, LEVELS.keen) : ""}</div>`;
+    const topic = s.section === "Unwind" ? await unwindTopic(d.q, s.id) : "";
+    html += `<div style="border-top:1px solid #CFC7BA;padding:20px 0 12px"><p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)}${topic ? `: ${escapeHtml(topic)}` : ""} · ${escapeHtml(s.kind)}${s.local ? " · State or city news" : ""}${s.recommended ? " · <b>Our pick</b>" : ""}${s.legal ? " · Needs Ajay's check" : ""}</p><h2>${escapeHtml(s.title)}</h2>${richText(s.angle)}${s.original ? originalHtml(s.original, await link("draft")) : coverageHtml(s.coverage, s.updated_at)}<p class="m" style="margin:0 0 8px">${s.source_url ? `<a href="${escapeHtml(s.source_url)}">${escapeHtml(s.source_name || "Source")}</a>` : escapeHtml(s.source_name || "")}${s.story_time ? ` · ${escapeHtml(s.story_time)}` : ""}</p>${talkHtml(s.talk)}${button(await link("draft"), "Draft it", true)}${button(await link("work"), "Change the idea")}${button(await link("later"), "Later")}${button(await link("pass"), "Pass")}${keen ? button(`${BASE}/desk/late/${s.id}/keen/${who}/${await d.sign("late", s.id, "keen", who)}`, LEVELS.keen) : ""}</div>`;
   }
   if (late || stories.length > 1) html += await parkedHtml(d, who, stories.map((s) => s.id));
   if (late) html += await lateHtml(d, who, late);

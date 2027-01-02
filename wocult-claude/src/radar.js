@@ -119,7 +119,7 @@ export async function localFirst(db, hours = 40) {
   const each = new Map(), idf = weights([...national, ...fresh].map((i) => i.title)), near = index(national.map((i) => i.title)), sent = index(mine.map((s) => s.title)), links = new Set(mine.flatMap((s) => [...s.urls]));
   return fresh.filter((i) => !links.has(i.url) && !near(i.title).some((n) => national[n].url !== i.url && alike(i.title, national[n].title, idf) >= 0.45) && !sent(i.title).some((n) => alike(i.title, mine[n].title, idf) >= 0.45)).filter((i) => { const n = (each.get(i.outlet) || 0) + 1; each.set(i.outlet, n); return n <= (/\(\w+\)/.test(i.outlet) ? 10 : 7); }).slice(0, 260);
 }
-// Health tips and celebrity fitness fill the lifestyle feeds and are not Unwind stories.
+// Health tips and celebrity fitness fill the lifestyle feeds, so only the newest few are kept, for Health first and Look your best.
 const BODY = /protein|workout|squat|plank|calf raise|kidney|heart|gut health|menopause|painful|fitness|diet\b|skin|weight loss|blood sugar|sleep target|parenting|symptom/i;
 // Work culture, life and research from the rest of the world (Anshul, 29 December 2026). Never used for alerts.
 export async function world(db, days = 7) {
@@ -128,6 +128,8 @@ export async function world(db, days = 7) {
   return results.filter((r) => !seen.has(r.url) && seen.add(r.url) && ours(r) && !OTHER.test(r.title) && !POLITICS.test(r.title)).filter((r) => { const n = (each.get(r.outlet) || 0) + 1; each.set(r.outlet, n); return n <= 10; }).slice(0, 150).map((r) => ({ ...r, outlet: r.outlet.replace(/^World: /, "") }));
 }
 export async function leisure(db, days = 10) {
-  const since = ago(days * 24), results = (await fromShelf(db, ["unwind"], since)).filter((r) => (r.published || !r.first) && r.at > since).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 400);
-  const seen = new Set(), each = new Map(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url) && !OTHER.test(r.title.replace(/wedding/i, "")) && !POLITICS.test(r.title) && !BODY.test(r.title)).filter((r) => { const n = (each.get(r.outlet) || 0) + 1; each.set(r.outlet, n); return n <= 14; }).slice(0, 130).map((r) => ({ ...r, outlet: r.outlet.replace(/^Unwind: /, "") }));
+  const since = ago(days * 24), results = (await fromShelf(db, ["unwind"], since)).filter((r) => (r.published || !r.first) && r.at > since).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 600);
+  // Words that mean celebrity news elsewhere are ordinary in film and theatre (Anshul, 2 January 2027).
+  let body = 0; const SHOW = /wedding|\bactors?\b|\bactress(es)?\b|box office|bollywood|\bmatch\b|\bkill(s|ed|ing)?\b|\bmurder\b/gi;
+  const seen = new Set(), each = new Map(); return results.filter((r) => !seen.has(r.url) && seen.add(r.url) && !OTHER.test(r.title.replace(SHOW, "")) && !POLITICS.test(r.title.replace(SHOW, "")) && (!BODY.test(r.title) || ++body <= 20)).filter((r) => { const n = (each.get(r.outlet) || 0) + 1; each.set(r.outlet, n); return n <= 14; }).slice(0, 200).map((r) => ({ ...r, outlet: r.outlet.replace(/^Unwind: /, "") }));
 }
