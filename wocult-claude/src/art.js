@@ -71,7 +71,7 @@ export function slides(section, date, a) {
   if (a.format === "photo") return [cover(section, a)];
   if (a.format === "number") return [slide(section, 0, date, a.source, `<div class="big" style="color:${theme(section, 0)[2]}">${t(a.number)}</div><h1 class="line">${t(a.line)}</h1>${a.note ? `<p class="note">${t(a.note)}</p>` : ""}`)];
   // After its cover a carousel stays black with the cover's accent, so that it reads as one piece. Unwind keeps its colours.
-  if (a.look === "drawn") return [cover(section, a), ...a.slides.map((x, i) => drawn(section, { title: x.title, paragraphs: x.paragraphs, url: x.drawing_url, count: `${i + 2} of ${a.slides.length + 1}`, fine: a.source }))];
+  if (a.look === "drawn") return [cover(section, a), ...a.slides.map((x, i) => drawn(section, { title: x.title, paragraphs: x.paragraphs, url: x.drawing_url, count: /^\d+\. /.test(x.title) ? "" : `${i + 2} of ${a.slides.length + 1}`, fine: a.source }))]; // a numbered list carries its own numbers
   const total = a.slides.length + 1, tone = label(section) === "Unwind" ? null : ["#0f0f10", "#ffffff", (!DARK_ACCENTS.includes(a.accent) && ACCENTS[a.accent]) || ACCENTS.gold, INK];
   return [cover(section, a), ...a.slides.map((x, i) => slide(section, i + 1, `${i + 2} of ${total}`, a.source, inner(section, i, x, tone), tone))];
 }
