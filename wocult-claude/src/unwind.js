@@ -19,15 +19,14 @@ export const UNWIND = {
 export const UNWIND_NAMES = Object.keys(UNWIND);
 export const UNWIND_SCHEMA = ["CREATE TABLE IF NOT EXISTS unwind_topics (story_id INTEGER PRIMARY KEY, topic TEXT NOT NULL, at TEXT NOT NULL)"];
 export const topicField = z.enum(UNWIND_NAMES).optional().describe(`Needed for every Unwind idea: its topic. ${UNWIND_NAMES.map((n) => `${n}: ${UNWIND[n].covers}`).join(". ")}`);
-const DUE = 5;
 
 export const topicOf = async (q, id) => (await q("SELECT topic FROM unwind_topics WHERE story_id = ?", id).first())?.topic || "";
 export const saveTopic = (q, id, topic, at) => q("INSERT INTO unwind_topics (story_id, topic, at) VALUES (?, ?, ?) ON CONFLICT(story_id) DO UPDATE SET topic = excluded.topic", id, topic, at).run();
 
-// Every topic, the one that has waited longest first. The first five are due.
+// Every topic, the one with the fewest ideas this week first. A topic is due while it has had less than an equal share.
 export async function turns(q) {
   const week = new Date(Date.now() - 7 * 86400000).toISOString(), { results } = await q("SELECT topic, max(at) AS last, sum(at > ?) AS n FROM unwind_topics GROUP BY topic", week).all(), by = new Map(results.map((r) => [r.topic, r]));
-  return UNWIND_NAMES.map((name) => ({ name, last: by.get(name)?.last || "", week: by.get(name)?.n || 0 })).sort((a, b) => (a.last < b.last ? -1 : a.last > b.last ? 1 : 0)).map((t, n) => ({ ...t, due: n < DUE }));
+  return UNWIND_NAMES.map((name) => ({ name, last: by.get(name)?.last || "", week: by.get(name)?.n || 0 })).sort((a, b) => a.week - b.week || (a.last < b.last ? -1 : a.last > b.last ? 1 : 0)).map((t, n, all) => ({ ...t, due: t.week <= all.reduce((sum, x) => sum + x.week, 0) / all.length }));
 }
 // What is wrong with the topics of an email's Unwind ideas, or nothing.
 export async function spread(q, ideas, why) {
@@ -37,6 +36,6 @@ export async function spread(q, ideas, why) {
   if (twice) return `Two Unwind ideas in this email are about ${twice}. Each one needs a different topic, so keep the better one and find another.`;
   if (mine.length < 2 || enough) return "";
   const due = (await turns(q)).filter((t) => t.due).map((t) => t.name), other = mine.filter((t) => !due.includes(t));
-  return other.length > 1 ? `Unwind goes round all its topics. Only one idea in an email may be from a topic that has had a recent turn, and this one has ${other.join(" and ")}. These have waited longest: ${due.join(", ")}. If nothing good can be found there, say where you looked in no_unwind.` : "";
+  return other.length > 1 ? `Unwind goes round all its topics. Only one idea in an email may be from a topic that has already had its share this week, and this one has ${other.join(" and ")}. These have had the fewest: ${due.join(", ")}. If nothing good can be found there, say where you looked in no_unwind.` : "";
 }
-export const HOW_TOPICS = "Unwind has nine topics, and the ideas must go round all of them (method, step 4). Start with those marked due: they have waited longest. Search the web for them first, with questions a reader has after work, and do not wait for a festival or a date: what to watch tonight, a play worth a ticket, a pair of shoes that lasts. Every Unwind idea in an email has a different topic, and at most one may come from a topic that is not due.";
+export const HOW_TOPICS = "Unwind has nine topics, and the ideas must go round all of them (method, step 4). Start with those marked due: they have had less than their share this week. Search the web for them first, with questions a reader has after work, and do not wait for a festival or a date: what to watch tonight, a play worth a ticket, a pair of shoes that lasts. Every Unwind idea in an email has a different topic, and at most one may come from a topic that is not due.";
