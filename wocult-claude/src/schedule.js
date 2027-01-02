@@ -3,6 +3,7 @@
 // The plan is signed with the Worker's own key, so nobody can make or change one without a right code. If the draft or post
 // changes, goes on hold or is dropped, the plan ends and both editors are told. Instagram is posted by hand, so there it is a reminder.
 import { escapeHtml } from "./lib.js";
+import { ownForCalendar } from "./own.js";
 
 export const PLAN_SCHEMA = ["CREATE TABLE IF NOT EXISTS schedule (story_id INTEGER NOT NULL, net TEXT NOT NULL, version INTEGER NOT NULL, n INTEGER NOT NULL DEFAULT 0, picks TEXT NOT NULL DEFAULT '{}', who TEXT NOT NULL, at TEXT NOT NULL, sig TEXT NOT NULL, url TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'waiting', said TEXT NOT NULL DEFAULT '', changed_at TEXT NOT NULL, PRIMARY KEY (story_id, net))"];
 // Passed to publish and postSocial in place of a typed code. A form can only ever send words, so it can never be this.
@@ -170,7 +171,7 @@ export function makePlans(d, { PEOPLE, NETWORKS, BASE, same, codeOk, windowLink 
     const plan = async (r) => ({ id: r.id, net: r.net, title: r.title, section: r.section, at: r.at, by: PEOPLE[r.who]?.name || "", state: r.state, said: r.said, angle: r.net === "linkedin" ? r.n + 1 : null, ...state(r), ended: r.changed_at, ...(await link(r.id)) });
     const all = []; for (const r of plans) all.push(await plan(r));
     const ready = []; for (const r of open) ready.push({ id: r.id, net: r.net, title: r.title, section: r.section, at: r.at, ...state(r), ...(await link(r.id)) });
-    return { waiting: all.filter((r) => ["waiting", "going"].includes(r.state)), past: all.filter((r) => !["waiting", "going"].includes(r.state)).sort((a, b) => (a.ended < b.ended ? 1 : -1)), ready };
+    return { waiting: all.filter((r) => ["waiting", "going"].includes(r.state)), past: all.filter((r) => !["waiting", "going"].includes(r.state)).sort((a, b) => (a.ended < b.ended ? 1 : -1)), ready, own: await ownForCalendar(q) };
   }
   return { of, near, make, cancel, run, board };
 }

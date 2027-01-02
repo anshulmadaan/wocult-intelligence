@@ -51,6 +51,8 @@
     if (!staff()) return [];
     const r = await fetch('https://wocult-claude.anmadaan.workers.dev/desk/board?view=schedule',{headers:{Authorization:'Bearer '+await currentUser.getIdToken()},cache:'no-store'}); if (!r.ok) throw new Error('schedule');
     const g = (await r.json()).schedule;
-    return [...g.waiting,...g.past.filter(x => x.state === 'done')].map(x => ({id:'desk-'+x.id+'-'+x.net,_source:'desk',title:x.title,publishDate:dayKey(x.at),publishTime:new Date(x.at).toLocaleTimeString('en-GB',{...IST,hour:'2-digit',minute:'2-digit'}),contentType:x.net === 'story' && x.section !== 'News brief' ? 'Long view' : TYPE[x.net],channels:[CHANNEL[x.net]],owner:x.by,status:x.state === 'done' ? 'Published' : 'Scheduled'}));
+    // An editor's own idea stands on the day they asked for, or the day they gave it, until it has a set time of its own.
+    const own = (g.own || []).map(x => ({id:'desk-'+x.id+'-idea',_source:'desk',title:x.title,publishDate:x.day,publishTime:x.at ? new Date(x.at).toLocaleTimeString('en-GB',{...IST,hour:'2-digit',minute:'2-digit'}) : '',contentType:x.section === 'News brief' ? 'News piece' : 'Long view',channels:['Wocult'],owner:x.by,status:x.state}));
+    return [...own,...[...g.waiting,...g.past.filter(x => x.state === 'done')].map(x => ({id:'desk-'+x.id+'-'+x.net,_source:'desk',title:x.title,publishDate:dayKey(x.at),publishTime:new Date(x.at).toLocaleTimeString('en-GB',{...IST,hour:'2-digit',minute:'2-digit'}),contentType:x.net === 'story' && x.section !== 'News brief' ? 'Long view' : TYPE[x.net],channels:[CHANNEL[x.net]],owner:x.by,status:x.state === 'done' ? 'Published' : 'Scheduled'}))];
   };
 }());

@@ -20,6 +20,7 @@ import { keepPicture, isOurs } from "./pictures.js";
 import { GROWTH_SCHEMA, fillTitles, jobsLeft } from "./growth.js";
 import { TALK_SCHEMA } from "./talks.js";
 import { UNWIND_SCHEMA, topicOf as unwindTopic } from "./unwind.js";
+import { OWN_SCHEMA, ownIdea } from "./own.js";
 import { AGREED, PLAN_SCHEMA, makePlans, planBox, readWhen, sayWhen, whenBox, whenScript } from "./schedule.js";
 import { skip } from "./today.js";
 import { UPPER_SCHEMA, readSignups, syncStories } from "./upper.js";
@@ -47,7 +48,7 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS reels (story_id INTEGER PRIMARY KEY, status TEXT NOT NULL, asked_by TEXT, version INTEGER DEFAULT 0, claimed_at TEXT, tries INTEGER DEFAULT 0, posts TEXT, updated_at TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS events_story ON events (story_id, type, at)",
   "CREATE INDEX IF NOT EXISTS stories_status ON stories (status, updated_at)",
-  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...TASK_SCHEMA, ...DELAY_SCHEMA, ...EARLY_SCHEMA, ...TOPIC_SCHEMA, ...GROWTH_SCHEMA, ...TALK_SCHEMA, ...UPPER_SCHEMA, ...PLAN_SCHEMA, ...UNWIND_SCHEMA
+  ...SITE_SCHEMA, ...RADAR_SCHEMA, ...LEARN_SCHEMA, ...OUTBOX_SCHEMA, ...TASK_SCHEMA, ...DELAY_SCHEMA, ...EARLY_SCHEMA, ...TOPIC_SCHEMA, ...GROWTH_SCHEMA, ...TALK_SCHEMA, ...UPPER_SCHEMA, ...PLAN_SCHEMA, ...UNWIND_SCHEMA, ...OWN_SCHEMA
 ];
 // Work waiting for Claude: a fresh choice, or one claimed over 45 minutes ago and never finished.
 const WAITING = `((status IN ('draft_requested','work_requested','changes_requested') AND (claimed_at IS NULL OR claimed_at < ?)) AND tries < 4)`;
@@ -133,8 +134,8 @@ export function desk(env) {
     if (!value) return;
     const take = await q("DELETE FROM meta WHERE key = ? AND value = ?", key, value).run();
     if (!take.meta.changes) return;
-    const [who, action, tries] = value.split(":"), s = await story(id), other = Object.keys(PEOPLE).filter((w) => w !== who), name = PEOPLE[who].name;
-    const sent = await mail(`${name} has picked: ${s.title}`, () => `<p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)}</p><h1>${escapeHtml(s.title)}</h1><p>${name} is working on this story and has asked for ${action === "draft" ? "a draft" : "a change to the idea"}. You do not need to do anything. ${action === "draft" ? "The draft" : "The new version of the idea"} will come to both of you.</p>`, other).catch(() => ({}));
+    const [who, action, tries] = value.split(":"), s = await story(id), other = Object.keys(PEOPLE).filter((w) => w !== who), name = PEOPLE[who].name, own = await ownIdea(q, id);
+    const sent = await mail(`${name} has ${own ? "given the desk an idea" : "picked"}: ${s.title}`, () => own ? `<p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)}</p><h1>${escapeHtml(s.title)}</h1><p>This is ${name}'s own idea, in ${name}'s words:</p>${richText(own.words)}<p>${action === "draft" ? "The desk is writing it now. The draft" : "The desk is checking it now. The worked-up idea"} will come to both of you. You do not need to do anything.</p>` : `<p class="m" style="margin:0 0 6px">#${s.id} · ${escapeHtml(s.section)}</p><h1>${escapeHtml(s.title)}</h1><p>${name} is working on this story and has asked for ${action === "draft" ? "a draft" : "a change to the idea"}. You do not need to do anything. ${action === "draft" ? "The draft" : "The new version of the idea"} will come to both of you.</p>`, other).catch(() => ({}));
     if (other.some((w) => sent[PEOPLE[w].name] !== "sent") && Number(tries) < 60) await setMeta(key, `${who}:${action}:${Number(tries) + 1}`);
   }
   // Who asked for the changes now being made to a draft.
@@ -547,7 +548,7 @@ export function desk(env) {
     const slot = SCANS.flatMap((h) => [0, 1].map((back) => Date.parse(`${day}T${String(h).padStart(2, "0")}:40:00+05:30`) - back * 86400000)).filter((x) => x < t - 45 * 60000).sort((a, b) => b - a)[0];
     if (t - slot > 105 * 60000) return;
     const from = new Date(slot).toISOString(), done = await meta("scan_done");
-    if ((done && done > from) || (await meta("scan_warned")) === from || (await q("SELECT 1 FROM stories WHERE created_at > ? AND id NOT IN (SELECT story_id FROM radar WHERE story_id IS NOT NULL) LIMIT 1", from).first())) return;
+    if ((done && done > from) || (await meta("scan_warned")) === from || (await q("SELECT 1 FROM stories WHERE created_at > ? AND id NOT IN (SELECT story_id FROM radar WHERE story_id IS NOT NULL) AND id NOT IN (SELECT story_id FROM editor_ideas) LIMIT 1", from).first())) return;
     await setMeta("scan_warned", from);
     const at = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(slot)), began = ((await meta("scan_seen")) || "") > from;
     await mail(`Wocult desk: the ${at} scan has not finished`, () => `<h1>The ${at} scan has not finished</h1><p>${began ? "It started and began reading, but it sent no ideas and did not report that it had finished." : "There is no sign that it started reading."}</p><p><b>What to do</b></p><p>Open Claude, go to Scheduled tasks and open Wocult editorial desk. If the latest run is waiting for permission, take a screenshot and send it to Claude in the Wocult project. The next scan runs at its usual time either way.</p>`);

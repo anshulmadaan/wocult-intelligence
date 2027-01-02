@@ -656,3 +656,9 @@ details.today-road{padding:0 clamp(20px,3vw,30px)}details.today-road>summary{pad
 .uh-date{border-top:1px solid var(--app-border)}.uh-months{margin:18px 0 0;padding:0;list-style:none}.uh-months li{display:grid;grid-template-columns:40px 1fr 30px;gap:10px;align-items:center;padding:5px 0;color:var(--app-text)}.uh-months i{height:10px;border-radius:6px;background:var(--app-surface-2)}.uh-months b{display:block;height:10px;border-radius:6px;background:var(--app-text)}.uh-months strong{text-align:right}
 @media(max-width:1180px){.uh-board .uh-split,.uh-board[data-tab="edition"] .uh-split{grid-template-columns:minmax(0,1fr)}#uh-outline,#uh-preview{position:static;max-height:none}#uh-preview iframe{height:640px}}
 @media(max-width:700px){.uh-story{flex-wrap:wrap}.uh-story img,.uh-noimage{width:72px;height:54px}.uh-story .desk-copy{flex:1 1 200px}.uh-add{flex:1 0 100%}.uh-add select{flex:1;max-width:none}.uh-strip{padding:18px}}
+
+/* An editor's own idea, on the Desk page. */
+.desk-board .desk-give>header{justify-content:space-between;flex-wrap:wrap}.desk-board .desk-give .btn{min-height:44px}.desk-board .desk-give .growth-form{border-top:1px solid var(--app-border)}
+.desk-board .desk-give-say{margin:12px 0 0;color:var(--app-error);font-size:var(--text-body)}.desk-board .desk-give-say:empty{display:none}
+.desk-board .desk-give-how{margin:14px 0 0;max-width:74ch;color:var(--app-muted);font-size:var(--text-small);line-height:1.5}[data-theme="dark"] .desk-board .desk-give-how{color:#c7c5bf}
+@media(max-width:600px){.desk-board .desk-give .desk-actions{flex-wrap:wrap}.desk-board .desk-give .desk-actions .btn{flex:1 1 auto}.desk-board .desk-give :is(input,select,textarea){font-size:16px}}

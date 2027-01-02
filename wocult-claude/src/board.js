@@ -7,6 +7,7 @@ import { growthAction, growthData } from "./growth.js";
 import { talkAction, talksData } from "./talks.js";
 import { upperAction, upperData } from "./upper.js";
 import { GUIDES, guide } from "./guide.js";
+import { giveIdea } from "./own.js";
 
 const APP = "https://intelligence.wocult.com";
 const KEYS = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
@@ -44,7 +45,7 @@ const WORK = { draft_requested: "Writing the draft", work_requested: "Reworking 
 export async function boardData(env, who) {
   const d = desk(env); await d.setup();
   const { results } = await d.q(`SELECT s.id, s.section, s.title, s.status, s.version, s.created_at, s.updated_at, s.chosen_by, s.chosen_at, s.live_url, s.published_at, l.status AS linkedin, i.status AS instagram, r.status AS reel, h.value AS hold, x.value AS dropped,
-    (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'draft_sent') AS drafted,
+    (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'draft_sent') AS drafted, (SELECT who FROM editor_ideas o WHERE o.story_id = s.id) AS given,
     (SELECT max(at) FROM events e WHERE e.story_id = s.id AND e.type = 'comment') AS changed,
     (SELECT group_concat(c.net || '=' || c.at) FROM schedule c WHERE c.story_id = s.id AND c.state IN ('waiting','going')) AS planned,
     (SELECT group_concat(m.key) FROM meta m WHERE m.key IN ('skip:linkedin:' || s.id, 'skip:instagram:' || s.id)) AS off,
@@ -52,10 +53,10 @@ export async function boardData(env, who) {
     FROM stories s LEFT JOIN social l ON l.story_id = s.id LEFT JOIN instagram i ON i.story_id = s.id LEFT JOIN reels r ON r.story_id = s.id LEFT JOIN meta h ON h.key = 'hold:' || s.id LEFT JOIN meta x ON x.key = 'dropped:' || s.id WHERE s.status != 'passed' OR x.value IS NOT NULL ORDER BY s.id DESC`).all();
   const name = (k) => PEOPLE[k]?.name || "", out = { needs: [], hold: [], writing: [], published: [], ideas: [], dropped: [] };
   for (const s of results) {
-    const row = { id: s.id, section: s.section, title: s.title, ...(who && { open: BASE + await windowLink(d, s.id, who) }), ...(s.planned && { planned: Object.fromEntries(s.planned.split(",").map((x) => x.split("="))) }) }, hold = s.hold && JSON.parse(s.hold), social = { linkedin: s.linkedin || "", instagram: s.instagram || "", ...(s.reel && { reel: s.reel }), ...(s.off && { off: s.off.split(",").map((k) => k.split(":")[1]) }) };
+    const row = { id: s.id, section: s.section, title: s.title, ...(s.given && { given: name(s.given) }), ...(who && { open: BASE + await windowLink(d, s.id, who) }), ...(s.planned && { planned: Object.fromEntries(s.planned.split(",").map((x) => x.split("="))) }) }, hold = s.hold && JSON.parse(s.hold), social = { linkedin: s.linkedin || "", instagram: s.instagram || "", ...(s.reel && { reel: s.reel }), ...(s.off && { off: s.off.split(",").map((k) => k.split(":")[1]) }) };
     if (s.status === "passed") { const x = JSON.parse(s.dropped); out.dropped.push({ ...row, version: s.version, by: name(x.who), at: x.at }); }
     else if (s.status === "published") out.published.push({ ...row, at: s.published_at, live: s.live_url, ...social });
-    else if (WORK[s.status]) out.writing.push({ ...row, doing: WORK[s.status], by: s.status === "changes_requested" ? "" : name(s.chosen_by), at: (s.status === "changes_requested" ? s.changed : s.status === "publishing" ? s.updated_at : s.chosen_at) || s.updated_at });
+    else if (WORK[s.status]) out.writing.push({ ...row, doing: s.given && s.status === "work_requested" ? "Checking the idea" : WORK[s.status], by: s.status === "changes_requested" ? "" : name(s.chosen_by), at: (s.status === "changes_requested" ? s.changed : s.status === "publishing" ? s.updated_at : s.chosen_at) || s.updated_at });
     else if (hold) out.hold.push({ ...row, version: s.version, company: hold.company, by: name(hold.who), at: hold.at });
     else if (s.status === "pitched") out.ideas.push({ ...row, at: s.created_at, ...(s.later && { later: s.later.split(",").map((k) => name(k.split(":")[2])).sort().join(" and ") }) });
     else out.needs.push({ ...row, version: s.version, at: s.drafted || s.updated_at, ...social });
@@ -112,6 +113,7 @@ export async function board(request, env) {
       if (form?.get("action") === "followup") { const ok = await askFollowUp(desk(env), who, String(form.get("path") || "")); return say({ ...(!ok && { error: "A follow-up to this story has already been asked for." }), ...(await wide()) }, ok ? 200 : 409); }
       if (["complete", "reopen"].includes(form?.get("action"))) { const ok = await complete(desk(env), who, String(form.get("kind") || ""), String(form.get("id") || ""), form.get("action") === "reopen"); return say({ ...(!ok && { error: "This has moved on, so nothing was changed." }), ...(await wide()) }, ok ? 200 : 409); }
       if (["skip", "unskip"].includes(form?.get("action"))) { const ok = await skip(desk(env), who, String(form.get("kind") || ""), String(form.get("id") || ""), form.get("action") === "unskip"); return say({ ...(!ok && { error: "This has moved on, so nothing was changed." }), ...(await wide()) }, ok ? 200 : 409); }
+      if (form?.get("action") === "idea") { const d = desk(env); await d.setup(); const error = await giveIdea(d, who, form); return say({ ...(error && { error }), ...(await answer()) }, error ? 409 : 200); }
       const [id, version] = ["id", "version"].map((k) => Number(form?.get(k))), act = { drop: "drop", back: "bringBack" }[form?.get("action")];
       if (!act || !Number.isInteger(id) || !Number.isInteger(version)) return say({ error: "That did not work." }, 400);
       if (!(await desk(env)[act](id, version, who))) return say({ error: "This story has moved on, so nothing was changed.", ...(await answer()) }, 409);
