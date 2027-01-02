@@ -328,8 +328,8 @@ export function deskTools(env, read, write) {
     need(row, "The editors added something while this was being sent. Call desk_queue again.");
     await d.savePictures(s.id, row.version, a.pictures); await d.saveHeadlines(s.id, row.version, heads);
     await d.log(s.id, "claude", "draft_sent", `Draft ${row.version}. ${a.note}`);
-    const reply = await canReply(), ready = (await d.meta("leads_ready")) === "1";
-    return { id: s.id, version: row.version, email: await d.mail(await subjectOf(d, s.id, row.version, `draft ${row.version}`, f.name), (who) => draftEmail(d, row, f, who, reply, a.pictures, heads, ready), a.only_to ? [a.only_to] : undefined) };
+    const reply = await canReply(), ready = (await d.meta("leads_ready")) === "1", newsReady = (await d.meta("news_leads_ready")) === "1";
+    return { id: s.id, version: row.version, email: await d.mail(await subjectOf(d, s.id, row.version, `draft ${row.version}`, f.name), (who) => draftEmail(d, row, f, who, reply, a.pictures, heads, ready, newsReady), a.only_to ? [a.only_to] : undefined) };
   });
 
   write("desk_check_tags", "Check the tags of a LinkedIn post", "Save one angle's words and tags as a draft in Buffer, without its pictures, so an editor can see there that each tag sits on the right name. Nothing is posted. Use it when an editor asks, the first time a page is tagged.", { id: z.number().int().positive(), angle: z.number().int().min(1).max(3) }, async (a) => {

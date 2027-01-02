@@ -14,6 +14,10 @@ export const SPOTS = {
   "Affairs (Long View)": { name: "Featured in Affairs, the top story on the Affairs page", is: (f) => f["featured-on-affairs"] === true, off: { "featured-on-affairs": false } }
 };
 
+// A news brief can also lead Affairs or be What's Hot (Anshul, 2 January 2027). It shares those spots with the
+// longer stories: the site shows a brief and a longer story from two lists, so only one of them may hold a spot.
+export const spotOf = (section) => (section === "News brief" ? "Affairs (Long View)" : section);
+
 // The usual spot for a story, and the switches that put it there.
 export function usual(section, f = {}, ready = true) {
   if (section === "News brief") return { name: "Latest News on the front page, and the News and Affairs pages. The newest brief is on top", set: {} };
@@ -27,14 +31,16 @@ export function usual(section, f = {}, ready = true) {
 }
 
 // Turns the editors' two answers into switches. Anything not offered for this section falls back to the usual spot.
-export function place(section, f, { spot, front } = {}, ready = true) {
-  const base = usual(section, f, ready), lead = spot === "lead" && offered(section, ready) && SPOTS[section], news = section === "News brief", set = { ...base.set }, takes = [], names = [lead ? lead.name : base.name];
-  if (lead) { Object.assign(set, section === "Affairs (Long View)" ? { "featured-on-affairs": true } : { "section-lead": true }); takes.push(section); }
-  if (!news && front === "hot" && ready) { set.hot = true; takes.push("hot"); names.push(SPOTS.hot.name); }
-  if (!news && section !== "Unwind" && front === "pick") { set["editor-pick"] = true; names.push("Editor's Pick on the front page"); }
+export function place(section, f, { spot, front } = {}, ready = true, news = false) {
+  const key = spotOf(section), base = usual(section, f, ready), lead = spot === "lead" && offered(section, ready, news) && SPOTS[key], set = { ...base.set }, takes = [], names = section === "News brief" || !lead ? [base.name] : [];
+  if (lead) { Object.assign(set, key === "Affairs (Long View)" ? { "featured-on-affairs": true } : { "section-lead": true }); takes.push(key); names.push(lead.name); }
+  if (front === "hot" && canHot(section, ready, news)) { set.hot = true; takes.push("hot"); names.push(SPOTS.hot.name); }
+  if (canPick(section) && front === "pick") { set["editor-pick"] = true; names.push("Editor's Pick on the front page"); }
   return { set, takes, names };
 }
 // The three Featured spots and What's Hot need the page order that uses the Section lead switch.
 // Until that page design is live, only the Affairs top story and Editor's Pick are offered.
-export const offered = (key, ready) => ready || key === "Affairs (Long View)";
+// A news brief needs the page design with its own two blocks, switched on by news_leads_ready.
+export const offered = (section, ready, news = false) => (section === "News brief" ? news : ready || section === "Affairs (Long View)");
+export const canHot = (section, ready, news = false) => (section === "News brief" ? news : ready);
 export const canPick = (section) => !["News brief", "Unwind"].includes(section);

@@ -4,7 +4,7 @@
 import { instagramStart, reelForm, reelScript, reelVideo, readBrief, voicePart } from "./reels.js";
 import { ToolError, need, hmac, sameSecret, escapeHtml, words, legalCheck } from "./lib.js";
 import { serveArt, makeArt, slideImages } from "./art.js";
-import { SPOTS, usual, place, canPick, offered } from "./places.js";
+import { SPOTS, usual, place, canPick, canHot, offered, spotOf } from "./places.js";
 import { storyState, windowBody, windowScript } from "./progress.js";
 import { checkSources, readDocuments } from "./sources.js";
 import { RADAR_SCHEMA, breaking, speed, localFirst, leisure } from "./radar.js";
@@ -400,18 +400,19 @@ export function desk(env) {
   const saveHeadlines = (id, version, list) => setMeta(`headlines:${id}:${version}`, JSON.stringify(list));
 
   // Every live story's place on the site, read from Webflow. Bodies are dropped straight away.
-  async function livePosts() {
+  // News briefs can hold two of the spots too, so both lists are read.
+  async function liveStories() {
     const out = [];
-    for (let offset = 0; offset < 1000; offset += 100) {
-      const x = await wf(`${collectionId("posts")}/items/live?limit=100&offset=${offset}`);
-      for (const i of x.items || []) { const f = i.fieldData || {}; out.push({ id: i.id, title: f.name, at: f["publish-date"] || "", f: { hot: f.hot, category: f.category, "section-lead": f["section-lead"], "affairs-page-section": f["affairs-page-section"], "featured-on-affairs": f["featured-on-affairs"] } }); }
+    for (const collection of ["posts", "news"]) for (let offset = 0; offset < 1000; offset += 100) {
+      const x = await wf(`${collectionId(collection)}/items/live?limit=100&offset=${offset}`);
+      for (const i of x.items || []) { const f = i.fieldData || {}; out.push({ id: i.id, collection, title: f.name, at: f[collection === "news" ? "published-date" : "publish-date"] || "", f: { hot: f.hot, category: f.category, "section-lead": f["section-lead"], "affairs-page-section": f["affairs-page-section"], "featured-on-affairs": f["featured-on-affairs"] } }); }
       if ((x.items || []).length < 100) break;
     }
     return out.sort((a, b) => (a.at < b.at ? 1 : -1));
   }
   // Notes which story holds each single spot, so the publish page can name the one that would be replaced.
   async function readSpots(list) {
-    const all = list || await livePosts(), spots = {};
+    const all = list || await liveStories(), spots = {};
     for (const [k, spot] of Object.entries(SPOTS)) { const x = all.find((i) => spot.is(i.f)); if (x) spots[k] = x.title; }
     await setMeta("spots", JSON.stringify(spots));
     return spots;
@@ -422,9 +423,9 @@ export function desk(env) {
     if (!value) return;
     const { item, takes, tries = 0 } = JSON.parse(value);
     try {
-      const all = await livePosts();
+      const all = await liveStories();
       need(all.some((i) => i.id === item), "Not listed yet.");
-      for (const k of takes) for (const old of all.filter((i) => i.id !== item && SPOTS[k].is(i.f))) { await wf(`${collectionId("posts")}/items/${old.id}/live`, { method: "PATCH", body: JSON.stringify({ fieldData: SPOTS[k].off }) }); for (const [f, v] of Object.entries(SPOTS[k].off)) old.f[f] = v; }
+      for (const k of takes) for (const old of all.filter((i) => i.id !== item && SPOTS[k].is(i.f))) { await wf(`${collectionId(old.collection)}/items/${old.id}/live`, { method: "PATCH", body: JSON.stringify({ fieldData: SPOTS[k].off }) }); for (const [f, v] of Object.entries(SPOTS[k].off)) old.f[f] = v; }
       await q("DELETE FROM meta WHERE key = 'spots_due' AND value = ?", value).run();
       await readSpots(all);
     } catch (e) {
@@ -485,8 +486,8 @@ export function desk(env) {
       const col = collectionId(s.collection), item = await wf(`${col}/items/${s.item_id}`);
       if (item.lastPublished) { await back(); return { ok: false, reason: "This story is already live in Webflow, so the desk left it alone." }; }
       if (await contentHash(item.fieldData, s.collection) !== s.hash) { await back(); return { ok: false, reason: "The story was edited in Webflow after this draft was emailed. Reply asking for a fresh copy, then approve that one." }; }
-      const at = now(), put = place(s.section, item.fieldData, picks, (await meta("leads_ready")) === "1"), options = await headlines(id, version), title = options[Number(picks.headline) || 0] || item.fieldData.name;
-      await wf(`${col}/items/${s.item_id}`, { method: "PATCH", body: JSON.stringify({ isDraft: false, isArchived: false, fieldData: { ...Object.fromEntries(DATES[s.collection].map((f) => [f, at])), ...(s.collection === "posts" && put.set), ...(title !== item.fieldData.name && { name: title }) } }) });
+      const at = now(), put = place(s.section, item.fieldData, picks, (await meta("leads_ready")) === "1", (await meta("news_leads_ready")) === "1"), options = await headlines(id, version), title = options[Number(picks.headline) || 0] || item.fieldData.name;
+      await wf(`${col}/items/${s.item_id}`, { method: "PATCH", body: JSON.stringify({ isDraft: false, isArchived: false, fieldData: { ...Object.fromEntries(DATES[s.collection].map((f) => [f, at])), ...put.set, ...(s.collection === "news" && { "page-address": `https://www.wocult.com/news/${item.fieldData.slug}` }), ...(title !== item.fieldData.name && { name: title }) } }) });
       const done = await wf(`${col}/items/publish`, { method: "POST", body: JSON.stringify({ itemIds: [s.item_id] }) });
       need((done.publishedItemIds || []).includes(s.item_id), "Webflow did not confirm that the story is live.");
       const url = `https://www.wocult.com/${s.collection === "news" ? "news" : "posts"}/${item.fieldData.slug}`;
@@ -877,7 +878,7 @@ export async function noteEmail(d, s, message, who) {
 }
 
 const SHOW = { news: [["standfirst", "Standfirst"], ["seo-description", "SEO description"]], posts: [["sub-title-heading", "Subtitle"], ["story-intro", "Opening paragraph"], ["seo-description", "SEO description"], ["excerpt", "Excerpt"], ["excerpt-2", "Excerpt 2"], ["40-word-intro", "Short intro"], ["four-line-intro", "Short brief"], ["takeaway", "Takeaway"], ["stat-figure", "Stat figure"], ["stat-unit", "Stat unit"], ["stat-line", "Stat line"], ["stat-source", "Stat source"], ["best-with", "Best with"], ["writer", "Writer"]] };
-export async function draftEmail(d, s, f, who, canReply, options = [], titles = [], ready = false) {
+export async function draftEmail(d, s, f, who, canReply, options = [], titles = [], ready = false, news = false) {
   const image = f[s.collection === "news" ? "news-image" : "post-image"], page = `${BASE}/desk/draft/${s.id}/${s.version}/${who}/${await d.sign("draft", s.id, s.version, who)}`;
   const rows = SHOW[s.collection].filter(([k]) => f[k]).map(([k, label]) => `<tr><td class="m" style="width:130px">${label}</td><td>${escapeHtml(f[k])}</td></tr>`).join("");
   let choose = "";
@@ -885,8 +886,8 @@ export async function draftEmail(d, s, f, who, canReply, options = [], titles = 
   const askMore = s.section !== "News brief" && options.length < 3 ? `<p>Want other pictures to choose from? Open <b>Other pictures</b> under the draft in the story window.</p>` : "";
   // A single picture already stands at the top of the draft, so it is not shown twice.
   if (choose) choose = options.length === 1 ? `<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>The picture</h2><p>${options[0].meaning ? `<b>What it means:</b> ${escapeHtml(options[0].meaning)}` : escapeHtml(options[0].credit)}</p>${askMore}</div>` : `<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:18px"><h2>Choose a picture</h2><p>Picture 1 is used unless you pick another. Choose before you publish.</p>${choose}${askMore}</div>`;
-  const where = usual(s.section, f, ready), more = [...(SPOTS[s.section] && offered(s.section, ready) ? [`feature it in ${s.section === "Affairs (Long View)" ? "Affairs" : s.section === "Worklife Playbook" ? "Playbook" : s.section}`] : []), ...(ready ? ["make it What's Hot, the lead on the front page"] : []), ...(canPick(s.section) ? ["add it to Editor's Pick"] : [])], heads = titles.length > 1 ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>${titles.length > 3 ? "Three headlines, and a witty one" : "Three headlines"}</b></p><ol style="margin:0 0 10px;padding-left:22px">${titles.map((t, n) => `<li style="margin:0 0 6px">${escapeHtml(t)}${n === 0 ? " <b>(our pick)</b>" : n === 3 ? " <b>(witty)</b>" : ""}</li>`).join("")}</ol><p class="m" style="margin:0">${canReply ? "Publishing by reply uses number 1 and the usual spot below. To choose, use the page." : "Number 1 is used unless you pick another when you publish. To use your own, write it on the page behind Send changes."}</p></div>` : "";
-  const spot = `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Where it will appear</b></p><p style="margin:0 0 6px">${escapeHtml(where.name)}.</p>${s.section === "News brief" || !more.length ? "" : `<p class="m" style="margin:0">On the publish page you can also ${more.length > 1 ? `${more.slice(0, -1).join(", ")} or ${more.at(-1)}` : more[0]}.</p>`}</div>`;
+  const where = usual(s.section, f, ready), more = [...(SPOTS[spotOf(s.section)] && offered(s.section, ready, news) ? [`feature it in ${spotOf(s.section) === "Affairs (Long View)" ? "Affairs" : s.section === "Worklife Playbook" ? "Playbook" : s.section}`] : []), ...(canHot(s.section, ready, news) ? ["make it What's Hot, the lead on the front page"] : []), ...(canPick(s.section) ? ["add it to Editor's Pick"] : [])], heads = titles.length > 1 ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>${titles.length > 3 ? "Three headlines, and a witty one" : "Three headlines"}</b></p><ol style="margin:0 0 10px;padding-left:22px">${titles.map((t, n) => `<li style="margin:0 0 6px">${escapeHtml(t)}${n === 0 ? " <b>(our pick)</b>" : n === 3 ? " <b>(witty)</b>" : ""}</li>`).join("")}</ol><p class="m" style="margin:0">${canReply ? "Publishing by reply uses number 1 and the usual spot below. To choose, use the page." : "Number 1 is used unless you pick another when you publish. To use your own, write it on the page behind Send changes."}</p></div>` : "";
+  const spot = `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Where it will appear</b></p><p style="margin:0 0 6px">${escapeHtml(where.name)}.</p>${!more.length ? "" : `<p class="m" style="margin:0">On the publish page you can also ${more.length > 1 ? `${more.slice(0, -1).join(", ")} or ${more.at(-1)}` : more[0]}.</p>`}</div>`;
   const how = `<p>${canReply ? "<b>Changes:</b> reply to this email.<br><b>Publish:</b> reply with your 6-digit code. It goes live straight away." : "<b>Send changes</b> brings a new draft back to both of you. <b>Publish</b> puts this draft live straight away, with your 6-digit code."}${s.legal ? "<br><b>Legal story:</b> it needs Ajay's check first. When he has cleared it, write \"Ajay cleared\" with the code." : ""}</p>${button(`${page}#change`, "Send changes")}${button(`${page}#publish`, "Publish", true)}${button(`${page}#schedule`, "Schedule")}${button(BASE + await windowLink(d, s.id, who), "Open the story window")}`;
   return `<p class="m">#${s.id} · ${escapeHtml(s.section)} · Draft ${s.version}</p>${how}${s.desk_note ? `<div style="border-top:1px solid #CFC7BA;margin-top:18px;padding-top:14px"><p style="margin:0 0 8px"><b>Note from the desk</b></p>${richText(s.desk_note)}</div>` : ""}${heads}${spot}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:22px"><h1>${escapeHtml(f.name)}</h1>${s.collection === "news" && f.standfirst ? `<p style="font-size:18px">${escapeHtml(f.standfirst)}</p>` : ""}${s.collection === "posts" && f["story-intro"] ? `<p>${escapeHtml(f["story-intro"])}</p>` : ""}${image?.url ? `<img src="${escapeHtml(image.url)}" alt="${escapeHtml(image.alt || "")}" width="600"><p class="m">${escapeHtml(f["image-attribution"] || image.alt || "")}</p>` : "<p><b>No picture yet.</b></p>"}${f.body || ""}</div>${choose}<div style="border-top:1px solid #CFC7BA;margin-top:20px;padding-top:16px"><p class="m">${words(f.body)} words · Headline ${String(f.name).length} characters · wocult.com/${s.collection === "news" ? "news" : "posts"}/${escapeHtml(f.slug)}</p><table>${rows}</table><p><b>Sources</b></p><ul>${JSON.parse(s.sources || "[]").map((x) => `<li><a href="${escapeHtml(x.url)}">${escapeHtml(x.name)}</a></li>`).join("")}</ul></div>`;
 }
@@ -1245,7 +1246,7 @@ export async function deskSite(request, env) {
     const v = Number(version);
     if (alone && !form) return storyWindow(d, s, who);
     const list = await d.pictures(s.id, v), now = list[Number((await d.meta(`picture:${s.id}:${v}`)) || 0)];
-    const ready = (await d.meta("leads_ready")) === "1", titles = await d.headlines(s.id, v), spots = JSON.parse((await d.meta("spots")) || "{}"), framed = request.headers.get("Sec-Fetch-Dest") === "iframe", saved = (framed || s.collection === "posts") && s.status === "with_editors" ? (await d.wf(`${d.collectionId(s.collection)}/items/${s.item_id}`).catch(() => ({}))).fieldData : {};
+    const ready = (await d.meta("leads_ready")) === "1", news = (await d.meta("news_leads_ready")) === "1", hot = canHot(s.section, ready, news), titles = await d.headlines(s.id, v), spots = JSON.parse((await d.meta("spots")) || "{}"), framed = request.headers.get("Sec-Fetch-Dest") === "iframe", saved = (framed || s.collection === "posts") && s.status === "with_editors" ? (await d.wf(`${d.collectionId(s.collection)}/items/${s.item_id}`).catch(() => ({}))).fieldData : {};
     const whole = framed && saved?.name ? await draftInWindow(d, s, saved, who, list, now) : "";
     const plan = s.status === "with_editors" ? await d.plans.of(s.id) : null, chose = plan ? JSON.parse(plan.picks) : {}, setBy = plan && (PEOPLE[plan.who]?.name || "Someone");
     const picked = (name, fallback) => String(form?.get(name) ?? chose[name] ?? fallback);
@@ -1255,7 +1256,7 @@ export async function deskSite(request, env) {
     const secret = String(env.DESK_CODE || "").trim(), noCode = (x) => (secret ? String(x || "").split(secret).join("") : String(x || "")), kept = (name, most) => escapeHtml(noCode(form?.get(name)).slice(0, most));
     const small = (text) => `<p style="margin:6px 0 0;font-size:14px;color:#6B665F">${text}</p>`;
     const headlineBox = `${titles.length > 1 ? `<fieldset><legend>Headline</legend>${titles.map((t, n) => radio("headline", n, t, n === 0 ? "Our pick" : n === 3 ? "The witty one. It catches the eye, but Google may find it less easily" : "", 0)).join("")}</fieldset>` : ""}<label for="own">${titles.length > 1 ? "Or write your own headline" : "Write your own headline"}</label><input id="own" name="own" type="text" maxlength="${OWN[1]}" autocomplete="off" value="${kept("own", OWN[1])}">${small("Then press Send changes. It comes back in a new draft for a second review.")}`;
-    const choices = `<fieldset><legend>Where in its section?</legend>${s.section === "News brief" ? `<p>${escapeHtml(usual(s.section).name)}.</p>` : `${radio("spot", "usual", usual(s.section, saved || {}, ready).name, "The usual spot", "usual")}${SPOTS[s.section] && offered(s.section, ready) ? radio("spot", "lead", SPOTS[s.section].name, replaces(s.section), "usual") : ""}`}</fieldset>${s.section === "News brief" || (!ready && !canPick(s.section)) ? "" : `<fieldset><legend>Also at the top of the front page?</legend>${radio("front", "none", "No", "", "none")}${ready ? radio("front", "hot", SPOTS.hot.name, replaces("hot"), "none") : ""}${canPick(s.section) ? radio("front", "pick", "Editor's Pick, the column beside it", "Newest first, ten stories", "none") : ""}</fieldset>`}`;
+    const choices = `<fieldset><legend>Where in its section?</legend>${offered(s.section, ready, news) && SPOTS[spotOf(s.section)] ? `${radio("spot", "usual", usual(s.section, saved || {}, ready).name, "The usual spot", "usual")}${radio("spot", "lead", SPOTS[spotOf(s.section)].name, replaces(spotOf(s.section)), "usual")}` : s.section === "News brief" ? `<p>${escapeHtml(usual(s.section).name)}.</p>` : radio("spot", "usual", usual(s.section, saved || {}, ready).name, "The usual spot", "usual")}</fieldset>${!hot && !canPick(s.section) ? "" : `<fieldset><legend>Also at the top of the front page?</legend>${radio("front", "none", "No", "", "none")}${hot ? radio("front", "hot", SPOTS.hot.name, replaces("hot"), "none") : ""}${canPick(s.section) ? radio("front", "pick", "Editor's Pick, the column beside it", "Newest first, ten stories", "none") : ""}</fieldset>`}`;
     // Asked every time, just before publishing (Anshul, 31 December 2026). Nothing is ticked for them.
     const cardsBox = `<fieldset><legend>Put this story on News on cards?</legend>${radio("cards", "yes", "Yes", "Its LinkedIn carousel becomes cards on the Affairs page and on News on cards", "", true)}${radio("cards", "no", "No", "", "", true)}</fieldset>`;
     const waiting = await d.holdOf(s.id), who0 = waiting && escapeHtml(PEOPLE[waiting.who]?.name || "Someone"), co = waiting && escapeHtml(waiting.company);

@@ -67,7 +67,7 @@ async function outbound(req) {
     const id = url.pathname.split("/")[5];
     if (id === "publish") { const { itemIds } = await req.json(); for (const i of itemIds) deskItems.get(i).lastPublished = "now"; return json({ publishedItemIds: publishWorks ? itemIds : [] }, 202); }
     if (deskItems.has(id)) { const i = deskItems.get(id); if (req.method === "PATCH") { const b = await req.json(); i.isDraft = b.isDraft; Object.assign(i.fieldData, b.fieldData); } return json(i); }
-    if (id === "live") return json({ items: [...deskItems.values()].filter((i) => i.lastPublished && i.posts) });
+    if (id === "live") return json({ items: [...deskItems.values()].filter((i) => i.lastPublished && Boolean(i.posts) === url.pathname.includes("/posts/")) });
     if (req.method === "GET" && !url.searchParams.get("slug")) return json({ items: [] });
   }
   if (url.host === "api.webflow.com") {
@@ -242,6 +242,23 @@ await test("desk: the editor picks a headline and a place; the story that was th
   f = deskItems.get(B).fieldData; assert.equal(f.name, WIT); assert.equal(f.slug, "place-2"); assert.equal(f["section-lead"], true); assert.equal(f.hot, true); assert.equal(f.trending, true);
   assert.equal(deskItems.get(OLD).fieldData["section-lead"], false); assert.equal(deskItems.get(HOT).fieldData.hot, false); assert.equal(deskItems.get(HOT).fieldData["section-lead"], true); assert.equal(deskItems.get(OLD).fieldData["publish-date"], "2026-01-01");
   assert.match(sent.at(-1).html, /Where it is/);
+});
+await test("desk: a news brief can lead Affairs and be What's Hot, and takes the spot from a longer story", async () => {
+  const db = await mf.getD1Database("DESK_DB", "wocult-claude"), TOP = "6".repeat(24), OLDNEWS = "7".repeat(24);
+  deskItems.set(TOP, { id: TOP, posts: true, isDraft: false, lastPublished: "then", fieldData: { name: "The old Affairs top", "publish-date": "2026-01-01", "featured-on-affairs": true } });
+  deskItems.set(OLDNEWS, { id: OLDNEWS, isDraft: false, lastPublished: "then", fieldData: { name: "An older hot brief", "published-date": "2026-01-01", hot: true } });
+  const make = async (n, I) => {
+    await anHourLater(); const r = await call("desk_send_pitches", { pitches: [pitch({ title: `Brief placement number ${n}`, source_url: `https://example.org/brief${n}` })] }); assert.ok(r.ids, JSON.stringify(r)); wfDraft(I, `Brief placement number ${n}`); deskItems.get(I).fieldData.slug = `brief-${n}`; sent.length = 0;
+    const d = await call("desk_send_draft", { id: r.ids[0].id, collection: "news", webflow_item_id: I, sources: [{ name: "a source", url: "https://e.org" }], headlines: HEADS(), witty_headline: WIT, pictures: PICS }); assert.equal(d.version, 1, JSON.stringify(d)); return links(sent[0].html, "/desk/draft/")[0];
+  };
+  // Until the page design is live, nothing new is offered and a forged answer does nothing.
+  const A = "8".repeat(24), a = await make(1, A); assert.ok(!/On the publish page you can also/.test(sent[0].html)); assert.ok(!/value="lead"|value="hot"/.test(await (await hit(a)).text())); await post(a, { code: CODE, spot: "lead", front: "hot", cards: "no" });
+  let f = deskItems.get(A).fieldData; assert.ok(!f.hot && !f["featured-on-affairs"]); assert.equal(f["page-address"], "https://www.wocult.com/news/brief-1"); assert.equal(deskItems.get(TOP).fieldData["featured-on-affairs"], true);
+  await db.prepare("INSERT INTO meta (key, value) VALUES ('news_leads_ready', '1')").run(); await db.prepare("DELETE FROM meta WHERE key = 'mail_checked'").run(); await tick();
+  const B = "9".repeat(24), b = await make(2, B); assert.match(sent[0].html, /feature it in Affairs or make it What's Hot/); const h = await (await hit(b)).text(); assert.match(h, /There now: The old Affairs top/); assert.match(h, /value="hot"/); assert.ok(!h.includes('value="pick"'));
+  assert.match(await (await post(b, { code: CODE, spot: "lead", front: "hot", cards: "no" })).text(), /It is live/);
+  f = deskItems.get(B).fieldData; assert.equal(f["featured-on-affairs"], true); assert.equal(f.hot, true); assert.equal(f["page-address"], "https://www.wocult.com/news/brief-2"); assert.equal(f.slug, "brief-2");
+  assert.equal(deskItems.get(TOP).fieldData["featured-on-affairs"], false); assert.equal(deskItems.get(OLDNEWS).fieldData.hot, false); assert.equal(deskItems.get(OLDNEWS).fieldData["published-date"], "2026-01-01"); assert.ok([...deskItems.values()].filter((i) => i.lastPublished && i.fieldData.hot).length === 1);
 });
 await test("desk: one editor picks or passes, the other is told and cannot pick it too", async () => {
   await anHourLater(); const r = await call("desk_send_pitches", { pitches: [pitch({ title: "Shared pick test idea", source_url: "https://example.org/s1" }), pitch({ title: "Shared pass test idea", source_url: "https://example.org/s2" })] });
